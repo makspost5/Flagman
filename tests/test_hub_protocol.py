@@ -8,6 +8,7 @@ hub (Go) and fm (Python) implement the same rules and run the same fixtures.
 from __future__ import annotations
 
 import io
+import ipaddress
 import json
 import re
 import shlex
@@ -33,11 +34,25 @@ CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f‪-‮⁦-⁩]")
 # what does not count as text in an entry body: white space and zero-width characters
 BLANK = re.compile(r"^[\s​-‍⁠﻿]*$")
 # an absolute http(s) URL with a host and no user name or password
-URL = re.compile(r"""^https?://
-    (?:[A-Za-z0-9][A-Za-z0-9.-]*|\[[0-9A-Fa-f:.]+\])   # ASCII host name or [IPv6]
-    (?::[0-9]{1,5})?                                   # numeric port
-    (?:[/?#](?:[^\s%]|%[0-9A-Fa-f]{2})*)?$             # path, query, fragment
-    """, re.I | re.X)
+# re.ASCII: no Unicode case folding (U+017F matches s under re.I otherwise), ASCII \s
+URL_FORM = re.compile(r"""(?i:https?)://
+    (?:[A-Za-z0-9][A-Za-z0-9.-]*|\[(?P<ip6>[0-9A-Fa-f:.]+)\])   # ASCII host name or [IPv6]
+    (?::[0-9]{1,5})?                                            # numeric port
+    (?:[/?#](?:[^\s%]|%[0-9A-Fa-f]{2})*)?                       # path, query, fragment
+    """, re.X | re.A)
+
+
+def is_url(value: str) -> bool:
+    """The URL grammar of fixtures/README.md."""
+    m = URL_FORM.fullmatch(value)
+    if not m or CONTROL.search(value):
+        return False
+    if m.group("ip6") is not None:
+        try:
+            ipaddress.IPv6Address(m.group("ip6"))
+        except ValueError:
+            return False
+    return True
 # an unpaired surrogate: fm check lets it through, but it cannot be encoded as UTF-8
 SURROGATE = re.compile("[\ud800-\udfff]")
 SNAPSHOT_BYTES = 1048576
@@ -112,7 +127,7 @@ def snapshot_problems(snap, prefix: str = "snapshot") -> list[tuple]:
                 problems.append(("too_long", path, {"max": node["max"]}))
             elif len(value) < node.get("min", 0):
                 problems.append(("invalid", path, None))
-            elif node.get("url") and not URL.match(value):
+            elif node.get("url") and not is_url(value):
                 problems.append(("invalid", path, None))
             elif node.get("ref") and value not in ids.get(node["ref"], set()):
                 problems.append(("invalid", path, None))
@@ -162,7 +177,8 @@ def encode(body: dict) -> bytes:
     return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
-def prepare(local: dict, context: dict, base_rev: int = 0) -> dict:
+def prepare(local: dict, context: dict, base_rev: int | None = None) -> dict:
+    """base_rev None: the body of POST /graphs; a number: the body of a PUT."""
     """The snapshot fm sends for a local graph, per protocol.md "What the client must do"."""
     windows = context.get("os") == "windows"
     home = _home_pattern(context["home"], windows) if context.get("home") else None
@@ -170,7 +186,7 @@ def prepare(local: dict, context: dict, base_rev: int = 0) -> dict:
     hosts = sorted((h for h in context.get("hosts", []) if len(h) >= HOST_MIN), key=len, reverse=True)
     # whole words: letters, digits, _ and - around the name make a longer word; a dot does
     # not, so pc.lan becomes <host>.lan
-    host_re = [re.compile(r"(?<![A-Za-z0-9_-])%s(?![A-Za-z0-9_-])" % re.escape(h), re.I)
+    host_re = [re.compile(r"(?<![A-Za-z0-9_-])%s(?![A-Za-z0-9_-])" % re.escape(h), re.I | re.A)
                for h in hosts]
 
     def text(value: str) -> str:
@@ -225,8 +241,7 @@ def prepare(local: dict, context: dict, base_rev: int = 0) -> dict:
                     value = value[:node["max"] - 1] + "…"
                 return value
             if node.get("url"):
-                ok = len(value) <= node["max"] and URL.match(value) \
-                    and not CONTROL.search(value) and not SURROGATE.search(value)
+                ok = len(value) <= node["max"] and is_url(value) and not SURROGATE.search(value)
                 return value if ok else None
             if "enum" in node and value not in node["enum"]:
                 return None
@@ -245,7 +260,8 @@ def prepare(local: dict, context: dict, base_rev: int = 0) -> dict:
     out = walk(FIELDS["snapshot"], local, "")
     if out is None:
         raise PrepareError("invalid", "")
-    if len(encode({"base_rev": base_rev, "snapshot": out})) > SNAPSHOT_BYTES:
+    body = {"snapshot": out} if base_rev is None else {"base_rev": base_rev, "snapshot": out}
+    if len(encode(body)) > SNAPSHOT_BYTES:
         raise PrepareError("too_large", "")
     return out
 

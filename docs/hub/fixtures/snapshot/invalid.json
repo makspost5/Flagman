@@ -426,6 +426,46 @@
   }
  },
  {
+  "name": "link with an IPv4 address in brackets",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "http://[1.2.3.4]/"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].links[0].href"
+  }
+ },
+ {
+  "name": "link with an invalid IPv6 address",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "http://[::::]/"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].links[0].href"
+  }
+ },
+ {
+  "name": "link with a line feed at the end",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1\n"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].links[0].href"
+  }
+ },
+ {
+  "name": "link with a host that only folds to ASCII",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://ſ.example.com/"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].links[0].href"
+  }
+ },
+ {
   "name": "link with a host that is not ASCII",
   "endpoint": "PUT snapshot",
   "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://пример.рф/"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},

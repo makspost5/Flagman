@@ -682,10 +682,11 @@ Before `fm` sends a snapshot it must, in this order:
    optional value that breaks its rule in `snapshot-fields.json` other than a length: the
    wrong type, a value outside its `enum`, a number below its `min`. Drop list elements the
    same way, such as `history` entries without a string `msg`.
-2. **Drop links** that are not `http` or `https`, that carry a user name or password
-   (`https://user:pass@host/`), whose `href` is over its limit, or whose `href` holds a
-   character the hub rejects or an unpaired surrogate. A local graph may link to
-   a file or use a bare word as a link.
+2. **Drop links** whose `href` does not follow the URL form in the
+   [fixtures README](fixtures/README.md) (not `http` or `https`, a user name or password,
+   a non-ASCII host, a bad port or `%` escape, a character the hub rejects, ...), that is
+   over its limit, or that holds an unpaired surrogate. A local graph may link to a file,
+   use a bare word as a link, or name a host in Cyrillic; such links stay local.
 3. **Replace local names in text fields.** Replace the path of the person's home directory
    with `~`, and the computer's host name, in its full and its short form, with `<host>`:
    case-insensitively, as whole words, with either slash direction on Windows. A name is a

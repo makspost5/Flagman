@@ -103,6 +103,10 @@
      {
       "label": "repo",
       "href": "https://dev:hunter2@git.example.com/shop"
+     },
+     {
+      "label": "wiki",
+      "href": "https://вики.пример.рф/shop"
      }
     ],
     "files": [
