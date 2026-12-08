@@ -6,3 +6,7 @@ examples/demo/taskgraph.html
 _site/
 _site/
 plugin/evals/results/
+hub/data/
+hub/flagman-hub
+hub/flagman-hub.exe
+hub/hub.log

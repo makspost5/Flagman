@@ -34,6 +34,16 @@ CI (`.github/workflows/tests.yml`) runs the same command on Ubuntu 24.04, macOS 
 with Python 3.9 and 3.13, with `TASKGRAPH_REQUIRE_BROWSER=1`. A pull request needs a green
 matrix. Changes to Markdown files and `docs/` alone do not start CI.
 
+The team hub (`hub/`, Go 1.26 or newer) has its own tests:
+
+```
+cd hub
+go test ./...
+```
+
+CI (`.github/workflows/hub.yml`) runs them on the same three systems when `hub/` changes,
+then builds the container image and starts it with a read-only root filesystem.
+
 ## Try the plugin locally
 
 Run `fm` straight from the checkout, with no install:
