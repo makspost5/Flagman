@@ -13,9 +13,9 @@ same pull request.
 | File | What it holds | Hub tests | `fm` tests |
 |---|---|---|---|
 | `snapshot-fields.json` | The snapshot allow-list: every field, its type, limits and references. | The validator accepts exactly these fields with these rules. | The allow-list keeps exactly these fields. |
-| `snapshot/prepare-full.json` | A local graph with everything the client must strip, drop, replace, clean or cut (`local`), the person's home directory, host name and OS (`context`), and the snapshot to send (`sent`). | `sent` is accepted. | Preparing `local` in `context` gives `sent`. |
+| `snapshot/prepare-full.json` | A local graph with everything the client must strip, drop, replace, clean or cut (`local`), the person's home directory, host names (full and short) and OS (`context`), and the snapshot to send (`sent`). | `sent` is accepted. | Preparing `local` in `context` gives `sent`. |
 | `snapshot/prepare-minimal.json` | The same for an old graph with only the required fields. | `sent` is accepted. | Preparing `local` gives `sent`. |
-| `snapshot/refused.json` | Local graphs the client must refuse to send, with the code and field it reports. | | Preparing `local` fails with `error`. |
+| `snapshot/refused.json` | Local graphs that pass `fm check` but that the client must refuse to send (an id over its limit, duplicate group ids, a control character in an id, ...), with the code and field it reports. | | Preparing `local` fails with `error`. |
 | `snapshot/valid.json` | Requests the hub accepts: `endpoint` (`POST graphs` or `PUT snapshot`) and `request` (the body). | Accepted. | |
 | `snapshot/invalid.json` | Requests with exactly one problem each and the error the hub answers: `status`, `error.code`, `error.field` and, for limits, `error.details`. | Answered with that error. | |
 | `entries/cases.json` | Entry requests against one graph state (`state`): `valid` with the stored entry the hub returns, `invalid` with the error. `channel` is `agent` (bearer token) or `web` (session cookie); `owner` tells whether the caller owns the graph. | Accepted or answered with that error. | |

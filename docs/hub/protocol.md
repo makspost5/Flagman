@@ -23,6 +23,7 @@ recommendation.
 - [Answers and wait-me](#answers-and-wait-me)
 - [Live updates (SSE)](#live-updates-sse)
 - [What the client must do before sending](#what-the-client-must-do-before-sending)
+- [Trust](#trust)
 - [Versioning](#versioning)
 - [Fixtures](#fixtures)
 
@@ -45,10 +46,12 @@ new status. Nobody but the owner writes the snapshot.
 
 - **Base path:** every endpoint below is under `/api/v1`. Web pages (`/g/{id}`, `/device`)
   are not part of the API.
-- **JSON:** request and response bodies are JSON objects in UTF-8. A request with a body
-  must have `Content-Type: application/json` (a `charset=utf-8` parameter is allowed);
-  anything else gets `415`. Responses carry `Content-Type: application/json; charset=utf-8`
-  and `Cache-Control: no-store`.
+- **JSON:** request and response bodies are JSON objects in UTF-8. Every `POST` and `PUT`
+  must have `Content-Type: application/json` (a `charset=utf-8` parameter is allowed) and a
+  JSON object as its body, `{}` when there is nothing to send; another content type gets
+  `415`. A body that is not a JSON object, is not valid UTF-8, or holds an unpaired surrogate
+  escape (`"\ud800"`) gets `400 bad_json`. Responses carry
+  `Content-Type: application/json; charset=utf-8` and `Cache-Control: no-store`.
 - **Unknown fields:** the hub rejects a request that has a field this document does not
   list (`400 unknown_field`). Clients must ignore response fields they do not know.
 - **Absent and null:** in requests an optional field may be absent or `null`; both mean
@@ -60,10 +63,13 @@ new status. Nobody but the owner writes the snapshot.
   snapshot are the owner's local times, copied from `taskgraph.js` as they are.
 - **Characters and bytes:** text limits are counted in characters (Unicode code points),
   except the journal entry `body`, which is limited in bytes of its UTF-8 encoding.
-- **Text fields** must not contain control characters other than tab and line feed: the
-  hub rejects U+0000–U+0008, U+000B–U+001F, U+007F and U+0080–U+009F (`400 invalid`).
+- **Strings** must not contain control characters other than tab and line feed, nor the
+  bidirectional overrides and isolates that make text read differently from what it is: the
+  hub rejects U+0000–U+0008, U+000B–U+001F, U+007F–U+009F, U+202A–U+202E and U+2066–U+2069
+  (`400 invalid`).
 - **Ids:** graph ids, user ids and token values are opaque strings. Clients must not parse
-  them. A graph id matches `^[a-z0-9]{1,64}$` (today the hub makes 12 characters).
+  them. A graph id matches `^[a-z0-9]{1,64}$`; the hub makes 12 characters from a
+  cryptographically secure random source.
 - **Request size:** a request body is at most 1 MiB (`PUT` and `POST` of snapshots) or
   64 KiB (everything else); larger bodies get `413 too_large`.
 - **Client identification:** `fm` sends `User-Agent: flagman-fm/<version>`.
@@ -82,8 +88,11 @@ Every error response, except `304` and the stream, has this body:
 - `message`: an English sentence for people. It may change at any time.
 - `field`: for validation errors, the path of the offending field in the request body, such
   as `snapshot.items[3].title`: object keys joined with `.`, list indexes as `[n]` counted
-  from 0. `null` otherwise. When a request has several problems the hub reports one; which
-  one is not specified.
+  from 0. `null` otherwise.
+- **Order of checks:** credentials (`401`), the `Origin` of a web request (`403 bad_origin`),
+  the graph or entry exists (`404`), the body (`415`, `413`, `400`), then permission
+  (`403 forbidden`); the first that fails answers. When the body has several problems the
+  hub reports one; which one is not specified.
 - `details`: an object with extra data for some codes (listed below), otherwise `null`.
 
 | Status | `code` | When | `details` |
@@ -94,9 +103,9 @@ Every error response, except `304` and the stream, has this body:
 | 400 | `too_long` | A text over its limit. | `{"max": N}` |
 | 400 | `too_many` | A list over its limit. | `{"max": N}` |
 | 400 | `authorization_pending`, `slow_down`, `access_denied`, `expired_token`, `invalid_grant`, `unsupported_grant_type` | Token endpoint, see [Authentication](#authentication). | |
-| 401 | `unauthorized` | No credentials, or an expired or revoked access token. | |
+| 401 | `unauthorized` | No credentials, or an expired or revoked access token. Sent with `WWW-Authenticate: Bearer`. | |
 | 403 | `forbidden` | Signed in, but not allowed (not the owner, not an admin, wrong channel). | |
-| 403 | `bad_origin` | A request with a session cookie from another origin. | |
+| 403 | `bad_origin` | A web request that changes something, without `Origin` or from another origin. | |
 | 404 | `not_found` | No such graph, entry or endpoint, or the graph was deleted. | |
 | 405 | `method_not_allowed` | | |
 | 409 | `rev_conflict` | The snapshot was based on an older revision. | `{"rev": N}`, the current one |
@@ -111,19 +120,43 @@ A client must not retry a `4xx` other than `401` (after a refresh, see below), `
 `429`. It should retry `429`, `5xx` and network errors with a growing pause, and honour
 `Retry-After`.
 
+What `fm` does with a queued record the hub refuses for good:
+
+- `400` or `403` on an entry: drops it from the queue and keeps it, with the code and
+  field, for `fm hub status`. Exception: `400 invalid` on `item` while a snapshot of the
+  graph is still queued or in conflict; the entry stays queued until the snapshot is in.
+- `404` for the graph: stops syncing it; `fm hub status` says the graph is gone from the hub.
+- `403` on the snapshot: the graph has another owner now (see
+  [`POST .../owner`](#post-apiv1graphsidowner)); stops syncing it and says who owns it.
+- `409 rev_conflict`: see [`PUT .../snapshot`](#put-apiv1graphsidsnapshot).
+
 ## Authentication
 
 Two kinds of callers:
 
-- **Web pages** use a session cookie set after the SSO sign-in (issue #57). The cookie is
-  `HttpOnly`, `Secure` when the hub is served over HTTPS, `SameSite=Lax`. For a request with
-  a cookie and a method other than `GET` and `HEAD`, the hub checks the `Origin` header: it
-  must be the hub's own origin (from `FLAGMAN_HUB_BASE_URL`, or the request's host when that
-  is unset); otherwise `403 bad_origin`.
+- **Web pages** sign in through SSO and then hold a session cookie, or sit behind a trusted
+  proxy that signs people in (`oauth2-proxy`); both are issue #57. The cookie is
+  `HttpOnly`, `Secure` when the base URL is `https`, `SameSite=Lax`.
 - **`fm`** uses a bearer token: `Authorization: Bearer <access token>`. It gets tokens with
-  the device flow below. Requests with a bearer token are not checked for `Origin`.
+  the device flow below.
 
-A request with both a valid bearer token and a cookie is treated as a bearer request.
+A request with a valid bearer token is a bearer request, whatever cookies it carries; every
+other request is a web request.
+
+**Cross-site requests.** A web request with a method other than `GET` and `HEAD` must carry
+an `Origin` header equal to the hub's origin: the scheme, host and port of
+`FLAGMAN_HUB_BASE_URL`. A missing or different `Origin` gets `403 bad_origin`, whether the
+person was signed in by cookie or by the trusted proxy. Web sign-in needs
+`FLAGMAN_HUB_BASE_URL` to be set, so that the origin never comes from request headers a
+proxy may rewrite. Bearer requests are not checked for `Origin`.
+
+**Bearer requests do less than the web.** The agent that holds a token reads text written
+by other people, so a token can do the person's own work and no more: admin powers (handing
+a graph to someone else, deleting someone else's graph, hiding someone else's entry) work
+only in web requests and answer bearer requests with `403 forbidden`.
+
+When a web session is revoked or its person removed, the hub closes the session's open
+streams within a minute.
 
 Tokens and device codes are opaque strings that start with `fmh_` (access tokens `fmh_at_`,
 refresh tokens `fmh_rt_`, device codes `fmh_dc_`), so that secret scanners, `fm`'s own included, recognise them. The hub stores
@@ -148,9 +181,17 @@ document's error format.
 }
 ```
 
-`fm` prints `verification_uri` and `user_code` (or the complete URI) and never the
-`device_code`. The person opens the page, signs in through SSO, checks that the code on the
-page is the one in their terminal and confirms.
+`fm` prints `verification_uri` and `user_code` (it may also print the complete URI) and
+never the `device_code`. The person opens the page, signs in through SSO, checks that the
+code on the page is the one in their terminal and confirms.
+
+Someone could send a person a link with their own code in it and get a token for that
+person. The `/device` page makes this hard: it shows when the code was requested and from
+which address and client (`User-Agent`), says to confirm only a sign-in the person has just
+started in their own terminal, and asks for an explicit confirmation even when the code came
+in the link. A user code is 8 letters from `BCDFGHJKLMNPQRSTVWXZ`, shown as `XXXX-XXXX`,
+accepted in any case and with or without the dash; it works once and expires with its device
+code. The hub limits, per address, how often codes may be requested and entered.
 
 **2. Poll.** `POST /api/v1/token` every `interval` seconds:
 
@@ -190,8 +231,9 @@ does not rotate refresh tokens, but clients must be ready for it). A revoked or 
 refresh token gets `400 invalid_grant`: the client stops syncing and tells the person to run
 `fm hub login` again.
 
-Access tokens live one hour. A refresh token lives until it is revoked or goes unused for
-90 days. The client refreshes when the access token has expired or a request gets
+Access tokens live one hour. A refresh token stops working 90 days after the sign-in, after
+30 days without use, or when it is revoked, whichever comes first; the person then runs
+`fm hub login` again. The client refreshes when the access token has expired or a request gets
 `401 unauthorized`, then repeats the request once. A second `401` is final.
 
 ### Revoke
@@ -213,13 +255,13 @@ happens on the web and is not part of this protocol.
 | `GET /api/v1/me` | signed in | The current user. |
 | `POST /api/v1/graphs` | signed in | Publish a graph with its first snapshot; the caller owns it. |
 | `GET /api/v1/graphs/{id}` | signed in | Graph metadata. |
-| `DELETE /api/v1/graphs/{id}` | owner, admin | Delete the graph, its snapshots and its journal. |
-| `POST /api/v1/graphs/{id}/owner` | admin | Hand the graph to another person. |
+| `DELETE /api/v1/graphs/{id}` | owner; admin from the web | Delete the graph, its snapshots and its journal. |
+| `POST /api/v1/graphs/{id}/owner` | admin from the web | Hand the graph to another person. |
 | `GET /api/v1/graphs/{id}/snapshot` | signed in | The current snapshot. |
 | `PUT /api/v1/graphs/{id}/snapshot` | owner | Replace the snapshot. |
 | `GET /api/v1/graphs/{id}/entries` | signed in | Journal entries after a sequence number. |
 | `POST /api/v1/graphs/{id}/entries` | signed in, see [who may write what](#who-may-write-what) | Add an entry. |
-| `POST /api/v1/graphs/{id}/entries/{seq}/hide` | the entry's author, admin | Hide an entry. |
+| `POST /api/v1/graphs/{id}/entries/{seq}/hide` | the entry's author; admin from the web | Hide an entry. |
 | `GET /api/v1/graphs/{id}/stream` | signed in | Server-sent events for the graph. |
 | `GET /api/v1/graphs/{id}/export` | signed in | The graph, its snapshot and journal in one document. |
 
@@ -228,7 +270,8 @@ signed-in person may read every graph of the installation. There is no endpoint 
 graphs: people open a graph by its link.
 
 Unless stated otherwise, a missing graph gets `404 not_found`, and a request without valid
-credentials gets `401 unauthorized` before anything else is checked.
+credentials gets `401 unauthorized` before anything else is checked (see the order of
+checks under [Errors](#errors)).
 
 ### `GET /api/v1/info`
 
@@ -261,7 +304,8 @@ A user object, here and in entries and graph metadata, has:
 
 - `id`: the hub's opaque id of the person; stable.
 - `login`: the short name shown as `@login`; unique on the hub. Taken from the IdP
-  (`preferred_username`, or the part of the e-mail before `@`).
+  (`preferred_username`, or the part of the e-mail before `@`). When it is already taken by
+  another person, the hub appends a number (`ivan2`); a person keeps their login once given.
 - `name`: the display name, or `null`.
 
 `role` (`member` or `admin`) is returned by `/me` only.
@@ -298,13 +342,13 @@ pointing at `/api/v1/graphs/{id}`.
 
 ### `DELETE /api/v1/graphs/{id}`
 
-Owner or admin. `204`. The graph, its snapshots and its journal are gone; afterwards every
+The owner, or an admin in a web request. `204`. The graph, its snapshots and its journal are gone; afterwards every
 endpoint of the graph answers `404`. Open streams get a `deleted` event and are closed.
 `fm hub unpublish` calls it only when asked to.
 
 ### `POST /api/v1/graphs/{id}/owner`
 
-Admin only. Body `{"login": "maria"}`. `200` with the graph metadata. The previous owner's
+An admin in a web request only. Body `{"login": "maria"}`. `200` with the graph metadata. The previous owner's
 next `PUT` of the snapshot gets `403 forbidden`; `fm` then stops syncing that graph and says
 who owns it now. Unknown login: `400 invalid`, field `login`.
 
@@ -317,12 +361,17 @@ The hub records each export in its audit log.
 ### Idempotency
 
 `POST /api/v1/graphs` and `POST /api/v1/graphs/{id}/entries` accept an
-`Idempotency-Key` header: 1 to 64 characters from `A-Z a-z 0-9 - _`. When the same person
-repeats a request with the same key within 24 hours, the hub creates nothing and answers
-with the status and body of the first answer. The same key with a different request body
-gets `409 idempotency_key_reused`. `fm` must send a key on both requests (a random UUID kept
-with the queued record until the hub confirms it), so that a retry after a lost answer does
-not publish the graph twice or duplicate a note.
+`Idempotency-Key` header: 1 to 64 characters from `A-Z a-z 0-9 - _`. A key belongs to the
+person, the method and the path. When the same person repeats a request with the same key
+within 24 hours and the first one succeeded (`2xx`), the hub creates nothing and answers
+with the status and body of that first answer. A request that failed is not remembered: its
+repeat runs as a new request. The same key with a different body gets
+`409 idempotency_key_reused`.
+
+`fm` must send a key on both requests, keep the exact body with its key, and resend that
+body until the hub answers `2xx` or refuses it for good. Changes made in the meantime go in
+later requests: for a graph being published, a `PUT` of the snapshot once the graph exists.
+So a retry after a lost answer neither publishes the graph twice nor duplicates a note.
 
 ## Snapshots
 
@@ -355,9 +404,13 @@ The hub checks, besides the allow-list: types, the `enum` and `format` of each f
 and list limits, that ids are unique within `groups`, `sessions` and `items`, that every
 reference (an item's `group` and `session`, a dependency, a queue entry, a conflict) names an
 existing id, and that stage numbers are in range. It does not check for dependency cycles.
-Every graph that passes `fm check` and stays within the limits must be accepted once the
-client has prepared it as described in
-[What the client must do before sending](#what-the-client-must-do-before-sending).
+
+Every graph that passes `fm check` must, once the client has prepared it as described in
+[What the client must do before sending](#what-the-client-must-do-before-sending), either
+be accepted or be refused by the client itself, with the field to fix. `fm check` does not
+catch everything the hub checks (duplicate group and session ids, control characters in
+ids), so the client checks those before sending; a sync must never fail on every attempt
+without saying why.
 
 ### `GET /api/v1/graphs/{id}/snapshot`
 
@@ -376,6 +429,10 @@ body while the revision is the same.
 The hub stores the snapshot after validation and returns it re-encoded: key order,
 whitespace and number formatting may differ from what the client sent, and a field sent as
 `null` may come back absent. Clients must compare snapshots by content, not by bytes.
+
+Two snapshots are **equal by content** when, after removing every field whose value is
+`null`, they are equal as JSON values: objects regardless of key order, lists in order,
+numbers by value. The hub uses the same rule for `PUT`.
 
 `wait_since` is described in [Answers and wait-me](#answers-and-wait-me).
 
@@ -404,11 +461,16 @@ Owner only (`403 forbidden` for anyone else). Body:
 {"rev": 8, "updated_at": "2026-12-08T10:16:40.007Z", "changed": true, "wait_since": {"A3": 41}}
 ```
 
-`changed` is `false` when the snapshot equalled the stored one.
+`changed` is `false` when the snapshot equalled the stored one, including a repeat answered
+by the rule above.
 
-On `409` the client does not merge and does not retry: it keeps its local graph, stops
-sending snapshots for that graph, and `fm show` reports that the hub holds another version
-(issue #65). How the owner resolves it is up to the client.
+The client keeps the last snapshot it sent until the hub confirms it. On `409` it first
+sends that unconfirmed snapshot again, with the same `base_rev`: if the hub had stored it
+and only the answer was lost, the hub answers `200` and the client goes on from the returned
+`rev`, sending its newer snapshot next. If the repeat also gets `409`, the hub holds a
+snapshot this client did not send. The client then does not merge and does not retry: it
+keeps its local graph, stops sending snapshots for that graph, and `fm show` reports that
+the hub holds another version (issue #65). How the owner resolves it is up to the client.
 
 ## Journal entries
 
@@ -434,8 +496,10 @@ sending snapshots for that graph, and `fm show` reports that the hub holds anoth
 - `kind`: one of `decision`, `question`, `answer`, `handoff`, `blocker`, `comment`, or the
   hub's own `hide` (below). Clients must show entries of a kind they do not know as plain
   text and must not fail on them.
-- `body`: the text, 1 to 4096 bytes of UTF-8, not only whitespace, no control characters
-  other than tab and line feed. `null` in hidden entries and in `hide` records.
+- `body`: the text, 1 to 4096 bytes of UTF-8, not only white space and zero-width
+  characters (U+200B–U+200D, U+2060, U+FEFF), none of the characters strings must not
+  contain (see [Conventions](#conventions)). `null` in hidden entries and in `hide`
+  records.
 - `reply_to`: the `seq` of an earlier entry of the same graph this one answers, or `null`.
 - `author`: the person who wrote it (a user object).
 - `via`: `agent` when written with a bearer token (from `fm`, on behalf of the person), `web`
@@ -482,17 +546,20 @@ Entries with `seq` greater than `since` (default `0`), oldest first, at most `li
 ```
 
 When `more` is `true`, there are newer entries: ask again with `since` set to the last
-`seq` received. Hidden entries come as tombstones: `body` is `null` and `hidden` is `true`;
+`seq` received. A `since` or `limit` that is not a whole number of 0 or more gets
+`400 invalid` with field `since` or `limit`; a `limit` over 500 counts as 500. Hidden entries come as tombstones: `body` is `null` and `hidden` is `true`;
 the other fields stay.
 
 ### Hiding
 
 `POST /api/v1/graphs/{id}/entries/{seq}/hide`, by the entry's author (from either channel)
-or an admin. Body `{}` or `{"reason": "..."}` (at most 500 characters, kept in the audit
-log only).
+or an admin (in a web request). Body `{}` or `{"reason": "..."}` (at most 500 characters).
 
-The hub replaces the entry's `body` with `null`, sets `hidden` to `true`, writes the hidden
-text and the reason to the audit log, and appends a record to the journal so that clients
+The hub replaces the entry's `body` with `null` and sets `hidden` to `true`. It keeps the
+hidden text and the reason in the audit table of its database only, never in logs or in the
+audit stream on stdout, because people hide entries that hold something that must not
+spread, such as a pasted password; an admin can erase the hidden text for good. Then it
+appends a record to the journal so that clients
 that read past this entry learn about it:
 
 ```json
@@ -517,8 +584,8 @@ event:
 
 - It has a key for every item whose status in the current snapshot is `wait-me`.
 - The value is the journal's `last_seq` at the moment the hub first stored a snapshot in
-  which the item was `wait-me` with its current `wait` text. A later snapshot with the same
-  status and text keeps the value; a new question (different `wait` text) or leaving
+  which the item was `wait-me` with its current `wait` text (an absent, `null` and empty
+  `wait` are the same text). A later snapshot with the same status and text keeps the value; a new question (different `wait` text) or leaving
   `wait-me` and coming back sets it again.
 
 An entry **answers the current question** of item X when it is not hidden, its `kind` is
@@ -528,7 +595,9 @@ An entry **answers the current question** of item X when it is not hidden, its `
 - The web shows "answered" for X while X is `wait-me` and such an entry exists.
 - `fm`, when it pulls such an entry, moves X from `wait-me` to `doing` in the local graph,
   provided X is still `wait-me` locally and `wait_since[X]` came from a snapshot whose `wait`
-  for X equals the local one. Otherwise the entry is only stored and reported.
+  for X equals the local one after preparation (the text the client would send now, see
+  [What the client must do before sending](#what-the-client-must-do-before-sending)).
+  Otherwise the entry is only stored and reported.
 
 An answer from the owner's own `fm` (`via: agent`) never changes the status: the owner
 changes it with `fm` directly.
@@ -557,7 +626,8 @@ Clients must ignore events with a name they do not know.
 On connect the hub sends `retry: 3000`, then a `graph` and a `snapshot` event with the
 current state, then every entry with `seq` greater than the `Last-Event-ID` header, or than
 the `since` query parameter when there is no such header (default: no replay), then live
-events. Only `entry` events carry an `id`, so the browser's `Last-Event-ID` is always the
+events. When more than 1000 entries would be replayed, the hub sends `reset` instead of the
+entries. Only `entry` events carry an `id`, so the browser's `Last-Event-ID` is always the
 last entry it received.
 
 Every 20 seconds without events the hub sends a comment line `: ping`, so that proxies keep
@@ -583,38 +653,61 @@ data: {"seq":42,"item":"A3","kind":"answer",...}
 ## What the client must do before sending
 
 The hub checks formats and limits, but only the client can keep private data from leaving
-the machine. Before `fm` sends a snapshot it must, in this order:
+the machine. A **text field** below is a string marked `cut` in `snapshot-fields.json`.
+Before `fm` sends a snapshot it must, in this order:
 
 1. **Apply the allow-list.** Keep only the fields listed in `snapshot-fields.json`; drop
    `items[].files`, `sessions[].dir` and every unknown field, at every level. Drop an
    optional field whose value has the wrong type. Send only well-formed `history` entries
    (those with a string `msg`).
-2. **Drop links that are not `http` or `https`** or whose `href` is over its limit. A local
-   graph may link to a file or use a bare word as a link.
-3. **Replace local names in text.** In every text field, replace the path of the person's
-   home directory with `~` and the computer's host name with `<host>`, case-insensitively,
-   with either slash direction on Windows.
-4. **Clean text.** Turn CR LF and lone CR into LF; remove the control characters the hub
-   rejects.
-5. **Shorten long text.** A text field over its limit is cut to `max - 1` characters
-   followed by `…`. Ids and enum values are never cut: an id over its limit, or a list over
-   its limit, is an error that `fm` reports with the field, and nothing is sent.
-6. **Scan for secrets.** Check every text field of the snapshot, and the body of every
-   entry, for secrets (tokens of GitHub, GitLab, AWS, Slack and Flagman itself (`fmh_`),
-   private keys, connection strings with a password, and similar; the patterns are part of
+2. **Drop links** that are not `http` or `https`, that carry a user name or password
+   (`https://user:pass@host/`), or whose `href` is over its limit. A local graph may link to
+   a file or use a bare word as a link.
+3. **Replace local names in text fields.** Replace the path of the person's home directory
+   with `~`, and the computer's host name, in its full and its short form, with `<host>`:
+   case-insensitively, as whole words, with either slash direction on Windows. Host names
+   shorter than 4 characters are left alone, because they match ordinary words. Links, ids
+   and stage names are not changed. The operating system's user name on its own is not
+   replaced either: it is often an ordinary word or the person's login on the hub anyway.
+4. **Clean text fields.** Turn CR LF and lone CR into LF; remove the characters the hub
+   rejects (see [Conventions](#conventions)).
+5. **Scan for secrets** in every string that would be sent, not only text fields: links,
+   ids and stage names too. Scan before anything is cut, so that cutting does not hide half
+   a token. Look for tokens of GitHub, GitLab, AWS, Slack and Flagman itself (`fmh_`),
+   private keys, connection strings with a password, and similar (the patterns are part of
    issue #65). On a match nothing is sent, and `fm` names the field.
+6. **Shorten long text fields.** A text field over its limit is cut to `max - 1` characters
+   followed by `…`.
+7. **Refuse what it cannot fix.** Nothing is sent, and `fm` reports the code and field, when
+   an id or stage name is over its limit (`too_long`) or holds a character the hub rejects,
+   a carriage return included (`invalid`); when two groups, sessions or items share an id,
+   or two stages a name (`invalid`); when a list is over its limit (`too_many`); or when the
+   request body, encoded as compact JSON, is over 1 MiB (`too_large`).
 
-`fixtures/snapshot/` holds local graphs with the snapshot `fm` must produce from them.
+`fixtures/snapshot/` holds local graphs with the snapshot `fm` must produce from them, and
+graphs it must refuse.
 
-Entries get steps 3, 4 and 6; a body over 4096 bytes is refused, not cut.
+An entry body gets steps 3, 4 and 5; a body over 4096 bytes is refused, not cut.
 
 Also:
 
 - Send the pending snapshot before pending entries, and push before pulling.
 - One background sync at a time per machine, network timeouts of 5 seconds, a growing pause
   while the hub is unreachable (issue #65).
-- Remember per graph: `rev` (as `base_rev`), the `seq` of the last entry pulled, and
-  `wait_since` together with the `wait` text of each item it was received for.
+- Remember per graph: `rev` (as `base_rev`), the last snapshot sent and not yet confirmed,
+  the queued entries with their `Idempotency-Key`, the `seq` of the last entry pulled, and
+  `wait_since` together with the prepared `wait` text of each item it was received for.
+
+## Trust
+
+- Everything in the journal, and the snapshot of a graph someone else owns, is text written
+  by other people. `fm` shows it framed as data from its author; the prompt hook tells the
+  agent only that an entry arrived, never its text (issue #66); and a web answer changes
+  nothing in the owner's graph except moving one `wait-me` item to `doing`.
+- An `fm` token acts for its person but cannot use admin powers (see
+  [Authentication](#authentication)).
+- The hub learns nothing that is not in a snapshot or an entry: no file contents, paths,
+  prompts or transcripts.
 
 ## Versioning
 
@@ -634,8 +727,17 @@ Also:
 [README](fixtures/README.md)):
 
 - `snapshot-fields.json`: the allow-list with types and limits.
-- `snapshot/`: local graphs and the snapshots `fm` must send for them; valid snapshots the
-  hub must accept; invalid requests with the error the hub must answer.
-- `entries/`: valid and invalid entry requests, and example entries.
-- `responses/`: example responses for the client's fake hub and for checking the hub's
+- `snapshot/`: local graphs and the snapshots `fm` must send for them, or the error it must
+  refuse them with; valid snapshots the hub must accept; invalid requests with the error the
+  hub must answer.
+- `entries/cases.json`: valid and invalid entry requests against one graph state.
+- `wait-since.json`: `wait_since` and answered items through a sequence of snapshots and
+  entries.
+- `responses.json`: example responses for the client's fake hub and for checking the hub's
   response shapes.
+
+These files are the source of truth for the rules they hold. The hub and `fm` each keep a
+copy of `snapshot-fields.json` in their own code, since the plugin ships only `plugin/` and a
+Go module cannot embed files outside its directory; each side has a test that its copy is
+byte for byte equal to this one. When the hub's tests start reading these files,
+`docs/hub/**` goes into the path filter of `.github/workflows/hub.yml`.

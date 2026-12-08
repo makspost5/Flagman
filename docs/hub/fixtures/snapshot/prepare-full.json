@@ -3,7 +3,10 @@
  "context": {
   "os": "windows",
   "home": "C:\\Users\\dev",
-  "host": "DEV-LAPTOP"
+  "hosts": [
+   "DEV-LAPTOP",
+   "dev-laptop.corp.example.com"
+  ]
  },
  "local": {
   "version": 1,
@@ -78,7 +81,7 @@
     "status": "done",
     "wait": "",
     "deps": [],
-    "summary": "Merged in PR #31; load test on DEV-LAPTOP: 120 rps",
+    "summary": "Merged in PR #31; load test on DEV-LAPTOP: 120 rps, then on dev-laptop.corp.example.com",
     "details": [
      "Notes in c:/users/dev/shop/notes.md\r\nand C:\\Users\\developer\\x stays",
      "beep\u0007 removed"
@@ -95,6 +98,10 @@
      {
       "label": "mail",
       "href": "mailto:team@example.com"
+     },
+     {
+      "label": "repo",
+      "href": "https://dev:hunter2@git.example.com/shop"
      }
     ],
     "files": [
@@ -254,7 +261,7 @@
     "status": "done",
     "wait": "",
     "deps": [],
-    "summary": "Merged in PR #31; load test on <host>: 120 rps",
+    "summary": "Merged in PR #31; load test on <host>: 120 rps, then on <host>",
     "details": [
      "Notes in ~/shop/notes.md\nand C:\\Users\\developer\\x stays",
      "beep removed"

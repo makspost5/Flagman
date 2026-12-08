@@ -283,6 +283,17 @@
    }
   },
   {
+   "name": "zero-width body",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "comment", "body": "​⁠"},
+   "status": 400,
+   "error": {
+    "code": "invalid",
+    "field": "body"
+   }
+  },
+  {
    "name": "whitespace body",
    "channel": "agent",
    "owner": true,

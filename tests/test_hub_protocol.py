@@ -7,13 +7,16 @@ hub (Go) and fm (Python) implement the same rules and run the same fixtures.
 """
 from __future__ import annotations
 
+import io
 import json
 import re
+import shlex
+import tempfile
 import unittest
 from pathlib import Path
 
 from tests import helpers  # noqa: F401  (puts plugin/scripts on sys.path)
-from taskgraph import model
+from taskgraph import cli, model
 
 FIXTURES = Path(__file__).resolve().parent.parent / "docs" / "hub" / "fixtures"
 DOC = FIXTURES.parent / "protocol.md"
@@ -25,8 +28,14 @@ def load(name: str):
 
 
 FIELDS = load("snapshot-fields.json")
-CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f]")
-URL = re.compile(r"^https?://[^\s/?#]+\S*$", re.I)
+# control characters (tab and line feed allowed) and bidirectional overrides and isolates
+CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f‪-‮⁦-⁩]")
+# what does not count as text in an entry body: white space and zero-width characters
+BLANK = re.compile(r"^[\s​-‍⁠﻿]*$")
+# an absolute http(s) URL with a host and no user name or password
+URL = re.compile(r"^https?://[^\s/?#@]+(?:[/?#]\S*)?$", re.I)
+SNAPSHOT_BYTES = 1048576
+HOST_MIN = 4  # shorter host names are not replaced: they match ordinary words
 ENTRY_KINDS = ("decision", "question", "answer", "handoff", "blocker", "comment")
 CHANNEL_KINDS = {"agent": {"decision", "question", "answer", "handoff", "blocker"},
                  "web": {"answer", "comment"}}
@@ -146,15 +155,15 @@ def prepare(local: dict, context: dict) -> dict:
     """The snapshot fm sends for a local graph, per protocol.md "What the client must do"."""
     windows = context.get("os") == "windows"
     home = _home_pattern(context["home"], windows) if context.get("home") else None
-    host = context.get("host")
-    host_re = re.compile(r"(?<![A-Za-z0-9-])%s(?![A-Za-z0-9-])" % re.escape(host), re.I) \
-        if host else None
+    # the fully qualified name first, so that its domain goes with it
+    hosts = sorted((h for h in context.get("hosts", []) if len(h) >= HOST_MIN), key=len, reverse=True)
+    host_re = [re.compile(r"(?<![A-Za-z0-9-])%s(?![A-Za-z0-9-])" % re.escape(h), re.I) for h in hosts]
 
     def text(value: str) -> str:
         if home:
             value = home.sub("~", value)
-        if host_re:
-            value = host_re.sub("<host>", value)
+        for pattern in host_re:
+            value = pattern.sub("<host>", value)
         value = value.replace("\r\n", "\n").replace("\r", "\n")
         return CONTROL.sub("", value)
 
@@ -179,11 +188,19 @@ def prepare(local: dict, context: dict) -> dict:
                 return None
             return out
         if kind == "list":
-            out = []
+            out, seen = [], set()
             for n, v in enumerate(value):
                 got = walk(node["of"], v, "%s[%d]" % (path, n))
-                if got is not None:
-                    out.append(got)
+                if got is None:
+                    continue
+                # fm check does not catch duplicate group or session ids; the hub does
+                key = node.get("unique_key")
+                mark = got.get(key) if key else got if node.get("unique") else None
+                if mark is not None:
+                    if mark in seen:
+                        raise PrepareError("invalid", "%s[%d]%s" % (path, n, "." + key if key else ""))
+                    seen.add(mark)
+                out.append(got)
             if len(out) > node.get("max", len(out)):
                 raise PrepareError("too_many", path)
             return out
@@ -198,6 +215,9 @@ def prepare(local: dict, context: dict) -> dict:
                 return value if ok else None
             if "enum" in node and value not in node["enum"]:
                 return None
+            # ids and stage names are never changed: refuse instead
+            if CONTROL.search(value) or "\r" in value:
+                raise PrepareError("invalid", path)
             if len(value) > node.get("max", len(value)):
                 raise PrepareError("too_long", path)
             return value
@@ -210,6 +230,9 @@ def prepare(local: dict, context: dict) -> dict:
     out = walk(FIELDS["snapshot"], local, "")
     if out is None:
         raise PrepareError("invalid", "")
+    body = json.dumps({"base_rev": 0, "snapshot": out}, ensure_ascii=False, separators=(",", ":"))
+    if len(body.encode("utf-8")) > SNAPSHOT_BYTES:
+        raise PrepareError("too_large", "")
     return out
 
 
@@ -228,7 +251,7 @@ def entry_problems(case: dict, state: dict) -> list[tuple]:
     elif kind not in CHANNEL_KINDS[channel] or (channel == "agent" and not case["owner"]):
         problems.append((403, "forbidden", None))
     text = body.get("body")
-    if not isinstance(text, str) or not text.strip() or CONTROL.search(text):
+    if not isinstance(text, str) or BLANK.match(text) or CONTROL.search(text):
         problems.append((400, "invalid", "body"))
     elif len(text.encode("utf-8")) > ENTRY_BODY_BYTES:
         problems.append((400, "too_long", "body"))
@@ -257,9 +280,9 @@ class WaitTracker:
         for it in items:
             if it["status"] != "wait-me":
                 continue
+            wait = it.get("wait") or ""  # absent, null and "" are the same question
             old = self.waits.get(it["id"])
-            same = old is not None and old[0] == it.get("wait", "")
-            waits[it["id"]] = old if same else (it.get("wait", ""), self.last_seq)
+            waits[it["id"]] = old if old is not None and old[0] == wait else (wait, self.last_seq)
         self.waits = waits
         return {k: v[1] for k, v in waits.items()}
 
@@ -279,6 +302,31 @@ class WaitTracker:
 
 # --- tests ---------------------------------------------------------------------------------
 
+def paths(value, prefix: str = "") -> set:
+    """Field paths of a JSON value, lists written as []: items[].deps[].id."""
+    out = set()
+    if isinstance(value, dict):
+        for k, v in value.items():
+            p = "%s.%s" % (prefix, k) if prefix else k
+            out |= {p} | paths(v, p)
+    elif isinstance(value, list):
+        for v in value:
+            out |= paths(v, prefix + "[]")
+    return out
+
+
+def schema_paths(node: dict, prefix: str = "") -> set:
+    node = resolve(node)
+    out = set()
+    if node["type"] == "object":
+        for k, sub in node["fields"].items():
+            p = "%s.%s" % (prefix, k) if prefix else k
+            out |= {p} | schema_paths(sub, p)
+    elif node["type"] == "list":
+        out |= schema_paths(node["of"], prefix + "[]")
+    return out
+
+
 class FixtureFilesTests(unittest.TestCase):
     def test_every_fixture_is_listed_in_the_readme(self):
         readme = (FIXTURES / "README.md").read_text(encoding="utf-8")
@@ -296,23 +344,46 @@ class FixtureFilesTests(unittest.TestCase):
         self.assertNotIn("files", node["items"]["of"]["fields"])
         self.assertNotIn("dir", node["sessions"]["of"]["fields"])
 
-    def test_allow_list_covers_the_v1_format(self):
-        # A field of the local format that is not in the allow-list must be a deliberate
-        # omission: the local paths.
-        local = model.new_graph("K", "T")
-        self.assertLessEqual(set(local), set(FIELDS["snapshot"]["fields"]))
-        self.assertLessEqual(set(local["task"]), set(FIELDS["snapshot"]["fields"]["task"]["fields"]))
+    def test_allow_list_covers_what_fm_writes(self):
+        # Every field fm writes is in the allow-list, except the local paths: a new field in
+        # the local format must be added to the protocol or left out on purpose here.
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / ".tasks" / "K-1").mkdir(parents=True)
+            for line in (
+                    'init "Task" due=2026-12-20 link=Jira|https://jira.example.com/K-1',
+                    "group G title=Group estimate=2d",
+                    "session S name=one note=n",
+                    'add A1 "First" group=G session=S summary=s detail=d file=a.py '
+                    "link=PR|https://git.example.com/1",
+                    "session S queue=A1",
+                    'add A2 "Second" after=A1@code:part',
+                    "dep A2 +A1 note=n",
+                    "conflict A1 A2 same-file",
+                    'ask A1 "Which one?"'):
+                code = cli.main(["K-1"] + shlex.split(line), cwd=Path(tmp),
+                                out=io.StringIO(), err=io.StringIO())
+                self.assertEqual(code, 0, line)
+            local = model.parse((Path(tmp) / ".tasks" / "K-1" / "taskgraph.js")
+                                .read_text(encoding="utf-8"))
+        self.assertEqual(paths(local) - schema_paths(FIELDS["snapshot"]),
+                         {"items[].files", "sessions[].dir"})
 
     def test_doc_limits_match_the_fields(self):
         doc = DOC.read_text(encoding="utf-8")
         self.assertIn('"entry_body_bytes": %d' % ENTRY_BODY_BYTES, doc)
+        self.assertIn('"snapshot_bytes": %d' % SNAPSHOT_BYTES, doc)
         for kind in ENTRY_KINDS:
             self.assertIn("`%s`" % kind, doc)
+        # every field of the allow-list is named in the document's table
+        for path in schema_paths(FIELDS["snapshot"]):
+            self.assertIn("`%s`" % path.rsplit(".", 1)[-1], doc, path)
 
 
 class SnapshotTests(unittest.TestCase):
     def test_prepare_gives_the_sent_snapshot(self):
-        for path in sorted((FIXTURES / "snapshot").glob("prepare-*.json")):
+        files = sorted((FIXTURES / "snapshot").glob("prepare-*.json"))
+        self.assertEqual(len(files), 2)
+        for path in files:
             case = load("snapshot/" + path.name)
             with self.subTest(path.name):
                 self.assertEqual(model.validate(case["local"]), [], "local graph passes fm check")
@@ -321,7 +392,9 @@ class SnapshotTests(unittest.TestCase):
                 self.assertEqual(model.validate(case["sent"]), [], "sent graph passes fm check")
 
     def test_prepare_refuses(self):
-        for case in load("snapshot/refused.json"):
+        cases = load("snapshot/refused.json")
+        self.assertGreater(len(cases), 5)
+        for case in cases:
             with self.subTest(case["name"]):
                 self.assertEqual(model.validate(case["local"]), [])
                 with self.assertRaises(PrepareError) as cm:
@@ -330,13 +403,17 @@ class SnapshotTests(unittest.TestCase):
                                  (case["error"]["code"], case["error"]["field"]))
 
     def test_valid_snapshots(self):
-        for case in load("snapshot/valid.json"):
+        cases = load("snapshot/valid.json")
+        self.assertGreater(len(cases), 5)
+        for case in cases:
             with self.subTest(case["name"]):
                 self.assertEqual(request_problems(case["endpoint"], case["request"]), [])
                 self.assertEqual(model.validate(case["request"]["snapshot"]), [])
 
     def test_invalid_requests(self):
-        for case in load("snapshot/invalid.json"):
+        cases = load("snapshot/invalid.json")
+        self.assertGreater(len(cases), 40)
+        for case in cases:
             with self.subTest(case["name"]):
                 self.assertEqual(case["status"], 400)
                 got = request_problems(case["endpoint"], case["request"])
@@ -344,6 +421,17 @@ class SnapshotTests(unittest.TestCase):
                 code, field, details = got[0]
                 self.assertEqual((code, field), (case["error"]["code"], case["error"]["field"]))
                 self.assertEqual(details, case["error"].get("details"))
+
+    def test_prepare_refuses_a_snapshot_over_the_size_limit(self):
+        items = [{"id": "A%d" % n, "stage": -1, "status": "todo", "summary": "s" * 4000}
+                 for n in range(300)]
+        local = {"version": 1, "lang": "en", "stages": ["a", "b"], "items": items}
+        self.assertEqual(model.validate(local), [])
+        with self.assertRaises(PrepareError) as cm:
+            prepare(local, {})
+        self.assertEqual(cm.exception.code, "too_large")
+        local["items"] = items[:200]
+        prepare(local, {})
 
 
 class EntryTests(unittest.TestCase):
@@ -358,6 +446,7 @@ class EntryTests(unittest.TestCase):
             self.assertEqual(set(e), set(self.cases["entry_fields"]))
 
     def test_valid(self):
+        self.assertGreater(len(self.cases["valid"]), 5)
         for case in self.cases["valid"]:
             with self.subTest(case["name"]):
                 self.assertEqual(entry_problems(case, self.state), [])
@@ -368,6 +457,7 @@ class EntryTests(unittest.TestCase):
                     self.assertEqual(stored[key], case["request"].get(key))
 
     def test_invalid(self):
+        self.assertGreater(len(self.cases["invalid"]), 15)
         for case in self.cases["invalid"]:
             with self.subTest(case["name"]):
                 got = entry_problems(case, self.state)
@@ -380,6 +470,7 @@ class WaitSinceTests(unittest.TestCase):
     def test_scenario(self):
         fixture = load("wait-since.json")
         tracker = WaitTracker()
+        self.assertGreater(len(fixture["steps"]), 10)
         for n, step in enumerate(fixture["steps"], 1):
             with self.subTest(step=n, note=step.get("note")):
                 if "put" in step:

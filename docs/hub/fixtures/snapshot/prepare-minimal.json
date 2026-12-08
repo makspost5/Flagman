@@ -3,7 +3,9 @@
  "context": {
   "os": "linux",
   "home": "/home/dev",
-  "host": "box"
+  "hosts": [
+   "box"
+  ]
  },
  "local": {
   "version": 1,
