@@ -45,7 +45,7 @@ var known = map[string]string{
 type Config struct {
 	Addr     string     // listen address, host:port
 	DataDir  string     // directory with the database; the only place the hub writes to
-	BaseURL  string     // public URL of the hub, used in links; empty = derived from requests
+	BaseURL  string     // public URL of the hub for the links it gives out; not used yet
 	LogLevel slog.Level // debug, info, warn or error
 	TLSCert  string     // certificate file; empty = plain HTTP behind a reverse proxy
 	TLSKey   string     // key file for TLSCert
@@ -149,7 +149,11 @@ func readFile(path string) (map[string]string, error) {
 	out := map[string]string{}
 	sc := bufio.NewScanner(f)
 	for n := 1; sc.Scan(); n++ {
-		line := strings.TrimSpace(sc.Text())
+		raw := sc.Text()
+		if n == 1 {
+			raw = strings.TrimPrefix(raw, "\uFEFF") // BOM from Windows editors
+		}
+		line := strings.TrimSpace(raw)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
@@ -157,9 +161,6 @@ func readFile(path string) (map[string]string, error) {
 		key, val = strings.TrimSpace(key), strings.TrimSpace(val)
 		if !ok || key == "" {
 			return nil, fmt.Errorf("%s:%d: expected KEY=VALUE", path, n)
-		}
-		if n == 1 {
-			key = strings.TrimPrefix(key, "\uFEFF") // BOM from Windows editors
 		}
 		if !isKnown(key) {
 			return nil, fmt.Errorf("%s:%d: unknown setting %s (known: %s)", path, n, key, knownNames())

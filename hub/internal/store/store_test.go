@@ -272,3 +272,35 @@ func TestDatabaseFilesOwnerOnly(t *testing.T) {
 		}
 	}
 }
+
+// A database left with group or other bits (a restore, an older hub) is tightened.
+func TestExistingDatabaseIsTightened(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix file modes")
+	}
+	dir := t.TempDir()
+	s, err := Open(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	db := filepath.Join(dir, FileName)
+	if err := os.Chmod(db, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	fi, err := os.Stat(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := fi.Mode().Perm(); mode != 0o600 {
+		t.Fatalf("mode %o after open, want 600", mode)
+	}
+	if len(s.Warnings) != 0 {
+		t.Fatalf("warnings: %v", s.Warnings)
+	}
+}

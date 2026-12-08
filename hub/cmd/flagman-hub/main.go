@@ -110,6 +110,9 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, onListen fu
 		return err
 	}
 	defer st.Close()
+	for _, w := range st.Warnings {
+		log.Warn(w)
+	}
 
 	ln, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {

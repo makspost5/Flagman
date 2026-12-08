@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,6 +36,8 @@ type Store struct {
 	DB *sql.DB
 	// Schema is the schema version after Open; Applied is how many migrations Open ran.
 	Schema, Applied int
+	// Warnings are problems Open worked around; the caller logs them.
+	Warnings []string
 }
 
 // Open opens (creating if needed) the database in dataDir and brings its schema up to date.
@@ -44,7 +47,8 @@ func Open(ctx context.Context, dataDir string) (*Store, error) {
 		return nil, fmt.Errorf("data directory: %w", err)
 	}
 	path := filepath.Join(dataDir, FileName)
-	if err := restrictFiles(path); err != nil {
+	warnings, err := restrictFiles(path)
+	if err != nil {
 		return nil, err
 	}
 	db, err := sql.Open("sqlite", dsn(path))
@@ -58,7 +62,9 @@ func Open(ctx context.Context, dataDir string) (*Store, error) {
 	for attempt := 1; ; attempt++ {
 		err = db.PingContext(ctx)
 		if err == nil {
-			applied, err = Migrate(ctx, db, Migrations)
+			var n int
+			n, err = Migrate(ctx, db, Migrations)
+			applied += n
 		}
 		if err == nil || !isBusy(err) || attempt == 10 {
 			break
@@ -73,35 +79,62 @@ func Open(ctx context.Context, dataDir string) (*Store, error) {
 	}
 	if err != nil {
 		db.Close()
-		return nil, fmt.Errorf("open database %s: %w (is the directory writable by the user the hub "+
-			"runs as? In the image that is uid 65532)", path, err)
+		if isAccess(err) {
+			return nil, fmt.Errorf("open database %s: %w%s", path, err, writableHint)
+		}
+		return nil, fmt.Errorf("open database %s: %w", path, err)
 	}
 	version, err := Version(ctx, db)
 	if err != nil {
 		db.Close()
 		return nil, err
 	}
-	return &Store{DB: db, Schema: version, Applied: applied}, nil
+	return &Store{DB: db, Schema: version, Applied: applied, Warnings: warnings}, nil
 }
 
-// restrictFiles makes the database readable by its owner only. SQLite creates the -wal and
-// -shm files with the mode of the database file, so creating that file ourselves with 0600
-// covers all three; files left by an older hub are tightened too.
-func restrictFiles(path string) error {
+const writableHint = " (is the directory writable by the user the hub runs as? In the image that is uid 65532)"
+
+// restrictFiles keeps the database away from other users. A new database file is created
+// with mode 0600, and SQLite gives the -wal and -shm files the mode of the database file, so
+// that covers all three. Files with group or other bits (left by an older hub, a restore or
+// a first run as another user) are tightened; when the hub may not change the mode, because
+// it does not own the file, it says so in a warning and starts anyway.
+func restrictFiles(path string) ([]string, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	switch {
 	case err == nil:
 		f.Close()
 	case !errors.Is(err, fs.ErrExist):
-		return fmt.Errorf("create database %s: %w (is the directory writable by the user the hub "+
-			"runs as? In the image that is uid 65532)", path, err)
+		return nil, fmt.Errorf("create database %s: %w%s", path, err, writableHint)
 	}
+	if runtime.GOOS == "windows" {
+		return nil, nil // no unix modes; the data directory's ACL applies
+	}
+	var warnings []string
 	for _, p := range []string{path, path + "-wal", path + "-shm"} {
-		if err := os.Chmod(p, 0o600); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("restrict database file: %w", err)
+		fi, err := os.Stat(p)
+		if err != nil || fi.Mode().Perm()&0o077 == 0 {
+			continue
+		}
+		if err := os.Chmod(p, fi.Mode().Perm()&0o700); err != nil {
+			warnings = append(warnings, fmt.Sprintf("%s is readable by other users (mode %o) and the "+
+				"hub cannot change that: %v; make the hub's user its owner or set the mode to 600",
+				p, fi.Mode().Perm(), err))
 		}
 	}
-	return nil
+	return warnings, nil
+}
+
+// isAccess reports errors that mean the hub may not open or write the database files.
+func isAccess(err error) bool {
+	var se *sqlite.Error
+	if errors.As(err, &se) {
+		switch se.Code() & 0xff {
+		case sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_READONLY, sqlite3.SQLITE_PERM:
+			return true
+		}
+	}
+	return errors.Is(err, fs.ErrPermission)
 }
 
 func isBusy(err error) bool {

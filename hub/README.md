@@ -26,7 +26,9 @@ docker run --read-only -p 8080:8080 -v flagman-hub-data:/data flagman-hub
 
 The image is distroless, runs as user 65532 and writes only to the `/data` volume. A bind
 mount must be writable by that user (`chown 65532:65532 <dir>`). The image sets no settings
-in its environment, so a mounted config file is not overridden.
+in its environment, so a mounted config file is not overridden. The data directory is found
+relative to the working directory `/`: if you change the working directory (`docker run -w`,
+`workingDir` in Kubernetes), set `FLAGMAN_HUB_DATA_DIR=/data` as well.
 
 Run one hub per database. Two hubs starting on the same volume (a rolling update) both come
 up, but SQLite allows one writer at a time, so the hub does not scale by adding replicas.
@@ -77,8 +79,10 @@ SQLite in WAL mode through a pure Go driver (no CGO). Schema migrations are buil
 binary and applied at start. A hub refuses to start on a database written by a newer hub;
 run the newer version or restore a backup made for this one.
 
-The database files are readable by the hub's user only (mode 0600; on Linux and macOS the
-hub also runs with umask 077).
+On Linux and macOS the database files are readable by the hub's user only: the hub creates
+them with mode 0600, runs with umask 077 and removes group and other bits from files left by
+a restore or an older version. If it does not own a file and so cannot change its mode, it
+logs a warning and starts anyway. On Windows the data directory's access list applies.
 
 ## Tests
 

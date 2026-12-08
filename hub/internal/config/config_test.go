@@ -151,3 +151,18 @@ func TestFileWithBOM(t *testing.T) {
 		t.Fatalf("addr %q", c.Addr)
 	}
 }
+
+func TestFileWithBOMBeforeCommentOrBlank(t *testing.T) {
+	for name, body := range map[string]string{
+		"comment":          "\uFEFF# hub settings\n" + KeyAddr + "=:7001\n",
+		"comment with =":   "\uFEFF# a=b\n" + KeyAddr + "=:7001\n",
+		"blank first line": "\uFEFF\n" + KeyAddr + "=:7001\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := write(t, "bom.env", body)
+			if c := load(t, map[string]string{KeyConfig: path}); c.Addr != ":7001" {
+				t.Fatalf("addr %q", c.Addr)
+			}
+		})
+	}
+}

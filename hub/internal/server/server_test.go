@@ -148,4 +148,7 @@ func TestLongPathIsCutInLog(t *testing.T) {
 	if logs.Len() > 1000 {
 		t.Fatalf("log line is %d bytes", logs.Len())
 	}
+	if !strings.Contains(logs.String(), `"path":"/aaa`) || !strings.Contains(logs.String(), `a..."`) {
+		t.Fatalf("cut path not logged: %s", logs)
+	}
 }

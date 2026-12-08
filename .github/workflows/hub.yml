@@ -75,7 +75,8 @@ jobs:
           curl -fsS http://127.0.0.1:18080/ | grep -q "Flagman hub"
           kill $pid || true
           cat hub.log
-          grep -q '"migrations_applied":1' hub.log
+          # a fresh data directory: at least one migration ran
+          grep -q '"migrations_applied":[1-9]' hub.log
 
   image:
     name: image
@@ -114,7 +115,7 @@ jobs:
           }
           start
           wait_healthy
-          docker logs hub 2>&1 | grep -q '"migrations_applied":1'
+          docker logs hub 2>&1 | grep -q '"migrations_applied":[1-9]'
           curl -fsS http://127.0.0.1:8080/healthz
           curl -fsS http://127.0.0.1:8080/readyz
           curl -fsS http://127.0.0.1:8080/version
