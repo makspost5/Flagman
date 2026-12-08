@@ -1,0 +1,131 @@
+package config
+
+import (
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func env(m map[string]string) (func(string) string, []string) {
+	var list []string
+	for k, v := range m {
+		list = append(list, k+"="+v)
+	}
+	return func(k string) string { return m[k] }, list
+}
+
+func write(t *testing.T, name, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func load(t *testing.T, m map[string]string) Config {
+	t.Helper()
+	get, list := env(m)
+	c, _, err := Load(get, list)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	return c
+}
+
+func loadErr(t *testing.T, m map[string]string, want string) {
+	t.Helper()
+	get, list := env(m)
+	_, _, err := Load(get, list)
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("error = %v, want it to contain %q", err, want)
+	}
+}
+
+func TestDefaults(t *testing.T) {
+	c := load(t, nil)
+	if c.Addr != ":8080" || c.DataDir != "data" || c.LogLevel != slog.LevelInfo || c.BaseURL != "" || c.TLSCert != "" {
+		t.Fatalf("defaults: %+v", c)
+	}
+}
+
+func TestEnvironment(t *testing.T) {
+	c := load(t, map[string]string{
+		KeyAddr:     "127.0.0.1:9000",
+		KeyDataDir:  "/srv/hub",
+		KeyLogLevel: "debug",
+		KeyBaseURL:  "https://hub.example.com/",
+	})
+	if c.Addr != "127.0.0.1:9000" || c.DataDir != "/srv/hub" || c.LogLevel != slog.LevelDebug {
+		t.Fatalf("env: %+v", c)
+	}
+	if c.BaseURL != "https://hub.example.com" {
+		t.Fatalf("trailing slash kept: %q", c.BaseURL)
+	}
+}
+
+func TestFileAndEnvironmentWins(t *testing.T) {
+	path := write(t, "hub.env", "# comment\n\n"+
+		KeyAddr+"=:7000\n"+
+		KeyDataDir+` = "/var/lib/flagman hub"`+"\n"+
+		KeyLogLevel+"='warn'\n")
+	c := load(t, map[string]string{KeyConfig: path, KeyAddr: ":9999"})
+	if c.Addr != ":9999" {
+		t.Fatalf("environment must win over the file, got %q", c.Addr)
+	}
+	if c.DataDir != "/var/lib/flagman hub" || c.LogLevel != slog.LevelWarn {
+		t.Fatalf("file values: %+v", c)
+	}
+}
+
+func TestSecretFromFile(t *testing.T) {
+	secret := write(t, "base", "https://hub.example.com\r\n")
+	c := load(t, map[string]string{KeyBaseURL + "_FILE": secret})
+	if c.BaseURL != "https://hub.example.com" {
+		t.Fatalf("value from _FILE: %q", c.BaseURL)
+	}
+
+	// _FILE inside the config file works too
+	cfg := write(t, "hub.env", KeyBaseURL+"_FILE="+secret+"\n")
+	c = load(t, map[string]string{KeyConfig: cfg})
+	if c.BaseURL != "https://hub.example.com" {
+		t.Fatalf("value from _FILE in config file: %q", c.BaseURL)
+	}
+}
+
+func TestErrors(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "nope")
+	cases := []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"value and _FILE", map[string]string{KeyAddr: ":1", KeyAddr + "_FILE": "x"}, "both set"},
+		{"missing _FILE", map[string]string{KeyAddr + "_FILE": missing}, KeyAddr + "_FILE"},
+		{"missing config file", map[string]string{KeyConfig: missing}, "config file"},
+		{"bad log level", map[string]string{KeyLogLevel: "loud"}, KeyLogLevel},
+		{"cert without key", map[string]string{KeyTLSCert: "c.pem"}, "set together"},
+		{"base url scheme", map[string]string{KeyBaseURL: "hub.example.com"}, KeyBaseURL},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) { loadErr(t, tc.env, tc.want) })
+	}
+}
+
+func TestFileRejectsUnknownAndMalformed(t *testing.T) {
+	loadErr(t, map[string]string{KeyConfig: write(t, "a.env", "FLAGMAN_HUB_ADR=:1\n")}, "unknown setting FLAGMAN_HUB_ADR")
+	loadErr(t, map[string]string{KeyConfig: write(t, "b.env", "just text\n")}, ":1: expected KEY=VALUE")
+}
+
+func TestUnknownEnvironmentWarns(t *testing.T) {
+	get, list := env(map[string]string{"FLAGMAN_HUB_ADR": ":1", "PATH": "/bin"})
+	_, warnings, err := Load(get, list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "FLAGMAN_HUB_ADR") {
+		t.Fatalf("warnings: %v", warnings)
+	}
+}

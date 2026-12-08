@@ -5,6 +5,14 @@ All notable changes to Flagman are listed here. The format follows
 [Semantic Versioning](https://semver.org/): what stays stable within 1.x is under
 [Compatibility](README.md#compatibility) in the README.
 
+## [Unreleased]
+
+### Added
+
+- Team hub skeleton in `hub/` (2.0.0, #56): the `flagman-hub` Go binary with settings from
+  environment variables or a file, SQLite with built-in migrations, `/healthz` and `/readyz`,
+  JSON logs, a distroless container image and CI on Linux, macOS and Windows.
+
 ## [1.0.0] - 2026-11-17
 
 The first public release. Earlier builds were published as 0.2.0 without tags; this entry
