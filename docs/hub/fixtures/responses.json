@@ -1,0 +1,389 @@
+{
+ "GET /api/v1/info": {
+  "status": 200,
+  "body": {
+   "api": 1,
+   "hub_version": "2.0.0",
+   "base_url": "https://hub.example.com",
+   "features": [],
+   "limits": {
+    "request_bytes": 65536,
+    "snapshot_bytes": 1048576,
+    "entry_body_bytes": 4096,
+    "entries_page": 500
+   }
+  }
+ },
+ "GET /api/v1/me": {
+  "status": 200,
+  "body": {
+   "id": "u_8d2k4m1q",
+   "login": "ivan",
+   "name": "Ivan Petrov",
+   "role": "member"
+  }
+ },
+ "POST /api/v1/device/code": {
+  "status": 200,
+  "body": {
+   "device_code": "fmh_dc_4kQ9bT2xLwZr7NvP0sYeHc",
+   "user_code": "WDJB-MJHT",
+   "verification_uri": "https://hub.example.com/device",
+   "verification_uri_complete": "https://hub.example.com/device?code=WDJB-MJHT",
+   "expires_in": 600,
+   "interval": 5
+  }
+ },
+ "POST /api/v1/token (device_code)": {
+  "status": 200,
+  "body": {
+   "access_token": "fmh_at_EXAMPLEnotARealToken000000000",
+   "token_type": "Bearer",
+   "expires_in": 3600,
+   "refresh_token": "fmh_rt_EXAMPLEnotARealToken000000000",
+   "user": {
+    "id": "u_8d2k4m1q",
+    "login": "ivan",
+    "name": "Ivan Petrov"
+   }
+  }
+ },
+ "POST /api/v1/token (pending)": {
+  "status": 400,
+  "body": {
+   "error": {
+    "code": "authorization_pending",
+    "message": "the code is not confirmed yet",
+    "field": null,
+    "details": null
+   }
+  }
+ },
+ "POST /api/v1/token (refresh)": {
+  "status": 200,
+  "body": {
+   "access_token": "fmh_at_EXAMPLEnotARealToken111111111",
+   "token_type": "Bearer",
+   "expires_in": 3600,
+   "user": {
+    "id": "u_8d2k4m1q",
+    "login": "ivan",
+    "name": "Ivan Petrov"
+   }
+  }
+ },
+ "POST /api/v1/token (revoked)": {
+  "status": 400,
+  "body": {
+   "error": {
+    "code": "invalid_grant",
+    "message": "the refresh token is revoked or expired; sign in again",
+    "field": null,
+    "details": null
+   }
+  }
+ },
+ "POST /api/v1/token/revoke": {
+  "status": 204,
+  "body": null
+ },
+ "POST /api/v1/graphs": {
+  "status": 201,
+  "headers": {
+   "Location": "/api/v1/graphs/k7q2m9x4p1ab"
+  },
+  "body": {
+   "id": "k7q2m9x4p1ab",
+   "url": "https://hub.example.com/g/k7q2m9x4p1ab",
+   "owner": {
+    "id": "u_8d2k4m1q",
+    "login": "ivan",
+    "name": "Ivan Petrov"
+   },
+   "created_at": "2026-12-08T07:59:26.123Z",
+   "rev": 1,
+   "updated_at": "2026-12-08T07:59:26.123Z",
+   "owner_synced_at": "2026-12-08T07:59:26.123Z",
+   "last_seq": 0
+  }
+ },
+ "GET /api/v1/graphs/{id}": {
+  "status": 200,
+  "body": {
+   "id": "k7q2m9x4p1ab",
+   "url": "https://hub.example.com/g/k7q2m9x4p1ab",
+   "owner": {
+    "id": "u_8d2k4m1q",
+    "login": "ivan",
+    "name": "Ivan Petrov"
+   },
+   "created_at": "2026-12-08T07:59:26.123Z",
+   "rev": 7,
+   "updated_at": "2026-12-08T10:15:02.418Z",
+   "owner_synced_at": "2026-12-08T10:20:40.007Z",
+   "last_seq": 3
+  }
+ },
+ "GET /api/v1/graphs/{id} (unauthorized)": {
+  "status": 401,
+  "body": {
+   "error": {
+    "code": "unauthorized",
+    "message": "sign in first",
+    "field": null,
+    "details": null
+   }
+  },
+  "headers": {
+   "WWW-Authenticate": "Bearer"
+  }
+ },
+ "GET /api/v1/graphs/{id} (missing)": {
+  "status": 404,
+  "body": {
+   "error": {
+    "code": "not_found",
+    "message": "no such graph",
+    "field": null,
+    "details": null
+   }
+  }
+ },
+ "GET /api/v1/graphs/{id}/snapshot": {
+  "status": 200,
+  "headers": {
+   "ETag": "\"7\""
+  },
+  "body": {
+   "rev": 7,
+   "updated_at": "2026-12-08T10:15:02.418Z",
+   "wait_since": {},
+   "snapshot": {
+    "version": 1,
+    "lang": "en",
+    "task": {
+     "key": "T-1",
+     "title": "Task",
+     "rev": 3
+    },
+    "stages": [
+     "plan",
+     "code",
+     "done"
+    ],
+    "groups": [
+     {
+      "id": "G",
+      "title": "Group"
+     }
+    ],
+    "sessions": [
+     {
+      "id": "S1",
+      "name": "one",
+      "queue": [
+       "A1"
+      ]
+     }
+    ],
+    "items": [
+     {
+      "id": "A1",
+      "title": "First",
+      "group": "G",
+      "session": "S1",
+      "stage": 0,
+      "status": "doing",
+      "links": [
+       {
+        "label": "PR",
+        "href": "https://git.example.com/pr/1"
+       }
+      ]
+     },
+     {
+      "id": "A2",
+      "title": "Second",
+      "stage": -1,
+      "status": "todo",
+      "deps": [
+       {
+        "id": "A1"
+       }
+      ]
+     }
+    ],
+    "conflicts": [
+     {
+      "a": "A1",
+      "b": "A2",
+      "why": "same file"
+     }
+    ],
+    "history": [
+     {
+      "rev": 3,
+      "at": "2026-12-08T10:00:00",
+      "msg": "add A2"
+     }
+    ]
+   }
+  }
+ },
+ "GET /api/v1/graphs/{id}/snapshot (not modified)": {
+  "status": 304,
+  "headers": {
+   "ETag": "\"7\""
+  },
+  "body": null
+ },
+ "PUT /api/v1/graphs/{id}/snapshot": {
+  "status": 200,
+  "body": {
+   "rev": 8,
+   "updated_at": "2026-12-08T10:16:40.007Z",
+   "changed": true,
+   "wait_since": {}
+  }
+ },
+ "PUT /api/v1/graphs/{id}/snapshot (conflict)": {
+  "status": 409,
+  "body": {
+   "error": {
+    "code": "rev_conflict",
+    "message": "the hub has snapshot rev 8; this one was based on rev 7",
+    "field": null,
+    "details": {
+     "rev": 8
+    }
+   }
+  }
+ },
+ "PUT /api/v1/graphs/{id}/snapshot (not the owner)": {
+  "status": 403,
+  "body": {
+   "error": {
+    "code": "forbidden",
+    "message": "only the owner of the graph writes its snapshot",
+    "field": null,
+    "details": null
+   }
+  }
+ },
+ "PUT /api/v1/graphs/{id}/snapshot (too long)": {
+  "status": 400,
+  "body": {
+   "error": {
+    "code": "too_long",
+    "message": "the text is longer than 500 characters",
+    "field": "snapshot.items[3].title",
+    "details": {
+     "max": 500
+    }
+   }
+  }
+ },
+ "GET /api/v1/graphs/{id}/entries?since=0": {
+  "status": 200,
+  "body": {
+   "entries": [
+    {
+     "seq": 1,
+     "item": "A1",
+     "kind": "question",
+     "body": "Keep the old retry policy or take the new one?",
+     "reply_to": null,
+     "author": {
+      "id": "u_8d2k4m1q",
+      "login": "ivan",
+      "name": "Ivan Petrov"
+     },
+     "via": "agent",
+     "created_at": "2026-12-08T10:00:00.000Z",
+     "hidden": false
+    },
+    {
+     "seq": 2,
+     "item": "A1",
+     "kind": "comment",
+     "body": null,
+     "reply_to": null,
+     "author": {
+      "id": "u_5m0x2c7d",
+      "login": "maria",
+      "name": "Maria Ivanova"
+     },
+     "via": "web",
+     "created_at": "2026-12-08T10:01:00.000Z",
+     "hidden": true
+    },
+    {
+     "seq": 3,
+     "item": null,
+     "kind": "hide",
+     "body": null,
+     "reply_to": 2,
+     "author": {
+      "id": "u_5m0x2c7d",
+      "login": "maria",
+      "name": "Maria Ivanova"
+     },
+     "via": "web",
+     "created_at": "2026-12-08T10:02:00.000Z",
+     "hidden": false
+    }
+   ],
+   "more": false
+  }
+ },
+ "POST /api/v1/graphs/{id}/entries": {
+  "status": 201,
+  "body": {
+   "seq": 4,
+   "item": "A1",
+   "kind": "decision",
+   "body": "Keep the old retry policy; the new one waits for #80.",
+   "reply_to": null,
+   "author": {
+    "id": "u_8d2k4m1q",
+    "login": "ivan",
+    "name": "Ivan Petrov"
+   },
+   "via": "agent",
+   "created_at": "2026-12-08T11:04:00.000Z",
+   "hidden": false
+  }
+ },
+ "POST /api/v1/graphs/{id}/entries (rate limited)": {
+  "status": 429,
+  "body": {
+   "error": {
+    "code": "rate_limited",
+    "message": "too many requests; try again later",
+    "field": null,
+    "details": null
+   }
+  },
+  "headers": {
+   "Retry-After": "30"
+  }
+ },
+ "POST /api/v1/graphs/{id}/entries/{seq}/hide": {
+  "status": 200,
+  "body": {
+   "seq": 3,
+   "item": null,
+   "kind": "hide",
+   "body": null,
+   "reply_to": 2,
+   "author": {
+    "id": "u_5m0x2c7d",
+    "login": "maria",
+    "name": "Maria Ivanova"
+   },
+   "via": "web",
+   "created_at": "2026-12-08T10:02:00.000Z",
+   "hidden": false
+  }
+ }
+}

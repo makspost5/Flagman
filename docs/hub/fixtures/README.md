@@ -1,0 +1,54 @@
+# Hub protocol fixtures
+
+Test data for [the hub protocol](../protocol.md). The hub (Go, `hub/`) and `fm` (Python,
+`plugin/scripts/`) both run their tests against these files, so the two sides cannot drift
+apart. `tests/test_hub_protocol.py` checks the fixtures against a small reference of the
+rules, so the fixtures cannot drift from the document either.
+
+When you change the protocol, change the document, the fixtures and the reference in the
+same pull request.
+
+## Files
+
+| File | What it holds | Hub tests | `fm` tests |
+|---|---|---|---|
+| `snapshot-fields.json` | The snapshot allow-list: every field, its type, limits and references. | The validator accepts exactly these fields with these rules. | The allow-list keeps exactly these fields. |
+| `snapshot/prepare-full.json` | A local graph with everything the client must strip, drop, replace, clean or cut (`local`), the person's home directory, host name and OS (`context`), and the snapshot to send (`sent`). | `sent` is accepted. | Preparing `local` in `context` gives `sent`. |
+| `snapshot/prepare-minimal.json` | The same for an old graph with only the required fields. | `sent` is accepted. | Preparing `local` gives `sent`. |
+| `snapshot/refused.json` | Local graphs the client must refuse to send, with the code and field it reports. | | Preparing `local` fails with `error`. |
+| `snapshot/valid.json` | Requests the hub accepts: `endpoint` (`POST graphs` or `PUT snapshot`) and `request` (the body). | Accepted. | |
+| `snapshot/invalid.json` | Requests with exactly one problem each and the error the hub answers: `status`, `error.code`, `error.field` and, for limits, `error.details`. | Answered with that error. | |
+| `entries/cases.json` | Entry requests against one graph state (`state`): `valid` with the stored entry the hub returns, `invalid` with the error. `channel` is `agent` (bearer token) or `web` (session cookie); `owner` tells whether the caller owns the graph. | Accepted or answered with that error. | |
+| `wait-since.json` | A sequence of snapshots and entries with the expected `wait_since` and the items that count as answered after each step. | `wait_since` after each step. | Which answers move an item out of `wait-me`. |
+| `responses.json` | Example responses by endpoint: `status`, `headers` and `body`. Seq numbers, times, ids and tokens are examples. | Responses have the same fields and types. | The fake hub in the client tests serves them. |
+
+Values in `stored` and in `responses.json` that the hub sets (`seq`, `created_at`, ids,
+tokens, times) are examples: compare their presence and type, not their value.
+
+## Rules of `snapshot-fields.json`
+
+`snapshot` is the root node; `definitions` holds nodes used in several places, referred to
+as `{"$ref": "name"}`. A node has a `type` and rules by type:
+
+- **`object`**: `fields` maps each allowed key to its node; `required` lists keys that must
+  be present and not `null`. Any other key is `unknown_field`. A key that is not required
+  may be absent or `null`.
+- **`list`**: `of` is the node of every element. `min` and `max` bound the number of
+  elements: fewer than `min` is `invalid`, more than `max` is `too_many`. `unique: true`
+  means no two elements are equal; `unique_key: "id"` means no two elements have the same
+  `id`. The duplicate (the later one) is `invalid`.
+- **`string`**: `min` and `max` bound the length in characters (Unicode code points): over
+  `max` is `too_long`, under `min` is `invalid`. `enum` lists the allowed values. `ref`
+  names a top-level list (`items`, `groups`, `sessions`) whose element ids the value must
+  be one of. `url: true` means an absolute `http` or `https` URL with a host. Every string
+  must be free of the control characters the protocol rejects.
+- **`int`**: a JSON number without a fraction or exponent; `true` and `false` are not
+  numbers. `min`, `max` and `enum` as for strings. `stage: "item"` means
+  `-1 ≤ value < len(stages)`; `stage: "dep"` means `0 ≤ value < len(stages)`.
+
+`cut: true` on a string marks the text fields: the client replaces local names in them and
+cuts them to `max - 1` characters plus `…` instead of refusing to send (protocol, "What the
+client must do before sending"). For the hub a `cut` field is like any other.
+
+Error paths start at the request body: `snapshot.items[0].title`. In `snapshot/refused.json`
+they start at the graph: `items[0].id`.

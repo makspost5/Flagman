@@ -1,0 +1,440 @@
+{
+ "description": "POST /api/v1/graphs/{id}/entries against the graph state below. channel: agent (bearer token) or web (session cookie); owner: the caller owns the graph (ivan does, maria does not). stored: what the hub returns (seq, created_at and author are examples).",
+ "entry_fields": [
+  "seq",
+  "item",
+  "kind",
+  "body",
+  "reply_to",
+  "author",
+  "via",
+  "created_at",
+  "hidden"
+ ],
+ "state": {
+  "owner": {
+   "id": "u_8d2k4m1q",
+   "login": "ivan",
+   "name": "Ivan Petrov"
+  },
+  "snapshot": {
+   "version": 1,
+   "lang": "en",
+   "task": {
+    "key": "T-1",
+    "title": "Task",
+    "rev": 3
+   },
+   "stages": [
+    "plan",
+    "code",
+    "done"
+   ],
+   "groups": [
+    {
+     "id": "G",
+     "title": "Group"
+    }
+   ],
+   "sessions": [
+    {
+     "id": "S1",
+     "name": "one",
+     "queue": [
+      "A1"
+     ]
+    }
+   ],
+   "items": [
+    {
+     "id": "A1",
+     "title": "First",
+     "group": "G",
+     "session": "S1",
+     "stage": 0,
+     "status": "doing",
+     "links": [
+      {
+       "label": "PR",
+       "href": "https://git.example.com/pr/1"
+      }
+     ]
+    },
+    {
+     "id": "A2",
+     "title": "Second",
+     "stage": -1,
+     "status": "todo",
+     "deps": [
+      {
+       "id": "A1"
+      }
+     ]
+    }
+   ],
+   "conflicts": [
+    {
+     "a": "A1",
+     "b": "A2",
+     "why": "same file"
+    }
+   ],
+   "history": [
+    {
+     "rev": 3,
+     "at": "2026-12-08T10:00:00",
+     "msg": "add A2"
+    }
+   ]
+  },
+  "entries": [
+   {
+    "seq": 1,
+    "item": "A1",
+    "kind": "question",
+    "body": "Keep the old retry policy or take the new one?",
+    "reply_to": null,
+    "author": {
+     "id": "u_8d2k4m1q",
+     "login": "ivan",
+     "name": "Ivan Petrov"
+    },
+    "via": "agent",
+    "created_at": "2026-12-08T10:00:00.000Z",
+    "hidden": false
+   },
+   {
+    "seq": 2,
+    "item": "A1",
+    "kind": "comment",
+    "body": null,
+    "reply_to": null,
+    "author": {
+     "id": "u_5m0x2c7d",
+     "login": "maria",
+     "name": "Maria Ivanova"
+    },
+    "via": "web",
+    "created_at": "2026-12-08T10:01:00.000Z",
+    "hidden": true
+   },
+   {
+    "seq": 3,
+    "item": null,
+    "kind": "hide",
+    "body": null,
+    "reply_to": 2,
+    "author": {
+     "id": "u_5m0x2c7d",
+     "login": "maria",
+     "name": "Maria Ivanova"
+    },
+    "via": "web",
+    "created_at": "2026-12-08T10:02:00.000Z",
+    "hidden": false
+   }
+  ]
+ },
+ "valid": [
+  {
+   "name": "owner's agent: decision on an item",
+   "channel": "agent",
+   "owner": true,
+   "request": {"kind": "decision", "item": "A1", "body": "Keep the old retry policy; the new one waits for #80."},
+   "stored": {"seq": 4, "item": "A1", "kind": "decision", "body": "Keep the old retry policy; the new one waits for #80.", "reply_to": null, "author": {"id": "u_8d2k4m1q", "login": "ivan", "name": "Ivan Petrov"}, "via": "agent", "created_at": "2026-12-08T11:04:00.000Z", "hidden": false}
+  },
+  {
+   "name": "owner's agent: handoff for the whole graph",
+   "channel": "agent",
+   "owner": true,
+   "request": {"kind": "handoff", "body": "API done; the web part starts from W1. Watch the webhook timeouts."},
+   "stored": {"seq": 5, "item": null, "kind": "handoff", "body": "API done; the web part starts from W1. Watch the webhook timeouts.", "reply_to": null, "author": {"id": "u_8d2k4m1q", "login": "ivan", "name": "Ivan Petrov"}, "via": "agent", "created_at": "2026-12-08T11:05:00.000Z", "hidden": false}
+  },
+  {
+   "name": "owner's agent: answer to its own question",
+   "channel": "agent",
+   "owner": true,
+   "request": {"kind": "answer", "item": "A1", "body": "Old policy.", "reply_to": 1},
+   "stored": {"seq": 6, "item": "A1", "kind": "answer", "body": "Old policy.", "reply_to": 1, "author": {"id": "u_8d2k4m1q", "login": "ivan", "name": "Ivan Petrov"}, "via": "agent", "created_at": "2026-12-08T11:06:00.000Z", "hidden": false}
+  },
+  {
+   "name": "teammate on the web: answer",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "answer", "item": "A1", "body": "Old one, the new policy is not reviewed yet.", "reply_to": 1},
+   "stored": {"seq": 7, "item": "A1", "kind": "answer", "body": "Old one, the new policy is not reviewed yet.", "reply_to": 1, "author": {"id": "u_5m0x2c7d", "login": "maria", "name": "Maria Ivanova"}, "via": "web", "created_at": "2026-12-08T11:07:00.000Z", "hidden": false}
+  },
+  {
+   "name": "teammate on the web: comment with explicit nulls",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "comment", "item": null, "body": "Looks good.", "reply_to": null},
+   "stored": {"seq": 8, "item": null, "kind": "comment", "body": "Looks good.", "reply_to": null, "author": {"id": "u_5m0x2c7d", "login": "maria", "name": "Maria Ivanova"}, "via": "web", "created_at": "2026-12-08T11:08:00.000Z", "hidden": false}
+  },
+  {
+   "name": "owner on the web: comment",
+   "channel": "web",
+   "owner": true,
+   "request": {"kind": "comment", "item": "A2", "body": "Starting this tomorrow."},
+   "stored": {"seq": 9, "item": "A2", "kind": "comment", "body": "Starting this tomorrow.", "reply_to": null, "author": {"id": "u_8d2k4m1q", "login": "ivan", "name": "Ivan Petrov"}, "via": "web", "created_at": "2026-12-08T11:09:00.000Z", "hidden": false}
+  },
+  {
+   "name": "body of exactly 4096 bytes",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "comment", "body": "жжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжж"},
+   "stored": {"seq": 10, "item": null, "kind": "comment", "body": "жжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжж", "reply_to": null, "author": {"id": "u_5m0x2c7d", "login": "maria", "name": "Maria Ivanova"}, "via": "web", "created_at": "2026-12-08T11:10:00.000Z", "hidden": false}
+  },
+  {
+   "name": "body with tab and line feed",
+   "channel": "agent",
+   "owner": true,
+   "request": {"kind": "blocker", "item": "A2", "body": "Waiting for:\n\t- access to the sandbox"},
+   "stored": {"seq": 11, "item": "A2", "kind": "blocker", "body": "Waiting for:\n\t- access to the sandbox", "reply_to": null, "author": {"id": "u_8d2k4m1q", "login": "ivan", "name": "Ivan Petrov"}, "via": "agent", "created_at": "2026-12-08T11:11:00.000Z", "hidden": false}
+  }
+ ],
+ "invalid": [
+  {
+   "name": "unknown kind",
+   "channel": "agent",
+   "owner": true,
+   "request": {"kind": "note", "item": "A1", "body": "x"},
+   "status": 400,
+   "error": {
+    "code": "invalid",
+    "field": "kind"
+   }
+  },
+  {
+   "name": "kind hide",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "hide", "item": "A1", "body": "x"},
+   "status": 400,
+   "error": {
+    "code": "invalid",
+    "field": "kind"
+   }
+  },
+  {
+   "name": "kind missing",
+   "channel": "agent",
+   "owner": true,
+   "request": {"item": "A1", "body": "x"},
+   "status": 400,
+   "error": {
+    "code": "invalid",
+    "field": "kind"
+   }
+  },
+  {
+   "name": "comment from fm",
+   "channel": "agent",
+   "owner": true,
+   "request": {"kind": "comment", "item": "A1", "body": "x"},
+   "status": 403,
+   "error": {
+    "code": "forbidden",
+    "field": null
+   }
+  },
+  {
+   "name": "decision from the web",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "decision", "item": "A1", "body": "x"},
+   "status": 403,
+   "error": {
+    "code": "forbidden",
+    "field": null
+   }
+  },
+  {
+   "name": "question from the web",
+   "channel": "web",
+   "owner": true,
+   "request": {"kind": "question", "item": "A1", "body": "x"},
+   "status": 403,
+   "error": {
+    "code": "forbidden",
+    "field": null
+   }
+  },
+  {
+   "name": "fm of someone who is not the owner",
+   "channel": "agent",
+   "owner": false,
+   "request": {"kind": "decision", "item": "A1", "body": "x"},
+   "status": 403,
+   "error": {
+    "code": "forbidden",
+    "field": null
+   }
+  },
+  {
+   "name": "empty body",
+   "channel": "agent",
+   "owner": true,
+   "request": {"kind": "decision", "item": "A1", "body": ""},
+   "status": 400,
+   "error": {
+    "code": "invalid",
+    "field": "body"
+   }
+  },
+  {
+   "name": "whitespace body",
+   "channel": "agent",
+   "owner": true,
+   "request": {"kind": "decision", "item": "A1", "body": " \n\t"},
+   "status": 400,
+   "error": {
+    "code": "invalid",
+    "field": "body"
+   }
+  },
+  {
+   "name": "body missing",
+   "channel": "agent",
+   "owner": true,
+   "request": {"kind": "decision"},
+   "status": 400,
+   "error": {
+    "code": "invalid",
+    "field": "body"
+   }
+  },
+  {
+   "name": "body as a number",
+   "channel": "agent",
+   "owner": true,
+   "request": {"kind": "decision", "item": "A1", "body": 5},
+   "status": 400,
+   "error": {
+    "code": "invalid",
+    "field": "body"
+   }
+  },
+  {
+   "name": "body over 4096 bytes",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "comment", "body": "жжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжa"},
+   "status": 400,
+   "error": {
+    "code": "too_long",
+    "field": "body"
+   }
+  },
+  {
+   "name": "escape sequence in the body",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "comment", "body": "\u001b]8;;https://evil.example\u0007x"},
+   "status": 400,
+   "error": {
+    "code": "invalid",
+    "field": "body"
+   }
+  },
+  {
+   "name": "unknown item",
+   "channel": "agent",
+   "owner": true,
+   "request": {"kind": "decision", "item": "Z9", "body": "x"},
+   "status": 400,
+   "error": {
+    "code": "invalid",
+    "field": "item"
+   }
+  },
+  {
+   "name": "item as a number",
+   "channel": "agent",
+   "owner": true,
+   "request": {"kind": "decision", "item": 1, "body": "x"},
+   "status": 400,
+   "error": {
+    "code": "invalid",
+    "field": "item"
+   }
+  },
+  {
+   "name": "reply to a missing entry",
+   "channel": "agent",
+   "owner": true,
+   "request": {"kind": "decision", "item": "A1", "body": "x", "reply_to": 99},
+   "status": 400,
+   "error": {
+    "code": "invalid",
+    "field": "reply_to"
+   }
+  },
+  {
+   "name": "reply to a hidden entry",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "answer", "body": "x", "reply_to": 2},
+   "status": 400,
+   "error": {
+    "code": "invalid",
+    "field": "reply_to"
+   }
+  },
+  {
+   "name": "reply to a hide record",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "answer", "body": "x", "reply_to": 3},
+   "status": 400,
+   "error": {
+    "code": "invalid",
+    "field": "reply_to"
+   }
+  },
+  {
+   "name": "reply_to as a string",
+   "channel": "agent",
+   "owner": true,
+   "request": {"kind": "decision", "item": "A1", "body": "x", "reply_to": "1"},
+   "status": 400,
+   "error": {
+    "code": "invalid",
+    "field": "reply_to"
+   }
+  },
+  {
+   "name": "author sent by the client",
+   "channel": "agent",
+   "owner": true,
+   "request": {"kind": "decision", "item": "A1", "body": "x", "author": "maria"},
+   "status": 400,
+   "error": {
+    "code": "unknown_field",
+    "field": "author"
+   }
+  },
+  {
+   "name": "via sent by the client",
+   "channel": "agent",
+   "owner": true,
+   "request": {"kind": "decision", "item": "A1", "body": "x", "via": "web"},
+   "status": 400,
+   "error": {
+    "code": "unknown_field",
+    "field": "via"
+   }
+  },
+  {
+   "name": "seq sent by the client",
+   "channel": "agent",
+   "owner": true,
+   "request": {"kind": "decision", "item": "A1", "body": "x", "seq": 10},
+   "status": 400,
+   "error": {
+    "code": "unknown_field",
+    "field": "seq"
+   }
+  }
+ ]
+}

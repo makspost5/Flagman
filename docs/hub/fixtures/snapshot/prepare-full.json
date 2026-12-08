@@ -1,0 +1,347 @@
+{
+ "description": "A graph with everything the client must strip, drop, replace, clean or cut. context: the person's home directory, host name and OS.",
+ "context": {
+  "os": "windows",
+  "home": "C:\\Users\\dev",
+  "host": "DEV-LAPTOP"
+ },
+ "local": {
+  "version": 1,
+  "lang": "en",
+  "task": {
+   "key": "SHOP-1",
+   "title": "Checkout: pay by card",
+   "links": [
+    {
+     "label": "SHOP-1",
+     "href": "https://jira.example.com/browse/SHOP-1"
+    },
+    {
+     "label": "PR-12",
+     "href": "PR-12"
+    }
+   ],
+   "due": "2026-12-20",
+   "updated": "2026-12-08T10:15",
+   "rev": 14,
+   "owner_machine": "DEV-LAPTOP"
+  },
+  "stages": [
+   "plan",
+   "code",
+   "review",
+   "PR",
+   "merged",
+   "done"
+  ],
+  "groups": [
+   {
+    "id": "API",
+    "title": "Payments API",
+    "estimate": "3d"
+   },
+   {
+    "id": "WEB",
+    "title": "Checkout page",
+    "estimate": 2
+   }
+  ],
+  "sessions": [
+   {
+    "id": "1",
+    "name": "api",
+    "dir": "C:\\Users\\dev\\shop\\sessions\\api",
+    "note": "worktree C:\\Users\\dev\\shop-wt\\api",
+    "queue": [
+     "A1",
+     "A2"
+    ],
+    "state": "doing"
+   },
+   {
+    "id": "2",
+    "name": "web",
+    "dir": "sessions/web",
+    "note": "",
+    "queue": [
+     "W1"
+    ]
+   }
+  ],
+  "items": [
+   {
+    "id": "A1",
+    "title": "Payment intent endpoint",
+    "group": "API",
+    "session": "1",
+    "stage": 4,
+    "status": "done",
+    "wait": "",
+    "deps": [],
+    "summary": "Merged in PR #31; load test on DEV-LAPTOP: 120 rps",
+    "details": [
+     "Notes in c:/users/dev/shop/notes.md\r\nand C:\\Users\\developer\\x stays",
+     "beep\u0007 removed"
+    ],
+    "links": [
+     {
+      "label": "PR #31",
+      "href": "https://git.example.com/shop/pull/31"
+     },
+     {
+      "label": "spec",
+      "href": "file:///C:/Users/dev/shop/spec.md"
+     },
+     {
+      "label": "mail",
+      "href": "mailto:team@example.com"
+     }
+    ],
+    "files": [
+     "C:\\Users\\dev\\shop\\api\\payments.py"
+    ]
+   },
+   {
+    "id": "A2",
+    "title": "Webhook for card status xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "group": "API",
+    "session": "1",
+    "stage": 1,
+    "status": "wait-me",
+    "wait": "Retry failed webhooks for 24 h or 72 h?",
+    "deps": [
+     {
+      "id": "A1",
+      "stage": 4,
+      "note": "needs the intent id"
+     }
+    ],
+    "summary": "",
+    "details": [],
+    "links": [],
+    "files": []
+   },
+   {
+    "id": "W1",
+    "title": "Card form",
+    "group": "WEB",
+    "session": "2",
+    "stage": -1,
+    "status": "todo",
+    "wait": "",
+    "deps": [
+     {
+      "id": "A1",
+      "stage": 1,
+      "kind": "part",
+      "note": ""
+     }
+    ],
+    "summary": "",
+    "details": [],
+    "links": [],
+    "files": [],
+    "estimate": "1d"
+   },
+   {
+    "id": "W2",
+    "title": "Error states",
+    "group": null,
+    "session": null,
+    "stage": -1,
+    "status": "todo",
+    "wait": "",
+    "deps": [
+     {
+      "id": "W1",
+      "note": ""
+     }
+    ],
+    "summary": null,
+    "details": [],
+    "links": [],
+    "files": []
+   }
+  ],
+  "conflicts": [
+   {
+    "a": "A2",
+    "b": "W1",
+    "why": "both change C:\\Users\\dev\\shop\\api\\models.py"
+   }
+  ],
+  "history": [
+   {
+    "rev": 13,
+    "at": "2026-12-08T10:14:02",
+    "msg": "ask A2 status=wait-me"
+   },
+   {
+    "rev": 14,
+    "at": "2026-12-08T10:15:40"
+   },
+   {
+    "rev": 14,
+    "at": "2026-12-08T10:15:41",
+    "msg": "set A1 stage=merged status=done"
+   }
+  ],
+  "view": {
+   "zoom": 2
+  }
+ },
+ "sent": {
+  "version": 1,
+  "lang": "en",
+  "task": {
+   "key": "SHOP-1",
+   "title": "Checkout: pay by card",
+   "links": [
+    {
+     "label": "SHOP-1",
+     "href": "https://jira.example.com/browse/SHOP-1"
+    }
+   ],
+   "due": "2026-12-20",
+   "updated": "2026-12-08T10:15",
+   "rev": 14
+  },
+  "stages": [
+   "plan",
+   "code",
+   "review",
+   "PR",
+   "merged",
+   "done"
+  ],
+  "groups": [
+   {
+    "id": "API",
+    "title": "Payments API",
+    "estimate": "3d"
+   },
+   {
+    "id": "WEB",
+    "title": "Checkout page"
+   }
+  ],
+  "sessions": [
+   {
+    "id": "1",
+    "name": "api",
+    "note": "worktree ~\\shop-wt\\api",
+    "queue": [
+     "A1",
+     "A2"
+    ]
+   },
+   {
+    "id": "2",
+    "name": "web",
+    "note": "",
+    "queue": [
+     "W1"
+    ]
+   }
+  ],
+  "items": [
+   {
+    "id": "A1",
+    "title": "Payment intent endpoint",
+    "group": "API",
+    "session": "1",
+    "stage": 4,
+    "status": "done",
+    "wait": "",
+    "deps": [],
+    "summary": "Merged in PR #31; load test on <host>: 120 rps",
+    "details": [
+     "Notes in ~/shop/notes.md\nand C:\\Users\\developer\\x stays",
+     "beep removed"
+    ],
+    "links": [
+     {
+      "label": "PR #31",
+      "href": "https://git.example.com/shop/pull/31"
+     }
+    ]
+   },
+   {
+    "id": "A2",
+    "title": "Webhook for card status xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…",
+    "group": "API",
+    "session": "1",
+    "stage": 1,
+    "status": "wait-me",
+    "wait": "Retry failed webhooks for 24 h or 72 h?",
+    "deps": [
+     {
+      "id": "A1",
+      "stage": 4,
+      "note": "needs the intent id"
+     }
+    ],
+    "summary": "",
+    "details": [],
+    "links": []
+   },
+   {
+    "id": "W1",
+    "title": "Card form",
+    "group": "WEB",
+    "session": "2",
+    "stage": -1,
+    "status": "todo",
+    "wait": "",
+    "deps": [
+     {
+      "id": "A1",
+      "stage": 1,
+      "kind": "part",
+      "note": ""
+     }
+    ],
+    "summary": "",
+    "details": [],
+    "links": []
+   },
+   {
+    "id": "W2",
+    "title": "Error states",
+    "group": null,
+    "session": null,
+    "stage": -1,
+    "status": "todo",
+    "wait": "",
+    "deps": [
+     {
+      "id": "W1",
+      "note": ""
+     }
+    ],
+    "summary": null,
+    "details": [],
+    "links": []
+   }
+  ],
+  "conflicts": [
+   {
+    "a": "A2",
+    "b": "W1",
+    "why": "both change ~\\shop\\api\\models.py"
+   }
+  ],
+  "history": [
+   {
+    "rev": 13,
+    "at": "2026-12-08T10:14:02",
+    "msg": "ask A2 status=wait-me"
+   },
+   {
+    "rev": 14,
+    "at": "2026-12-08T10:15:41",
+    "msg": "set A1 stage=merged status=done"
+   }
+  ]
+ }
+}
