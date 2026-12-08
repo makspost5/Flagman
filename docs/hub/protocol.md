@@ -379,8 +379,11 @@ repeat runs as a new request. The same key with a different body gets
 `409 idempotency_key_reused`.
 
 `fm` must send a key on both requests, keep the exact body with its key, and resend that
-body until the hub answers `2xx` or refuses it for good. After 7 days without an answer it
-stops: it drops the record and reports it, rather than risk a duplicate. Changes made in the meantime go in
+body until the hub answers `2xx` or refuses it for good. Seven days after the first attempt
+that may have reached the hub (the request was sent in full, or any HTTP answer came), the
+key may be forgotten; `fm` then stops resending the record and keeps it in
+`fm hub status` for the person to send again or drop. A record that never reached the hub
+is never given up for its age. Changes made in the meantime go in
 later requests: for a graph being published, a `PUT` of the snapshot once the graph exists.
 So a retry after a lost answer neither publishes the graph twice nor duplicates a note.
 
@@ -412,8 +415,8 @@ output. The hub rejects `files`, `dir` and every other unlisted field with
 `400 unknown_field`; a later version may let an owner opt in to paths, through `features`.
 
 The hub checks, besides the allow-list: types, the `enum` of each field, text and list
-limits, that every `href` is an absolute `http` or `https` URL with a host and without a
-user name or password, that ids are unique within `groups`, `sessions` and `items`, that every
+limits, that every `href` is an absolute `http` or `https` URL by the grammar in the
+[fixtures README](fixtures/README.md) (an ASCII host, no user name or password), that ids are unique within `groups`, `sessions` and `items`, that every
 reference (an item's `group` and `session`, a dependency, a queue entry, a conflict) names an
 existing id, and that stage numbers are in range. It does not check for dependency cycles.
 
@@ -477,9 +480,10 @@ Owner only (`403 forbidden` for anyone else). Body:
 by the rule above.
 
 The client has at most one `PUT` in flight per graph. It stores the body of a `PUT` before
-sending it and, until the hub answers it, resends exactly that body, with the same
-`base_rev`, before anything newer: also after a timeout, a crash or a restart, and however
-many local changes were made meanwhile. If the hub had stored it and only the answer was
+sending it and, until the hub answers it with `2xx` or refuses it for good (a `4xx` other
+than `401`, `408` and `429`), resends exactly that body, with the same `base_rev`, before
+anything newer: after a `5xx`, a `429`, a network error, a timeout, a crash or a restart,
+however many local changes were made meanwhile. If the hub had stored it and only the answer was
 lost, the repeat gets `200` by the rule above, and the client goes on from the returned
 `rev`.
 
@@ -684,8 +688,10 @@ Before `fm` sends a snapshot it must, in this order:
    a file or use a bare word as a link.
 3. **Replace local names in text fields.** Replace the path of the person's home directory
    with `~`, and the computer's host name, in its full and its short form, with `<host>`:
-   case-insensitively, as whole words (a host name followed by `_`, `-` or `.` and a letter
-   or digit is part of a longer word), with either slash direction on Windows. Host names
+   case-insensitively, as whole words, with either slash direction on Windows. A name is a
+   whole word unless an ASCII letter, a digit, `_` or `-` comes right before or after it; a
+   dot does not join words, so `pc.lan` becomes `<host>.lan`. Replacing too much costs a
+   word, replacing too little sends the name. Host names
    shorter than 4 characters are left alone, because they match ordinary words. Links, ids
    and stage names are not changed. The operating system's user name on its own is not
    replaced either: it is often an ordinary word or the person's login on the hub anyway.
@@ -693,7 +699,8 @@ Before `fm` sends a snapshot it must, in this order:
    rejects (see [Conventions](#conventions)); replace each unpaired surrogate, which a
    hand-edited `taskgraph.js` may hold and which cannot be encoded as UTF-8, with U+FFFD.
 5. **Scan for secrets** in every string that would be sent, not only text fields: links,
-   ids and stage names too, both as they are in the local graph and after step 3. Scan
+   ids and stage names too, both as they are in the local graph and as they will be sent
+   (after steps 3 and 4). Scan
    before anything is cut, so that cutting does not hide half a token. Look for tokens of GitHub, GitLab, AWS, Slack and Flagman itself (`fmh_`),
    private keys, connection strings with a password, and similar (the patterns are part of
    issue #65). On a match nothing is sent, and `fm` names the field.
@@ -705,9 +712,9 @@ Before `fm` sends a snapshot it must, in this order:
    share an id, or two stages a name (`invalid`); when a list is over its limit
    (`too_many`); or when the request body is over 1 MiB (`too_large`).
 
-`fm` sends a request body encoded exactly as it measured it: compact JSON (no spaces),
-UTF-8, non-ASCII characters as they are rather than as `\u` escapes, with the real
-`base_rev`.
+`fm` measures the exact body it sends (`{"base_rev": N, "snapshot": ...}` for a `PUT`,
+`{"snapshot": ...}` for a `POST`) and sends it encoded as measured: compact JSON (no
+spaces), UTF-8, non-ASCII characters as they are rather than as `\u` escapes.
 
 `fixtures/snapshot/` holds local graphs with the snapshot `fm` must produce from them, and
 graphs it must refuse.

@@ -33,7 +33,11 @@ CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f‪-‮⁦-⁩]")
 # what does not count as text in an entry body: white space and zero-width characters
 BLANK = re.compile(r"^[\s​-‍⁠﻿]*$")
 # an absolute http(s) URL with a host and no user name or password
-URL = re.compile(r"^https?://[A-Za-z0-9\[][^\s/?#@]*(?:[/?#]\S*)?$", re.I)
+URL = re.compile(r"""^https?://
+    (?:[A-Za-z0-9][A-Za-z0-9.-]*|\[[0-9A-Fa-f:.]+\])   # ASCII host name or [IPv6]
+    (?::[0-9]{1,5})?                                   # numeric port
+    (?:[/?#](?:[^\s%]|%[0-9A-Fa-f]{2})*)?$             # path, query, fragment
+    """, re.I | re.X)
 # an unpaired surrogate: fm check lets it through, but it cannot be encoded as UTF-8
 SURROGATE = re.compile("[\ud800-\udfff]")
 SNAPSHOT_BYTES = 1048576
@@ -164,8 +168,9 @@ def prepare(local: dict, context: dict, base_rev: int = 0) -> dict:
     home = _home_pattern(context["home"], windows) if context.get("home") else None
     # the fully qualified name first, so that its domain goes with it
     hosts = sorted((h for h in context.get("hosts", []) if len(h) >= HOST_MIN), key=len, reverse=True)
-    # whole words: not inside build.gradle or build_1, but at the end of a sentence
-    host_re = [re.compile(r"(?<![A-Za-z0-9_.-])%s(?![A-Za-z0-9_-]|\.[A-Za-z0-9])" % re.escape(h), re.I)
+    # whole words: letters, digits, _ and - around the name make a longer word; a dot does
+    # not, so pc.lan becomes <host>.lan
+    host_re = [re.compile(r"(?<![A-Za-z0-9_-])%s(?![A-Za-z0-9_-])" % re.escape(h), re.I)
                for h in hosts]
 
     def text(value: str) -> str:
@@ -252,13 +257,16 @@ def entry_problems(case: dict, state: dict) -> list[tuple]:
     body, channel = case["request"], case["channel"]
     if not isinstance(body, dict):
         return [(400, "bad_json", None)]
-    problems = [(400, "unknown_field", k) for k in body
-                if k not in ("kind", "body", "item", "reply_to")]
+    # in the order of checks of protocol.md: permission that does not depend on the body,
+    # the body, then permission that does
+    problems = []
+    if channel == "agent" and not case["owner"]:
+        problems.append((403, "forbidden", None))
+    problems += [(400, "unknown_field", k) for k in body
+                 if k not in ("kind", "body", "item", "reply_to")]
     kind = body.get("kind")
     if kind not in ENTRY_KINDS:
         problems.append((400, "invalid", "kind"))
-    elif kind not in CHANNEL_KINDS[channel] or (channel == "agent" and not case["owner"]):
-        problems.append((403, "forbidden", None))
     text = body.get("body")
     if not isinstance(text, str) or BLANK.match(text) or CONTROL.search(text):
         problems.append((400, "invalid", "body"))
@@ -271,6 +279,8 @@ def entry_problems(case: dict, state: dict) -> list[tuple]:
     reply = body.get("reply_to")
     if reply is not None and not (is_int(reply) and reply in open_seqs):
         problems.append((400, "invalid", "reply_to"))
+    if kind in ENTRY_KINDS and kind not in CHANNEL_KINDS[channel]:
+        problems.append((403, "forbidden", None))
     return problems
 
 
@@ -489,7 +499,8 @@ class EntryTests(unittest.TestCase):
         for case in self.cases["invalid"]:
             with self.subTest(case["name"]):
                 got = entry_problems(case, self.state)
-                self.assertEqual(len(got), 1, got)
+                # a case has one problem, or says how many; the first one answers
+                self.assertEqual(len(got), case.get("problems", 1), got)
                 self.assertEqual(got[0], (case["status"], case["error"]["code"],
                                           case["error"]["field"]))
 

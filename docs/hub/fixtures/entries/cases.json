@@ -272,6 +272,30 @@
    }
   },
   {
+   "name": "fm of someone who is not the owner, empty body: permission first",
+   "channel": "agent",
+   "owner": false,
+   "request": {"kind": "decision", "item": "A1", "body": ""},
+   "status": 403,
+   "error": {
+    "code": "forbidden",
+    "field": null
+   },
+   "problems": 2
+  },
+  {
+   "name": "decision from the web, empty body: the body first",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "decision", "item": "A1", "body": ""},
+   "status": 400,
+   "error": {
+    "code": "invalid",
+    "field": "body"
+   },
+   "problems": 2
+  },
+  {
    "name": "empty body",
    "channel": "agent",
    "owner": true,

@@ -18,7 +18,7 @@ same pull request.
 | `snapshot/refused.json` | Local graphs that pass `fm check` but that the client must refuse to send (an id over its limit, duplicate group ids, a control character in an id, ...), with the code and field it reports. | | Preparing `local` fails with `error`. |
 | `snapshot/valid.json` | Requests the hub accepts: `endpoint` (`POST graphs` or `PUT snapshot`) and `request` (the body). | Accepted. | |
 | `snapshot/invalid.json` | Requests with exactly one problem each and the error the hub answers: `status`, `error.code`, `error.field` and, for limits, `error.details`. | Answered with that error. | |
-| `entries/cases.json` | Entry requests against one graph state (`state`): `valid` with the stored entry the hub returns, `invalid` with the error. `channel` is `agent` (bearer token) or `web` (session cookie); `owner` tells whether the caller owns the graph. | Accepted or answered with that error. | |
+| `entries/cases.json` | Entry requests against one graph state (`state`): `valid` with the stored entry the hub returns, `invalid` with the error. `channel` is `agent` (bearer token) or `web` (session cookie); `owner` tells whether the caller owns the graph. A case has one problem unless `problems` says how many; then the first in the protocol's order of checks answers. | Accepted or answered with that error. | |
 | `wait-since.json` | A sequence of snapshots and entries with the expected `wait_since` and the items that count as answered after each step. | `wait_since` after each step. | Which answers move an item out of `wait-me`. |
 | `responses.json` | Example responses by endpoint: `status`, `headers` and `body`. Seq numbers, times, ids and tokens are examples. | Responses have the same fields and types. | The fake hub in the client tests serves them. |
 
@@ -40,8 +40,13 @@ as `{"$ref": "name"}`. A node has a `type` and rules by type:
 - **`string`**: `min` and `max` bound the length in characters (Unicode code points): over
   `max` is `too_long`, under `min` is `invalid`. `enum` lists the allowed values. `ref`
   names a top-level list (`items`, `groups`, `sessions`) whose element ids the value must
-  be one of. `url: true` means an absolute `http` or `https` URL with a host that starts with a letter, a
-  digit or `[`, and without a user name or password. Every string
+  be one of. `url: true` means a URL of this form, case-insensitive:
+  `http` or `https`, then `://`; a host, either an ASCII letter or digit followed by ASCII
+  letters, digits, `.` and `-` (an international name in its `xn--` form), or an IPv6
+  address in brackets (hex digits, `:` and `.`); optionally `:` and a port of 1 to 5
+  digits; optionally a path, query or fragment starting with `/`, `?` or `#`, without white
+  space and with every `%` followed by two hex digits. No user name or password. Go's
+  `net/url` parses every URL of this form. Every string
   must be free of the control characters the protocol rejects.
 - **`int`**: a JSON number without a fraction or exponent; `true` and `false` are not
   numbers. `min`, `max` and `enum` as for strings. `stage: "item"` means
