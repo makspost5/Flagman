@@ -96,9 +96,13 @@ const writableHint = " (is the directory writable by the user the hub runs as? I
 
 // restrictFiles keeps the database away from other users. A new database file is created
 // with mode 0600, and SQLite gives the -wal and -shm files the mode of the database file, so
-// that covers all three. Files with group or other bits (left by an older hub, a restore or
-// a first run as another user) are tightened; when the hub may not change the mode, because
-// it does not own the file, it says so in a warning and starts anyway.
+// that covers all three. Files with group or other bits, or without owner read and write
+// (left by an older hub, a restore or a first run as another user), are set to 0600; when the
+// hub may not change the mode but can still write the file, it says so in a warning and
+// starts.
+//
+// Every existing file must also open for writing. SQLite would otherwise fall back to
+// read-only without a word, and the hub would start and then fail on its first write.
 func restrictFiles(path string) ([]string, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	switch {
@@ -107,20 +111,33 @@ func restrictFiles(path string) ([]string, error) {
 	case !errors.Is(err, fs.ErrExist):
 		return nil, fmt.Errorf("create database %s: %w%s", path, err, writableHint)
 	}
-	if runtime.GOOS == "windows" {
-		return nil, nil // no unix modes; the data directory's ACL applies
-	}
 	var warnings []string
 	for _, p := range []string{path, path + "-wal", path + "-shm"} {
 		fi, err := os.Stat(p)
-		if err != nil || fi.Mode().Perm()&0o077 == 0 {
+		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		if err := os.Chmod(p, fi.Mode().Perm()&0o700); err != nil {
-			warnings = append(warnings, fmt.Sprintf("%s is readable by other users (mode %o) and the "+
-				"hub cannot change that: %v; make the hub's user its owner or set the mode to 600",
-				p, fi.Mode().Perm(), err))
+		if err != nil {
+			return nil, fmt.Errorf("database file: %w%s", err, writableHint)
 		}
+		// Windows has no group or other bits (the directory's ACL applies) but does have
+		// read-only files, which chmod 600 makes writable.
+		mode := fi.Mode().Perm()
+		if mode&0o600 != 0o600 || (runtime.GOOS != "windows" && mode&0o077 != 0) {
+			if err := os.Chmod(p, 0o600); err != nil {
+				warnings = append(warnings, fmt.Sprintf("database file has mode %o and the hub cannot "+
+					"change it to 600: %v", mode, err))
+			} else {
+				mode = 0o600
+			}
+		}
+		w, err := os.OpenFile(p, os.O_RDWR, 0)
+		if err != nil {
+			return nil, fmt.Errorf("database file is not writable: %w (mode %o; the hub's user must "+
+				"own it or be allowed to write it, and the volume must not be read-only; in the image "+
+				"the user is uid 65532)", err, mode)
+		}
+		w.Close()
 	}
 	return warnings, nil
 }

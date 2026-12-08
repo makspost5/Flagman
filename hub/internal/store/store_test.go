@@ -304,3 +304,53 @@ func TestExistingDatabaseIsTightened(t *testing.T) {
 		t.Fatalf("warnings: %v", s.Warnings)
 	}
 }
+
+// A read-only database file would make SQLite fall back to read-only without a word; Open
+// makes it writable again (or fails), so the first write after start does not fail.
+func TestReadOnlyDatabaseIsMadeWritable(t *testing.T) {
+	for _, mode := range []os.FileMode{0o444, 0o400} {
+		dir := t.TempDir()
+		s, err := Open(context.Background(), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Close()
+		db := filepath.Join(dir, FileName)
+		// A clean close removes -wal and -shm; leave them behind as a crash would. They must
+		// not be empty: SQLite fixes the mode of an empty file it opens by itself, which would
+		// hide a fault here when tests run as root. Zeros carry no WAL header, so SQLite
+		// ignores the content.
+		for _, p := range []string{db + "-wal", db + "-shm"} {
+			if err := os.WriteFile(p, make([]byte, 32768), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, p := range []string{db, db + "-wal", db + "-shm"} {
+			if err := os.Chmod(p, mode); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s, err = Open(context.Background(), dir)
+		if err != nil {
+			t.Fatalf("mode %o: %v", mode, err)
+		}
+		t.Cleanup(func() { s.Close() })
+		if len(s.Warnings) != 0 {
+			t.Fatalf("mode %o: warnings %v", mode, s.Warnings)
+		}
+		// Check the mode, not only the write: root writes a 0444 file anyway, so the write
+		// alone would pass without the fix when tests run as root.
+		for _, p := range []string{db, db + "-wal", db + "-shm"} {
+			fi, err := os.Stat(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fi.Mode().Perm()&0o200 == 0 {
+				t.Fatalf("mode %o: %s still read-only (%o)", mode, filepath.Base(p), fi.Mode().Perm())
+			}
+		}
+		if _, err := s.DB.Exec("INSERT INTO hub_meta (key, value) VALUES ('w', 'x')"); err != nil {
+			t.Fatalf("mode %o: write after open: %v", mode, err)
+		}
+	}
+}

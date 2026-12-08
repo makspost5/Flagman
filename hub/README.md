@@ -80,9 +80,13 @@ binary and applied at start. A hub refuses to start on a database written by a n
 run the newer version or restore a backup made for this one.
 
 On Linux and macOS the database files are readable by the hub's user only: the hub creates
-them with mode 0600, runs with umask 077 and removes group and other bits from files left by
-a restore or an older version. If it does not own a file and so cannot change its mode, it
-logs a warning and starts anyway. On Windows the data directory's access list applies.
+them with mode 0600, runs with umask 077, and sets files left by a restore or an older version
+to 0600 when they have group or other bits or lack owner read and write. If it cannot change
+a file's mode but can still write the file, it logs a warning and starts. On Windows the data
+directory's access list applies; a read-only attribute on a database file is cleared.
+
+On every system the hub refuses to start when it cannot write a database file, rather than
+run on a read-only database.
 
 ## Tests
 
