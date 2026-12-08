@@ -52,6 +52,10 @@ def is_url(value: str) -> bool:
             ipaddress.IPv6Address(m.group("ip6"))
         except ValueError:
             return False
+        # Python before 3.9.5 accepts IPv4 octets with leading zeros; Go does not
+        tail = m.group("ip6").rsplit(":", 1)[-1]
+        if "." in tail and any(len(o) > 1 and o[0] == "0" for o in tail.split(".")):
+            return False
     return True
 # an unpaired surrogate: fm check lets it through, but it cannot be encoded as UTF-8
 SURROGATE = re.compile("[\ud800-\udfff]")
@@ -178,8 +182,8 @@ def encode(body: dict) -> bytes:
 
 
 def prepare(local: dict, context: dict, base_rev: int | None = None) -> dict:
-    """base_rev None: the body of POST /graphs; a number: the body of a PUT."""
-    """The snapshot fm sends for a local graph, per protocol.md "What the client must do"."""
+    """The snapshot fm sends for a local graph, per protocol.md "What the client must do".
+    base_rev None measures the body of POST /graphs; a number, the body of a PUT."""
     windows = context.get("os") == "windows"
     home = _home_pattern(context["home"], windows) if context.get("home") else None
     # the fully qualified name first, so that its domain goes with it

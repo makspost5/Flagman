@@ -46,8 +46,8 @@ as `{"$ref": "name"}`. A node has a `type` and rules by type:
   address in brackets that is not a plain IPv4 address (`[::1]`, `[::ffff:1.2.3.4]`, not
   `[1.2.3.4]`), without a zone; optionally `:` and a port of 1 to 5 digits; optionally a
   path, query or fragment starting with `/`, `?` or `#`, without ASCII white space and
-  with every `%` followed by two hex digits. No user name or password, and none of the
-  characters strings must not contain. Go's `url.Parse` accepts every URL of this form but
+  with every `%` followed by two hex digits. No user name or password, and no character a
+  string must not contain (see the protocol's Conventions). Go's `url.Parse` accepts every URL of this form but
   also some that are not (a non-ASCII or an empty host), so the hub checks the form itself. Every string
   must be free of the control characters the protocol rejects.
 - **`int`**: a JSON number without a fraction or exponent; `true` and `false` are not
