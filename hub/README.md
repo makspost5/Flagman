@@ -5,7 +5,8 @@ network so that everyone can open a task graph by link and see its progress. One
 binary holds the API, the web pages and the SQLite database.
 
 This directory is a work in progress. Today the hub starts, creates its database and answers
-health checks; the API and the pages come in the issues under #54.
+health checks; the API and the pages come in the issues under #54. The API they will follow
+is [the hub protocol](../docs/hub/protocol.md).
 
 ## Run
 

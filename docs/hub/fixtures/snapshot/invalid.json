@@ -1,0 +1,634 @@
+[
+ {
+  "name": "unknown top-level field",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}], "view": {"zoom": 2}}},
+  "status": 400,
+  "error": {
+   "code": "unknown_field",
+   "field": "snapshot.view"
+  }
+ },
+ {
+  "name": "item files",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}], "files": ["src/a.py"]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "unknown_field",
+   "field": "snapshot.items[0].files"
+  }
+ },
+ {
+  "name": "session dir",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"], "dir": "sessions/one"}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "unknown_field",
+   "field": "snapshot.sessions[0].dir"
+  }
+ },
+ {
+  "name": "unknown task field",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3, "host": "DEV-LAPTOP"}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "unknown_field",
+   "field": "snapshot.task.host"
+  }
+ },
+ {
+  "name": "unknown dependency field",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1", "weight": 2}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "unknown_field",
+   "field": "snapshot.items[1].deps[0].weight"
+  }
+ },
+ {
+  "name": "version 2",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 2, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.version"
+  }
+ },
+ {
+  "name": "version as a string",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": "1", "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.version"
+  }
+ },
+ {
+  "name": "version missing",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.version"
+  }
+ },
+ {
+  "name": "unknown lang",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "de", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.lang"
+  }
+ },
+ {
+  "name": "one stage",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["only"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.stages"
+  }
+ },
+ {
+  "name": "duplicate stage",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "plan", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.stages[1]"
+  }
+ },
+ {
+  "name": "empty stage name",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.stages[1]"
+  }
+ },
+ {
+  "name": "unknown status",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "blocked", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].status"
+  }
+ },
+ {
+  "name": "stage past the last",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 3, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].stage"
+  }
+ },
+ {
+  "name": "stage below -1",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": -2, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].stage"
+  }
+ },
+ {
+  "name": "stage as a boolean",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": true, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].stage"
+  }
+ },
+ {
+  "name": "stage as a fraction",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 1.5, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].stage"
+  }
+ },
+ {
+  "name": "stage missing",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].stage"
+  }
+ },
+ {
+  "name": "status null",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": null, "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].status"
+  }
+ },
+ {
+  "name": "duplicate item id",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}, {"id": "A1", "stage": -1, "status": "todo"}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[2].id"
+  }
+ },
+ {
+  "name": "empty item id",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}, {"id": "", "stage": -1, "status": "todo"}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[2].id"
+  }
+ },
+ {
+  "name": "numeric item id",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}, {"id": 7, "stage": -1, "status": "todo"}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[2].id"
+  }
+ },
+ {
+  "name": "group id over 64 characters",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}, {"id": "ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "too_long",
+   "field": "snapshot.groups[1].id",
+   "details": {
+    "max": 64
+   }
+  }
+ },
+ {
+  "name": "dependency on an unknown item",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "Z9"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[1].deps[0].id"
+  }
+ },
+ {
+  "name": "dependency stage -1",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1", "stage": -1}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[1].deps[0].stage"
+  }
+ },
+ {
+  "name": "dependency stage past the last",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1", "stage": 3}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[1].deps[0].stage"
+  }
+ },
+ {
+  "name": "unknown dependency kind",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1", "kind": "soft"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[1].deps[0].kind"
+  }
+ },
+ {
+  "name": "unknown group",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "X", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].group"
+  }
+ },
+ {
+  "name": "unknown session",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S9", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].session"
+  }
+ },
+ {
+  "name": "unknown item in a queue",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["Z9"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.sessions[0].queue[0]"
+  }
+ },
+ {
+  "name": "conflict with an unknown item",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "Z9", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.conflicts[0].b"
+  }
+ },
+ {
+  "name": "title over 500 characters",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "too_long",
+   "field": "snapshot.items[0].title",
+   "details": {
+    "max": 500
+   }
+  }
+ },
+ {
+  "name": "escape sequence in a summary",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}], "summary": "\u001b[31mred"}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].summary"
+  }
+ },
+ {
+  "name": "bidirectional override in a title",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "abc‮dcb", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].title"
+  }
+ },
+ {
+  "name": "link with a user name and password",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://dev:hunter2@git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].links[0].href"
+  }
+ },
+ {
+  "name": "C1 control character in a title",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "nextline", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].title"
+  }
+ },
+ {
+  "name": "carriage return in a detail",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}], "details": ["a\r\nb"]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].details[0]"
+  }
+ },
+ {
+  "name": "javascript link",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "javascript:alert(1)"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].links[0].href"
+  }
+ },
+ {
+  "name": "file link",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "file:///etc/passwd"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].links[0].href"
+  }
+ },
+ {
+  "name": "link with an unclosed IPv6 host",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://[x/"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].links[0].href"
+  }
+ },
+ {
+  "name": "link with a port that is not a number",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://a:b/"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].links[0].href"
+  }
+ },
+ {
+  "name": "link with a bad percent escape",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/%zz"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].links[0].href"
+  }
+ },
+ {
+  "name": "link with an IPv4 address in brackets",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "http://[1.2.3.4]/"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].links[0].href"
+  }
+ },
+ {
+  "name": "link with an invalid IPv6 address",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "http://[::::]/"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].links[0].href"
+  }
+ },
+ {
+  "name": "link with a line feed at the end",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1\n"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].links[0].href"
+  }
+ },
+ {
+  "name": "link with a host that only folds to ASCII",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://ſ.example.com/"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].links[0].href"
+  }
+ },
+ {
+  "name": "link with a host that is not ASCII",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://пример.рф/"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].links[0].href"
+  }
+ },
+ {
+  "name": "link with an empty host",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://:8080/"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].links[0].href"
+  }
+ },
+ {
+  "name": "link without host",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].links[0].href"
+  }
+ },
+ {
+  "name": "link without href",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items[0].links[0].href"
+  }
+ },
+ {
+  "name": "href over 2048 characters",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://x.example.com/pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "too_long",
+   "field": "snapshot.items[0].links[0].href",
+   "details": {
+    "max": 2048
+   }
+  }
+ },
+ {
+  "name": "51 links",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"href": "https://x.example.com/0"}, {"href": "https://x.example.com/1"}, {"href": "https://x.example.com/2"}, {"href": "https://x.example.com/3"}, {"href": "https://x.example.com/4"}, {"href": "https://x.example.com/5"}, {"href": "https://x.example.com/6"}, {"href": "https://x.example.com/7"}, {"href": "https://x.example.com/8"}, {"href": "https://x.example.com/9"}, {"href": "https://x.example.com/10"}, {"href": "https://x.example.com/11"}, {"href": "https://x.example.com/12"}, {"href": "https://x.example.com/13"}, {"href": "https://x.example.com/14"}, {"href": "https://x.example.com/15"}, {"href": "https://x.example.com/16"}, {"href": "https://x.example.com/17"}, {"href": "https://x.example.com/18"}, {"href": "https://x.example.com/19"}, {"href": "https://x.example.com/20"}, {"href": "https://x.example.com/21"}, {"href": "https://x.example.com/22"}, {"href": "https://x.example.com/23"}, {"href": "https://x.example.com/24"}, {"href": "https://x.example.com/25"}, {"href": "https://x.example.com/26"}, {"href": "https://x.example.com/27"}, {"href": "https://x.example.com/28"}, {"href": "https://x.example.com/29"}, {"href": "https://x.example.com/30"}, {"href": "https://x.example.com/31"}, {"href": "https://x.example.com/32"}, {"href": "https://x.example.com/33"}, {"href": "https://x.example.com/34"}, {"href": "https://x.example.com/35"}, {"href": "https://x.example.com/36"}, {"href": "https://x.example.com/37"}, {"href": "https://x.example.com/38"}, {"href": "https://x.example.com/39"}, {"href": "https://x.example.com/40"}, {"href": "https://x.example.com/41"}, {"href": "https://x.example.com/42"}, {"href": "https://x.example.com/43"}, {"href": "https://x.example.com/44"}, {"href": "https://x.example.com/45"}, {"href": "https://x.example.com/46"}, {"href": "https://x.example.com/47"}, {"href": "https://x.example.com/48"}, {"href": "https://x.example.com/49"}, {"href": "https://x.example.com/50"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "too_many",
+   "field": "snapshot.items[0].links",
+   "details": {
+    "max": 50
+   }
+  }
+ },
+ {
+  "name": "items as an object",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [], "items": {"A1": {}}, "conflicts": [], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.items"
+  }
+ },
+ {
+  "name": "negative task rev",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": -1}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.task.rev"
+  }
+ },
+ {
+  "name": "history entry without msg",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot.history[0].msg"
+  }
+ },
+ {
+  "name": "missing base_rev",
+  "endpoint": "PUT snapshot",
+  "request": {"snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "base_rev"
+  }
+ },
+ {
+  "name": "base_rev as a string",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": "3", "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "base_rev"
+  }
+ },
+ {
+  "name": "negative base_rev",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": -1, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "base_rev"
+  }
+ },
+ {
+  "name": "rev instead of base_rev",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "rev": 4, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "unknown_field",
+   "field": "rev"
+  }
+ },
+ {
+  "name": "missing snapshot",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot"
+  }
+ },
+ {
+  "name": "snapshot as a list",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": []},
+  "status": 400,
+  "error": {
+   "code": "invalid",
+   "field": "snapshot"
+  }
+ },
+ {
+  "name": "base_rev on publish",
+  "endpoint": "POST graphs",
+  "request": {"base_rev": 0, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}},
+  "status": 400,
+  "error": {
+   "code": "unknown_field",
+   "field": "base_rev"
+  }
+ }
+]

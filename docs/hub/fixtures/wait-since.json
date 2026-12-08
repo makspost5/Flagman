@@ -1,0 +1,304 @@
+{
+ "description": "wait_since and 'answered' through a sequence of snapshots (put: the items) and entries. Each snapshot is base plus the items of the step.",
+ "base": {
+  "version": 1,
+  "lang": "en",
+  "task": {
+   "key": "T-1",
+   "title": "Task"
+  },
+  "stages": [
+   "plan",
+   "code",
+   "done"
+  ]
+ },
+ "steps": [
+  {
+   "note": "nothing waits",
+   "put": [
+    {
+     "id": "A1",
+     "stage": 0,
+     "status": "doing",
+     "wait": ""
+    },
+    {
+     "id": "A2",
+     "stage": -1,
+     "status": "todo",
+     "wait": ""
+    }
+   ],
+   "wait_since": {},
+   "answered": []
+  },
+  {
+   "note": "a comment",
+   "entry": {
+    "item": "A1",
+    "kind": "comment",
+    "body": "hi",
+    "reply_to": null,
+    "via": "web"
+   },
+   "seq": 1,
+   "answered": []
+  },
+  {
+   "note": "A1 asks",
+   "put": [
+    {
+     "id": "A1",
+     "stage": 0,
+     "status": "wait-me",
+     "wait": "Retry for 24 h or 72 h?"
+    },
+    {
+     "id": "A2",
+     "stage": -1,
+     "status": "todo",
+     "wait": ""
+    }
+   ],
+   "wait_since": {
+    "A1": 1
+   },
+   "answered": []
+  },
+  {
+   "note": "answered on the web",
+   "entry": {
+    "item": "A1",
+    "kind": "answer",
+    "body": "72 h",
+    "reply_to": null,
+    "via": "web"
+   },
+   "seq": 2,
+   "answered": [
+    "A1"
+   ]
+  },
+  {
+   "note": "same question, other changes: since stays",
+   "put": [
+    {
+     "id": "A1",
+     "stage": 0,
+     "status": "wait-me",
+     "wait": "Retry for 24 h or 72 h?"
+    },
+    {
+     "id": "A2",
+     "stage": 0,
+     "status": "doing",
+     "wait": ""
+    }
+   ],
+   "wait_since": {
+    "A1": 1
+   },
+   "answered": [
+    "A1"
+   ]
+  },
+  {
+   "note": "a new question: the old answer does not count",
+   "put": [
+    {
+     "id": "A1",
+     "stage": 0,
+     "status": "wait-me",
+     "wait": "And the timeout?"
+    },
+    {
+     "id": "A2",
+     "stage": 0,
+     "status": "doing",
+     "wait": ""
+    }
+   ],
+   "wait_since": {
+    "A1": 2
+   },
+   "answered": []
+  },
+  {
+   "note": "an answer from fm does not count",
+   "entry": {
+    "item": "A1",
+    "kind": "answer",
+    "body": "30 s",
+    "reply_to": null,
+    "via": "agent"
+   },
+   "seq": 3,
+   "answered": []
+  },
+  {
+   "note": "an answer to another item",
+   "entry": {
+    "item": "A2",
+    "kind": "answer",
+    "body": "ok",
+    "reply_to": null,
+    "via": "web"
+   },
+   "seq": 4,
+   "answered": []
+  },
+  {
+   "note": "answered on the web",
+   "entry": {
+    "item": "A1",
+    "kind": "answer",
+    "body": "30 s",
+    "reply_to": null,
+    "via": "web"
+   },
+   "seq": 5,
+   "answered": [
+    "A1"
+   ]
+  },
+  {
+   "note": "the answer is hidden",
+   "entry": {
+    "item": null,
+    "kind": "hide",
+    "body": null,
+    "reply_to": 5,
+    "via": "web"
+   },
+   "seq": 6,
+   "answered": []
+  },
+  {
+   "note": "A1 leaves wait-me",
+   "put": [
+    {
+     "id": "A1",
+     "stage": 0,
+     "status": "doing",
+     "wait": ""
+    },
+    {
+     "id": "A2",
+     "stage": 0,
+     "status": "doing",
+     "wait": ""
+    }
+   ],
+   "wait_since": {},
+   "answered": []
+  },
+  {
+   "note": "the same question again: since is set again",
+   "put": [
+    {
+     "id": "A1",
+     "stage": 0,
+     "status": "wait-me",
+     "wait": "And the timeout?"
+    },
+    {
+     "id": "A2",
+     "stage": 0,
+     "status": "doing",
+     "wait": ""
+    }
+   ],
+   "wait_since": {
+    "A1": 6
+   },
+   "answered": []
+  },
+  {
+   "note": "a comment",
+   "entry": {
+    "item": "A2",
+    "kind": "comment",
+    "body": "hi",
+    "reply_to": null,
+    "via": "web"
+   },
+   "seq": 7,
+   "answered": []
+  },
+  {
+   "note": "a question without wait text is a new question",
+   "put": [
+    {
+     "id": "A1",
+     "stage": 0,
+     "status": "wait-me"
+    },
+    {
+     "id": "A2",
+     "stage": 0,
+     "status": "doing",
+     "wait": ""
+    }
+   ],
+   "wait_since": {
+    "A1": 7
+   },
+   "answered": []
+  },
+  {
+   "note": "a comment",
+   "entry": {
+    "item": "A2",
+    "kind": "comment",
+    "body": "hi",
+    "reply_to": null,
+    "via": "web"
+   },
+   "seq": 8,
+   "answered": []
+  },
+  {
+   "note": "null wait is the same as absent",
+   "put": [
+    {
+     "id": "A1",
+     "stage": 0,
+     "status": "wait-me",
+     "wait": null
+    },
+    {
+     "id": "A2",
+     "stage": 0,
+     "status": "doing",
+     "wait": ""
+    }
+   ],
+   "wait_since": {
+    "A1": 7
+   },
+   "answered": []
+  },
+  {
+   "note": "empty wait is the same as absent",
+   "put": [
+    {
+     "id": "A1",
+     "stage": 0,
+     "status": "wait-me",
+     "wait": ""
+    },
+    {
+     "id": "A2",
+     "stage": 0,
+     "status": "doing",
+     "wait": ""
+    }
+   ],
+   "wait_since": {
+    "A1": 7
+   },
+   "answered": []
+  }
+ ]
+}

@@ -1,0 +1,146 @@
+[
+ {
+  "name": "item id over 64 characters",
+  "context": {
+   "os": "linux",
+   "home": "/home/dev",
+   "hosts": [
+    "box",
+    "box1"
+   ]
+  },
+  "local": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task"}, "stages": ["plan", "code", "done"], "items": [{"id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "title": "One", "stage": 0, "status": "doing"}]},
+  "error": {
+   "code": "too_long",
+   "field": "items[0].id"
+  }
+ },
+ {
+  "name": "51 links on an item",
+  "context": {
+   "os": "linux",
+   "home": "/home/dev",
+   "hosts": [
+    "box",
+    "box1"
+   ]
+  },
+  "local": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task"}, "stages": ["plan", "code", "done"], "items": [{"id": "A1", "title": "One", "stage": 0, "status": "doing", "links": [{"label": "0", "href": "https://x.example.com/0"}, {"label": "1", "href": "https://x.example.com/1"}, {"label": "2", "href": "https://x.example.com/2"}, {"label": "3", "href": "https://x.example.com/3"}, {"label": "4", "href": "https://x.example.com/4"}, {"label": "5", "href": "https://x.example.com/5"}, {"label": "6", "href": "https://x.example.com/6"}, {"label": "7", "href": "https://x.example.com/7"}, {"label": "8", "href": "https://x.example.com/8"}, {"label": "9", "href": "https://x.example.com/9"}, {"label": "10", "href": "https://x.example.com/10"}, {"label": "11", "href": "https://x.example.com/11"}, {"label": "12", "href": "https://x.example.com/12"}, {"label": "13", "href": "https://x.example.com/13"}, {"label": "14", "href": "https://x.example.com/14"}, {"label": "15", "href": "https://x.example.com/15"}, {"label": "16", "href": "https://x.example.com/16"}, {"label": "17", "href": "https://x.example.com/17"}, {"label": "18", "href": "https://x.example.com/18"}, {"label": "19", "href": "https://x.example.com/19"}, {"label": "20", "href": "https://x.example.com/20"}, {"label": "21", "href": "https://x.example.com/21"}, {"label": "22", "href": "https://x.example.com/22"}, {"label": "23", "href": "https://x.example.com/23"}, {"label": "24", "href": "https://x.example.com/24"}, {"label": "25", "href": "https://x.example.com/25"}, {"label": "26", "href": "https://x.example.com/26"}, {"label": "27", "href": "https://x.example.com/27"}, {"label": "28", "href": "https://x.example.com/28"}, {"label": "29", "href": "https://x.example.com/29"}, {"label": "30", "href": "https://x.example.com/30"}, {"label": "31", "href": "https://x.example.com/31"}, {"label": "32", "href": "https://x.example.com/32"}, {"label": "33", "href": "https://x.example.com/33"}, {"label": "34", "href": "https://x.example.com/34"}, {"label": "35", "href": "https://x.example.com/35"}, {"label": "36", "href": "https://x.example.com/36"}, {"label": "37", "href": "https://x.example.com/37"}, {"label": "38", "href": "https://x.example.com/38"}, {"label": "39", "href": "https://x.example.com/39"}, {"label": "40", "href": "https://x.example.com/40"}, {"label": "41", "href": "https://x.example.com/41"}, {"label": "42", "href": "https://x.example.com/42"}, {"label": "43", "href": "https://x.example.com/43"}, {"label": "44", "href": "https://x.example.com/44"}, {"label": "45", "href": "https://x.example.com/45"}, {"label": "46", "href": "https://x.example.com/46"}, {"label": "47", "href": "https://x.example.com/47"}, {"label": "48", "href": "https://x.example.com/48"}, {"label": "49", "href": "https://x.example.com/49"}, {"label": "50", "href": "https://x.example.com/50"}]}]},
+  "error": {
+   "code": "too_many",
+   "field": "items[0].links"
+  }
+ },
+ {
+  "name": "stage name over 100 characters",
+  "context": {
+   "os": "linux",
+   "home": "/home/dev",
+   "hosts": [
+    "box",
+    "box1"
+   ]
+  },
+  "local": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task"}, "stages": ["plan", "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "done"], "items": [{"id": "A1", "title": "One", "stage": 0, "status": "doing"}]},
+  "error": {
+   "code": "too_long",
+   "field": "stages[1]"
+  }
+ },
+ {
+  "name": "duplicate group id (fm check does not catch it)",
+  "context": {
+   "os": "linux",
+   "home": "/home/dev",
+   "hosts": [
+    "box",
+    "box1"
+   ]
+  },
+  "local": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task"}, "stages": ["plan", "code", "done"], "items": [{"id": "A1", "title": "One", "stage": 0, "status": "doing"}], "groups": [{"id": "G", "title": "a"}, {"id": "G", "title": "b"}]},
+  "error": {
+   "code": "invalid",
+   "field": "groups[1].id"
+  }
+ },
+ {
+  "name": "duplicate session id (fm check does not catch it)",
+  "context": {
+   "os": "linux",
+   "home": "/home/dev",
+   "hosts": [
+    "box",
+    "box1"
+   ]
+  },
+  "local": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task"}, "stages": ["plan", "code", "done"], "items": [{"id": "A1", "title": "One", "stage": 0, "status": "doing"}], "sessions": [{"id": "S"}, {"id": "S"}]},
+  "error": {
+   "code": "invalid",
+   "field": "sessions[1].id"
+  }
+ },
+ {
+  "name": "carriage return in an item id",
+  "context": {
+   "os": "linux",
+   "home": "/home/dev",
+   "hosts": [
+    "box",
+    "box1"
+   ]
+  },
+  "local": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task"}, "stages": ["plan", "code", "done"], "items": [{"id": "A1\r", "title": "One", "stage": 0, "status": "doing"}]},
+  "error": {
+   "code": "invalid",
+   "field": "items[0].id"
+  }
+ },
+ {
+  "name": "escape character in a stage name",
+  "context": {
+   "os": "linux",
+   "home": "/home/dev",
+   "hosts": [
+    "box",
+    "box1"
+   ]
+  },
+  "local": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task"}, "stages": ["plan", "co\u001bde", "done"], "items": [{"id": "A1", "title": "One", "stage": 0, "status": "doing"}]},
+  "error": {
+   "code": "invalid",
+   "field": "stages[1]"
+  }
+ },
+ {
+  "name": "unpaired surrogate in an item id",
+  "context": {
+   "os": "linux",
+   "home": "/home/dev",
+   "hosts": [
+    "box",
+    "box1"
+   ]
+  },
+  "local": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task"}, "stages": ["plan", "code", "done"], "items": [{"id": "A\udc001", "title": "One", "stage": 0, "status": "doing"}]},
+  "error": {
+   "code": "invalid",
+   "field": "items[0].id"
+  }
+ },
+ {
+  "name": "bidirectional override in an item id",
+  "context": {
+   "os": "linux",
+   "home": "/home/dev",
+   "hosts": [
+    "box",
+    "box1"
+   ]
+  },
+  "local": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task"}, "stages": ["plan", "code", "done"], "items": [{"id": "A‮1", "title": "One", "stage": 0, "status": "doing"}]},
+  "error": {
+   "code": "invalid",
+   "field": "items[0].id"
+  }
+ }
+]

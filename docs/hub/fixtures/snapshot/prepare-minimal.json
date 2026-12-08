@@ -1,0 +1,55 @@
+{
+ "description": "An old graph with only the required fields. The host name box is too short to be replaced; box1 is replaced.",
+ "context": {
+  "os": "linux",
+  "home": "/home/dev",
+  "hosts": [
+   "box",
+   "box1"
+  ]
+ },
+ "local": {
+  "version": 1,
+  "lang": "ru",
+  "task": {
+   "key": "OLD-7",
+   "title": "Граф из 1.0, собран на box, проверен на box1",
+   "rev": 2
+  },
+  "stages": [
+   "план",
+   "код",
+   "готово"
+  ],
+  "items": [
+   {
+    "id": "1",
+    "title": "Первый",
+    "stage": 0,
+    "status": "doing"
+   }
+  ]
+ },
+ "sent": {
+  "version": 1,
+  "lang": "ru",
+  "task": {
+   "key": "OLD-7",
+   "title": "Граф из 1.0, собран на box, проверен на <host>",
+   "rev": 2
+  },
+  "stages": [
+   "план",
+   "код",
+   "готово"
+  ],
+  "items": [
+   {
+    "id": "1",
+    "title": "Первый",
+    "stage": 0,
+    "status": "doing"
+   }
+  ]
+ }
+}
