@@ -33,7 +33,9 @@ CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f‪-‮⁦-⁩]")
 # what does not count as text in an entry body: white space and zero-width characters
 BLANK = re.compile(r"^[\s​-‍⁠﻿]*$")
 # an absolute http(s) URL with a host and no user name or password
-URL = re.compile(r"^https?://[^\s/?#@]+(?:[/?#]\S*)?$", re.I)
+URL = re.compile(r"^https?://[A-Za-z0-9\[][^\s/?#@]*(?:[/?#]\S*)?$", re.I)
+# an unpaired surrogate: fm check lets it through, but it cannot be encoded as UTF-8
+SURROGATE = re.compile("[\ud800-\udfff]")
 SNAPSHOT_BYTES = 1048576
 HOST_MIN = 4  # shorter host names are not replaced: they match ordinary words
 ENTRY_KINDS = ("decision", "question", "answer", "handoff", "blocker", "comment")
@@ -151,13 +153,20 @@ def _home_pattern(home: str, windows: bool):
     return re.compile(sep.join(re.escape(p) for p in parts) + r"(?![A-Za-z0-9_.-])", re.I)
 
 
-def prepare(local: dict, context: dict) -> dict:
+def encode(body: dict) -> bytes:
+    """The bytes fm sends: compact JSON in UTF-8, non-ASCII characters as they are."""
+    return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def prepare(local: dict, context: dict, base_rev: int = 0) -> dict:
     """The snapshot fm sends for a local graph, per protocol.md "What the client must do"."""
     windows = context.get("os") == "windows"
     home = _home_pattern(context["home"], windows) if context.get("home") else None
     # the fully qualified name first, so that its domain goes with it
     hosts = sorted((h for h in context.get("hosts", []) if len(h) >= HOST_MIN), key=len, reverse=True)
-    host_re = [re.compile(r"(?<![A-Za-z0-9-])%s(?![A-Za-z0-9-])" % re.escape(h), re.I) for h in hosts]
+    # whole words: not inside build.gradle or build_1, but at the end of a sentence
+    host_re = [re.compile(r"(?<![A-Za-z0-9_.-])%s(?![A-Za-z0-9_-]|\.[A-Za-z0-9])" % re.escape(h), re.I)
+               for h in hosts]
 
     def text(value: str) -> str:
         if home:
@@ -165,7 +174,7 @@ def prepare(local: dict, context: dict) -> dict:
         for pattern in host_re:
             value = pattern.sub("<host>", value)
         value = value.replace("\r\n", "\n").replace("\r", "\n")
-        return CONTROL.sub("", value)
+        return SURROGATE.sub("\ufffd", CONTROL.sub("", value))
 
     def walk(node: dict, value, path: str):
         """The prepared value, or None when the value must be dropped."""
@@ -211,12 +220,13 @@ def prepare(local: dict, context: dict) -> dict:
                     value = value[:node["max"] - 1] + "…"
                 return value
             if node.get("url"):
-                ok = len(value) <= node["max"] and URL.match(value) and not CONTROL.search(value)
+                ok = len(value) <= node["max"] and URL.match(value) \
+                    and not CONTROL.search(value) and not SURROGATE.search(value)
                 return value if ok else None
             if "enum" in node and value not in node["enum"]:
                 return None
             # ids and stage names are never changed: refuse instead
-            if CONTROL.search(value) or "\r" in value:
+            if CONTROL.search(value) or SURROGATE.search(value) or "\r" in value:
                 raise PrepareError("invalid", path)
             if len(value) > node.get("max", len(value)):
                 raise PrepareError("too_long", path)
@@ -230,8 +240,7 @@ def prepare(local: dict, context: dict) -> dict:
     out = walk(FIELDS["snapshot"], local, "")
     if out is None:
         raise PrepareError("invalid", "")
-    body = json.dumps({"base_rev": 0, "snapshot": out}, ensure_ascii=False, separators=(",", ":"))
-    if len(body.encode("utf-8")) > SNAPSHOT_BYTES:
+    if len(encode({"base_rev": base_rev, "snapshot": out})) > SNAPSHOT_BYTES:
         raise PrepareError("too_large", "")
     return out
 
@@ -374,9 +383,28 @@ class FixtureFilesTests(unittest.TestCase):
         self.assertIn('"snapshot_bytes": %d' % SNAPSHOT_BYTES, doc)
         for kind in ENTRY_KINDS:
             self.assertIn("`%s`" % kind, doc)
-        # every field of the allow-list is named in the document's table
-        for path in schema_paths(FIELDS["snapshot"]):
-            self.assertIn("`%s`" % path.rsplit(".", 1)[-1], doc, path)
+        # the table under "Format" lists exactly the fields of each object of the allow-list
+        table = {}
+        for line in doc.split("### Format", 1)[1].split("**Never sent:**", 1)[0].splitlines():
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if len(cells) == 2 and "`" in cells[1]:
+                names = {n for n in re.findall(r"`([a-z_]+)`", cells[1]) if n not in ("http", "https")}
+                table[cells[0].strip("`")] = names
+        objects = {}
+
+        def walk(node, label):
+            if "$ref" in node:
+                label = node["$ref"] + "s[]"
+            node = resolve(node)
+            if node["type"] == "object":
+                objects[label] = set(node["fields"])
+                for k, sub in node["fields"].items():
+                    walk(sub, k if label == "top level" else "%s.%s" % (label, k))
+            elif node["type"] == "list":
+                walk(node["of"], label + "[]")
+
+        walk(FIELDS["snapshot"], "top level")
+        self.assertEqual(table, objects)
 
 
 class SnapshotTests(unittest.TestCase):

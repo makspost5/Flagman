@@ -213,6 +213,92 @@
     "A1": 6
    },
    "answered": []
+  },
+  {
+   "note": "a comment",
+   "entry": {
+    "item": "A2",
+    "kind": "comment",
+    "body": "hi",
+    "reply_to": null,
+    "via": "web"
+   },
+   "seq": 7,
+   "answered": []
+  },
+  {
+   "note": "a question without wait text is a new question",
+   "put": [
+    {
+     "id": "A1",
+     "stage": 0,
+     "status": "wait-me"
+    },
+    {
+     "id": "A2",
+     "stage": 0,
+     "status": "doing",
+     "wait": ""
+    }
+   ],
+   "wait_since": {
+    "A1": 7
+   },
+   "answered": []
+  },
+  {
+   "note": "a comment",
+   "entry": {
+    "item": "A2",
+    "kind": "comment",
+    "body": "hi",
+    "reply_to": null,
+    "via": "web"
+   },
+   "seq": 8,
+   "answered": []
+  },
+  {
+   "note": "null wait is the same as absent",
+   "put": [
+    {
+     "id": "A1",
+     "stage": 0,
+     "status": "wait-me",
+     "wait": null
+    },
+    {
+     "id": "A2",
+     "stage": 0,
+     "status": "doing",
+     "wait": ""
+    }
+   ],
+   "wait_since": {
+    "A1": 7
+   },
+   "answered": []
+  },
+  {
+   "note": "empty wait is the same as absent",
+   "put": [
+    {
+     "id": "A1",
+     "stage": 0,
+     "status": "wait-me",
+     "wait": ""
+    },
+    {
+     "id": "A2",
+     "stage": 0,
+     "status": "doing",
+     "wait": ""
+    }
+   ],
+   "wait_since": {
+    "A1": 7
+   },
+   "answered": []
   }
  ]
 }

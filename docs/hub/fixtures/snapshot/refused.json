@@ -105,6 +105,21 @@
   }
  },
  {
+  "name": "unpaired surrogate in an item id",
+  "context": {
+   "os": "linux",
+   "home": "/home/dev",
+   "hosts": [
+    "box"
+   ]
+  },
+  "local": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task"}, "stages": ["plan", "code", "done"], "items": [{"id": "A\udc001", "title": "One", "stage": 0, "status": "doing"}]},
+  "error": {
+   "code": "invalid",
+   "field": "items[0].id"
+  }
+ },
+ {
   "name": "bidirectional override in an item id",
   "context": {
    "os": "linux",

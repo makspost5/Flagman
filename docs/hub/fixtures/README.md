@@ -40,7 +40,8 @@ as `{"$ref": "name"}`. A node has a `type` and rules by type:
 - **`string`**: `min` and `max` bound the length in characters (Unicode code points): over
   `max` is `too_long`, under `min` is `invalid`. `enum` lists the allowed values. `ref`
   names a top-level list (`items`, `groups`, `sessions`) whose element ids the value must
-  be one of. `url: true` means an absolute `http` or `https` URL with a host. Every string
+  be one of. `url: true` means an absolute `http` or `https` URL with a host that starts with a letter, a
+  digit or `[`, and without a user name or password. Every string
   must be free of the control characters the protocol rejects.
 - **`int`**: a JSON number without a fraction or exponent; `true` and `false` are not
   numbers. `min`, `max` and `enum` as for strings. `stage: "item"` means

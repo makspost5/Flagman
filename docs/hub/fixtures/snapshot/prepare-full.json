@@ -81,10 +81,11 @@
     "status": "done",
     "wait": "",
     "deps": [],
-    "summary": "Merged in PR #31; load test on DEV-LAPTOP: 120 rps, then on dev-laptop.corp.example.com",
+    "summary": "Merged in PR #31; load test on DEV-LAPTOP: 120 rps, then on dev-laptop.corp.example.com. Logs of DEV-LAPTOP_old and DEV-LAPTOP.gradle stay; the last run was on DEV-LAPTOP.",
     "details": [
      "Notes in c:/users/dev/shop/notes.md\r\nand C:\\Users\\developer\\x stays",
-     "beep\u0007 removed"
+     "beep\u0007 removed",
+     "broken \ud800 surrogate"
     ],
     "links": [
      {
@@ -261,10 +262,11 @@
     "status": "done",
     "wait": "",
     "deps": [],
-    "summary": "Merged in PR #31; load test on <host>: 120 rps, then on <host>",
+    "summary": "Merged in PR #31; load test on <host>: 120 rps, then on <host>. Logs of DEV-LAPTOP_old and DEV-LAPTOP.gradle stay; the last run was on <host>.",
     "details": [
      "Notes in ~/shop/notes.md\nand C:\\Users\\developer\\x stays",
-     "beep removed"
+     "beep removed",
+     "broken � surrogate"
     ],
     "links": [
      {
