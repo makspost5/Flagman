@@ -25,21 +25,26 @@ docker run --read-only -p 8080:8080 -v flagman-hub-data:/data flagman-hub
 ```
 
 The image is distroless, runs as user 65532 and writes only to the `/data` volume. A bind
-mount must be writable by that user (`chown 65532:65532 <dir>`).
+mount must be writable by that user (`chown 65532:65532 <dir>`). The image sets no settings
+in its environment, so a mounted config file is not overridden.
+
+Run one hub per database. Two hubs starting on the same volume (a rolling update) both come
+up, but SQLite allows one writer at a time, so the hub does not scale by adding replicas.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `flagman-hub` or `flagman-hub serve` | Run the hub. Stops cleanly on SIGTERM or Ctrl+C. |
+| `flagman-hub` or `flagman-hub serve` | Run the hub. Stops cleanly on SIGTERM or Ctrl+C; a second signal stops it at once. |
 | `flagman-hub healthcheck` | Ask the hub on this machine for `/healthz`; exit 0 if it answers. The image uses it as its `HEALTHCHECK`, since it has no shell or curl. |
 | `flagman-hub version` | Print the version. |
 
 ## Configuration
 
 Settings are environment variables. The same names can go in a file of `KEY=VALUE` lines
-(blank lines and `#` comments allowed) whose path is in `FLAGMAN_HUB_CONFIG`; environment
-variables win over the file. An unknown name in the file is an error.
+whose path is in `FLAGMAN_HUB_CONFIG`; environment variables win over the file. Blank lines
+and lines starting with `#` are skipped; there are no comments after a value (a `#` there is
+part of the value). An unknown name in the file is an error.
 
 To read a setting from a file (Docker or Kubernetes secrets), set `NAME_FILE` to the file's
 path instead of `NAME`. Setting both is an error.
@@ -47,8 +52,8 @@ path instead of `NAME`. Setting both is an error.
 | Setting | Default | Meaning |
 |---|---|---|
 | `FLAGMAN_HUB_ADDR` | `:8080` | Address to listen on. |
-| `FLAGMAN_HUB_DATA_DIR` | `data` (`/data` in the image) | Directory with the database `hub.db`. The only place the hub writes to. |
-| `FLAGMAN_HUB_BASE_URL` | derived from requests | Public URL of the hub, used in links. |
+| `FLAGMAN_HUB_DATA_DIR` | `data`, relative to the working directory (`/data` in the image) | Directory with the database `hub.db`. The only place the hub writes to. |
+| `FLAGMAN_HUB_BASE_URL` | empty | Public URL of the hub, for the links it will give out (not used yet). |
 | `FLAGMAN_HUB_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
 | `FLAGMAN_HUB_TLS_CERT_FILE`, `FLAGMAN_HUB_TLS_KEY_FILE` | empty | Serve HTTPS with this certificate. Leave empty when TLS ends at a reverse proxy. |
 
@@ -63,13 +68,17 @@ path instead of `NAME`. Setting both is an error.
 ## Logs
 
 JSON lines on stdout, one per request: method, path, status, duration. Query strings and
-request bodies are never logged. Health checks are logged at `debug` level.
+request bodies are never logged; paths are cut at 256 bytes. Health checks are logged at
+`debug` level. The start line gives the schema version and how many migrations were applied.
 
 ## Database
 
 SQLite in WAL mode through a pure Go driver (no CGO). Schema migrations are built into the
 binary and applied at start. A hub refuses to start on a database written by a newer hub;
 run the newer version or restore a backup made for this one.
+
+The database files are readable by the hub's user only (mode 0600; on Linux and macOS the
+hub also runs with umask 077).
 
 ## Tests
 

@@ -20,7 +20,11 @@ func (f fakeDB) Ping(context.Context) error { return f.err }
 func newServer(db Pinger) (http.Handler, *bytes.Buffer) {
 	var logs bytes.Buffer
 	log := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	web := fstest.MapFS{"index.html": {Data: []byte("<!DOCTYPE html><title>hub</title>")}}
+	web := fstest.MapFS{
+		"index.html":      {Data: []byte("<!DOCTYPE html><title>hub</title>")},
+		"assets/app.js":   {Data: []byte("// js")},
+		"docs/index.html": {Data: []byte("<!DOCTYPE html><title>docs</title>")},
+	}
 	return New(Options{Log: log, DB: db, Web: web, Version: "1.2.3"}), &logs
 }
 
@@ -109,5 +113,39 @@ func TestRequestLog(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), "SECRET-123") {
 		t.Fatal("query string leaked into the log")
+	}
+}
+
+func TestNoDirectoryListing(t *testing.T) {
+	h, _ := newServer(fakeDB{})
+	if rec := get(h, "/assets/"); rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "app.js") {
+		t.Fatalf("/assets/: %d %q", rec.Code, rec.Body)
+	}
+	if rec := get(h, "/assets/app.js"); rec.Code != http.StatusOK {
+		t.Fatalf("/assets/app.js: %d", rec.Code)
+	}
+	if rec := get(h, "/docs/"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "docs") {
+		t.Fatalf("/docs/ with index.html: %d", rec.Code)
+	}
+}
+
+func TestHSTSOnlyOverTLS(t *testing.T) {
+	h, _ := newServer(fakeDB{})
+	if v := get(h, "/healthz").Header().Get("Strict-Transport-Security"); v != "" {
+		t.Fatalf("HSTS over plain HTTP: %q", v)
+	}
+	req := httptest.NewRequest(http.MethodGet, "https://hub.example.com/healthz", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if !strings.HasPrefix(rec.Header().Get("Strict-Transport-Security"), "max-age=") {
+		t.Fatalf("no HSTS over TLS: %v", rec.Header())
+	}
+}
+
+func TestLongPathIsCutInLog(t *testing.T) {
+	h, logs := newServer(fakeDB{})
+	get(h, "/"+strings.Repeat("a", 5000))
+	if logs.Len() > 1000 {
+		t.Fatalf("log line is %d bytes", logs.Len())
 	}
 }

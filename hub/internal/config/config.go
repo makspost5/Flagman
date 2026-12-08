@@ -66,11 +66,10 @@ func Load(getenv func(string) string, environ []string) (Config, []string, error
 
 	for _, kv := range environ {
 		name, _, _ := strings.Cut(kv, "=")
-		base := strings.TrimSuffix(name, "_FILE")
 		if !strings.HasPrefix(name, Prefix) || name == KeyConfig {
 			continue
 		}
-		if _, ok := known[base]; !ok {
+		if !isKnown(name) {
 			warnings = append(warnings, fmt.Sprintf("unknown setting %s is ignored", name))
 		}
 	}
@@ -137,8 +136,9 @@ func lookup(key string, getenv func(string) string, file map[string]string) (str
 }
 
 // readFile parses KEY=VALUE lines. Blank lines and lines starting with # are skipped;
-// a value may be wrapped in single or double quotes. Unknown keys are an error, so a
-// typo does not silently fall back to a default.
+// a value may be wrapped in single or double quotes. There are no inline comments: a # after
+// the value is part of it. Unknown keys are an error, so a typo does not silently fall back
+// to a default.
 func readFile(path string) (map[string]string, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -158,7 +158,10 @@ func readFile(path string) (map[string]string, error) {
 		if !ok || key == "" {
 			return nil, fmt.Errorf("%s:%d: expected KEY=VALUE", path, n)
 		}
-		if _, known := known[strings.TrimSuffix(key, "_FILE")]; !known {
+		if n == 1 {
+			key = strings.TrimPrefix(key, "\uFEFF") // BOM from Windows editors
+		}
+		if !isKnown(key) {
 			return nil, fmt.Errorf("%s:%d: unknown setting %s (known: %s)", path, n, key, knownNames())
 		}
 		if len(val) >= 2 && (val[0] == '"' || val[0] == '\'') && val[len(val)-1] == val[0] {
@@ -170,6 +173,17 @@ func readFile(path string) (map[string]string, error) {
 		return nil, fmt.Errorf("config file: %w", err)
 	}
 	return out, nil
+}
+
+// isKnown reports whether name is a setting or its _FILE form. Some settings end in _FILE
+// themselves (FLAGMAN_HUB_TLS_CERT_FILE), so the plain name is checked first.
+func isKnown(name string) bool {
+	if _, ok := known[name]; ok {
+		return true
+	}
+	base, isFile := strings.CutSuffix(name, "_FILE")
+	_, ok := known[base]
+	return isFile && ok
 }
 
 func parseLevel(s string) (slog.Level, error) {

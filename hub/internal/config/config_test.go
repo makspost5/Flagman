@@ -129,3 +129,25 @@ func TestUnknownEnvironmentWarns(t *testing.T) {
 		t.Fatalf("warnings: %v", warnings)
 	}
 }
+
+// The TLS settings end in _FILE themselves; they must not be mistaken for the _FILE form of
+// a setting that does not exist.
+func TestTLSSettings(t *testing.T) {
+	get, list := env(map[string]string{KeyTLSCert: "c.pem", KeyTLSKey: "k.pem"})
+	c, warnings, err := Load(get, list)
+	if err != nil || len(warnings) != 0 || c.TLSCert != "c.pem" || c.TLSKey != "k.pem" {
+		t.Fatalf("from environment: %+v %v %v", c, warnings, err)
+	}
+	path := write(t, "hub.env", KeyTLSCert+"=c.pem\n"+KeyTLSKey+"=k.pem\n")
+	c = load(t, map[string]string{KeyConfig: path})
+	if c.TLSCert != "c.pem" || c.TLSKey != "k.pem" {
+		t.Fatalf("from file: %+v", c)
+	}
+}
+
+func TestFileWithBOM(t *testing.T) {
+	path := write(t, "bom.env", "\uFEFF"+KeyAddr+"=:7000\n")
+	if c := load(t, map[string]string{KeyConfig: path}); c.Addr != ":7000" {
+		t.Fatalf("addr %q", c.Addr)
+	}
+}

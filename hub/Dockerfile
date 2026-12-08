@@ -19,8 +19,9 @@ FROM gcr.io/distroless/static-debian13:nonroot
 COPY --from=build /out/flagman-hub /flagman-hub
 # A fresh named volume takes this directory's owner: the nonroot user (65532).
 COPY --from=build --chown=65532:65532 /out/data /data
-ENV FLAGMAN_HUB_ADDR=:8080 \
-    FLAGMAN_HUB_DATA_DIR=/data
+# No settings in ENV: they would silently override a mounted config file. The defaults fit
+# the image as they are: :8080, and the data directory "data" relative to / is /data.
+WORKDIR /
 VOLUME ["/data"]
 EXPOSE 8080
 USER 65532:65532

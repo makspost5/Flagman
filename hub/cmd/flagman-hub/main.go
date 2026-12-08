@@ -36,6 +36,10 @@ var version = "dev"
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// After the first signal, restore the default handling: a second Ctrl+C or SIGTERM ends
+	// the process at once instead of waiting for the graceful shutdown.
+	go func() { <-ctx.Done(); stop() }()
+	restrictUmask()
 	os.Exit(run(ctx, os.Args[1:], os.Getenv, os.Environ(), os.Stdout, os.Stderr))
 }
 
@@ -90,6 +94,17 @@ func run(ctx context.Context, args []string, getenv func(string) string, environ
 // serve runs the hub until ctx is cancelled. onListen, if set, receives the bound address
 // (tests listen on port 0).
 func serve(ctx context.Context, cfg config.Config, log *slog.Logger, onListen func(addr string)) error {
+	var tlsConfig *tls.Config
+	if cfg.TLSCert != "" {
+		// Load the certificate before anything else, so a bad one stops the start with a
+		// clear error instead of after "hub started".
+		cert, err := tls.LoadX509KeyPair(cfg.TLSCert, cfg.TLSKey)
+		if err != nil {
+			return fmt.Errorf("TLS certificate: %w", err)
+		}
+		tlsConfig = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}}
+	}
+
 	st, err := store.Open(ctx, cfg.DataDir)
 	if err != nil {
 		return err
@@ -108,25 +123,25 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, onListen fu
 		ReadTimeout:       30 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+		TLSConfig:         tlsConfig,
 	}
 
 	errc := make(chan error, 1)
 	go func() {
-		if cfg.TLSCert != "" {
-			srv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
-			errc <- srv.ServeTLS(ln, cfg.TLSCert, cfg.TLSKey)
+		if tlsConfig != nil {
+			errc <- srv.ServeTLS(ln, "", "")
 		} else {
 			errc <- srv.Serve(ln)
 		}
 	}()
 
-	schema, _ := store.Version(ctx, st.DB)
 	log.Info("hub started",
 		"version", version,
 		"addr", ln.Addr().String(),
-		"tls", cfg.TLSCert != "",
+		"tls", tlsConfig != nil,
 		"data_dir", cfg.DataDir,
-		"schema", schema,
+		"schema", st.Schema,
+		"migrations_applied", st.Applied,
 	)
 	if onListen != nil {
 		onListen(ln.Addr().String())
@@ -160,13 +175,15 @@ func healthcheck(ctx context.Context, cfg config.Config) error {
 		host = "127.0.0.1"
 	}
 	scheme := "http"
-	client := &http.Client{Timeout: 3 * time.Second}
+	// Proxy: nil — a corporate HTTP_PROXY must not carry a check of a local process.
+	transport := &http.Transport{Proxy: nil}
 	if cfg.TLSCert != "" {
 		scheme = "https"
 		// The certificate is issued for the public name, not 127.0.0.1. This request only
 		// asks a local process whether it is alive and carries no data.
-		client.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}} //nolint:gosec
+		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec
 	}
+	client := &http.Client{Timeout: 3 * time.Second, Transport: transport}
 	url := scheme + "://" + net.JoinHostPort(host, port) + "/healthz"
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)

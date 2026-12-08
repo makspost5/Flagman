@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"path"
 	"time"
 )
 
@@ -53,7 +54,7 @@ func New(o Options) http.Handler {
 		writeText(w, http.StatusOK, o.Version+"\n")
 	})
 
-	mux.Handle("GET /", http.FileServerFS(o.Web))
+	mux.Handle("GET /", http.FileServerFS(noListing{o.Web}))
 
 	return securityHeaders(logRequests(o.Log, mux))
 }
@@ -73,13 +74,18 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		if r.TLS != nil {
+			// Only when the hub terminates TLS itself; behind a proxy that is the proxy's call.
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		next.ServeHTTP(w, r)
 	})
 }
 
 // logRequests writes one JSON line per request. It logs the path only, never the query
-// string or bodies: those may carry codes, tokens or note text. Health checks are logged at
-// debug level so probes do not flood the log.
+// string or bodies: those may carry codes, tokens or note text (and secrets must never be
+// put in paths). Long paths are cut, health checks are logged at debug level, so scanners
+// and probes do not flood the log.
 func logRequests(log *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -91,7 +97,7 @@ func logRequests(log *slog.Logger, next http.Handler) http.Handler {
 		}
 		log.Log(r.Context(), level, "request",
 			"method", r.Method,
-			"path", r.URL.Path,
+			"path", truncate(r.URL.Path, maxLoggedPath),
 			"status", rec.status,
 			"duration_ms", time.Since(start).Milliseconds(),
 		)
@@ -110,3 +116,29 @@ func (r *statusRecorder) WriteHeader(code int) {
 
 // Unwrap lets http.ResponseController reach the underlying writer (Flush for SSE later).
 func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
+const maxLoggedPath = 256
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "..."
+}
+
+// noListing hides directories that have no index.html, so the file server never lists them.
+type noListing struct{ fs.FS }
+
+func (n noListing) Open(name string) (fs.File, error) {
+	f, err := n.FS.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	if st, err := f.Stat(); err == nil && st.IsDir() {
+		if _, err := fs.Stat(n.FS, path.Join(name, "index.html")); err != nil {
+			f.Close()
+			return nil, fs.ErrNotExist
+		}
+	}
+	return f, nil
+}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/url"
@@ -14,8 +15,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
-	_ "modernc.org/sqlite" // pure Go driver, registered as "sqlite"; no CGO
+	"modernc.org/sqlite" // pure Go driver, registered as "sqlite"; no CGO
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // FileName is the database file inside the data directory.
@@ -30,6 +33,8 @@ var Migrations fs.FS = mustSub(migrationFiles, "migrations")
 // Store is an open hub database.
 type Store struct {
 	DB *sql.DB
+	// Schema is the schema version after Open; Applied is how many migrations Open ran.
+	Schema, Applied int
 }
 
 // Open opens (creating if needed) the database in dataDir and brings its schema up to date.
@@ -38,19 +43,70 @@ func Open(ctx context.Context, dataDir string) (*Store, error) {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("data directory: %w", err)
 	}
-	db, err := sql.Open("sqlite", dsn(filepath.Join(dataDir, FileName)))
+	path := filepath.Join(dataDir, FileName)
+	if err := restrictFiles(path); err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", dsn(path))
 	if err != nil {
 		return nil, err
 	}
-	if err := db.PingContext(ctx); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("open database: %w", err)
+
+	// Two hubs starting on one new database race to switch it to WAL; the loser gets
+	// SQLITE_BUSY at once (busy_timeout does not cover that step). Retry a few times.
+	var applied int
+	for attempt := 1; ; attempt++ {
+		err = db.PingContext(ctx)
+		if err == nil {
+			applied, err = Migrate(ctx, db, Migrations)
+		}
+		if err == nil || !isBusy(err) || attempt == 10 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			err = ctx.Err()
+		case <-time.After(time.Duration(attempt) * 50 * time.Millisecond):
+			continue
+		}
+		break
 	}
-	if err := Migrate(ctx, db, Migrations); err != nil {
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("open database %s: %w (is the directory writable by the user the hub "+
+			"runs as? In the image that is uid 65532)", path, err)
+	}
+	version, err := Version(ctx, db)
+	if err != nil {
 		db.Close()
 		return nil, err
 	}
-	return &Store{DB: db}, nil
+	return &Store{DB: db, Schema: version, Applied: applied}, nil
+}
+
+// restrictFiles makes the database readable by its owner only. SQLite creates the -wal and
+// -shm files with the mode of the database file, so creating that file ourselves with 0600
+// covers all three; files left by an older hub are tightened too.
+func restrictFiles(path string) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	switch {
+	case err == nil:
+		f.Close()
+	case !errors.Is(err, fs.ErrExist):
+		return fmt.Errorf("create database %s: %w (is the directory writable by the user the hub "+
+			"runs as? In the image that is uid 65532)", path, err)
+	}
+	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+		if err := os.Chmod(p, 0o600); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("restrict database file: %w", err)
+		}
+	}
+	return nil
+}
+
+func isBusy(err error) bool {
+	var se *sqlite.Error
+	return errors.As(err, &se) && se.Code()&0xff == sqlite3.SQLITE_BUSY
 }
 
 // Close closes the database.
@@ -70,6 +126,9 @@ func (s *Store) Ping(ctx context.Context) error {
 //
 // _txlock=immediate takes the write lock at BEGIN, so two write transactions never both
 // read and then fail to upgrade their lock.
+//
+// The path is percent-encoded where SQLite's URI syntax needs it, so a data directory with
+// %, ? or # in its name is used as is instead of being cut at that character.
 func dsn(path string) string {
 	q := url.Values{}
 	for _, p := range []string{
@@ -82,36 +141,47 @@ func dsn(path string) string {
 		q.Add("_pragma", p)
 	}
 	q.Set("_txlock", "immediate")
-	return "file:" + filepath.ToSlash(path) + "?" + q.Encode()
+	p := strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23").Replace(filepath.ToSlash(path))
+	if strings.HasPrefix(p, "//") {
+		// a Windows UNC path: keep //server out of the URI authority, which must be empty
+		p = "//" + p
+	}
+	return "file:" + p + "?" + q.Encode()
 }
 
-// Migrate applies pending migrations from dir. Files are named NNNN_name.sql and numbered
-// from 1 without gaps; the schema version is kept in PRAGMA user_version. Each migration runs
-// in its own transaction together with the version bump, so a failed one leaves the database
-// at the previous version.
-func Migrate(ctx context.Context, db *sql.DB, dir fs.FS) error {
+// Migrate applies pending migrations from dir and returns how many it applied. Files are
+// named NNNN_name.sql and numbered from 1 without gaps; the schema version is kept in PRAGMA
+// user_version. Each migration runs in its own write transaction together with the version
+// bump, so a failed one leaves the database at the previous version, and a hub that lost the
+// race to another one starting on the same database skips what the other already applied.
+func Migrate(ctx context.Context, db *sql.DB, dir fs.FS) (int, error) {
 	list, err := listMigrations(dir)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	current, err := Version(ctx, db)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if current > len(list) {
-		return fmt.Errorf("database schema version %d is newer than this flagman-hub knows (%d); "+
+		return 0, fmt.Errorf("database schema version %d is newer than this flagman-hub knows (%d); "+
 			"run the newer flagman-hub or restore a backup made for this version", current, len(list))
 	}
+	applied := 0
 	for i := current; i < len(list); i++ {
 		body, err := fs.ReadFile(dir, list[i])
 		if err != nil {
-			return err
+			return applied, err
 		}
-		if err := apply(ctx, db, i+1, string(body)); err != nil {
-			return fmt.Errorf("migration %s: %w", list[i], err)
+		done, err := apply(ctx, db, i+1, string(body))
+		if err != nil {
+			return applied, fmt.Errorf("migration %s: %w", list[i], err)
+		}
+		if done {
+			applied++
 		}
 	}
-	return nil
+	return applied, nil
 }
 
 // Latest is the schema version this binary migrates to.
@@ -130,20 +200,29 @@ func Version(ctx context.Context, db *sql.DB) (int, error) {
 	return v, err
 }
 
-func apply(ctx context.Context, db *sql.DB, version int, body string) error {
+// apply runs one migration. The transaction takes the write lock at BEGIN (_txlock=immediate),
+// so the version read inside it is final: if another hub got there first, skip.
+func apply(ctx context.Context, db *sql.DB, version int, body string) (bool, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback()
+	var current int
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&current); err != nil {
+		return false, err
+	}
+	if current >= version {
+		return false, nil
+	}
 	if _, err := tx.ExecContext(ctx, body); err != nil {
-		return err
+		return false, err
 	}
 	// PRAGMA does not take parameters; version is an int we produced.
 	if _, err := tx.ExecContext(ctx, "PRAGMA user_version = "+strconv.Itoa(version)); err != nil {
-		return err
+		return false, err
 	}
-	return tx.Commit()
+	return true, tx.Commit()
 }
 
 func listMigrations(dir fs.FS) ([]string, error) {

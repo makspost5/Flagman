@@ -3,9 +3,18 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"io"
 	"log/slog"
+	"math/big"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -59,7 +68,7 @@ func TestServeEndToEnd(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("hub did not stop")
 	}
-	for _, want := range []string{`"msg":"hub started"`, `"msg":"hub stopping"`} {
+	for _, want := range []string{`"msg":"hub started"`, `"migrations_applied":1`, `"msg":"hub stopping"`} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("log lacks %s:\n%s", want, logs.String())
 		}
@@ -91,5 +100,86 @@ func TestRunCommands(t *testing.T) {
 	errb.Reset()
 	if code := run(context.Background(), []string{"serve"}, bad, nil, &out, &errb); code != 1 || !strings.Contains(errb.String(), "config") {
 		t.Fatalf("bad config: %d %q", code, errb.String())
+	}
+}
+
+func writeSelfSigned(t *testing.T, dir string) (certFile, keyFile string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "hub.example.com"},
+		DNSNames:     []string{"hub.example.com"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certFile, keyFile = filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
+	os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600)
+	os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600)
+	return certFile, keyFile
+}
+
+func TestServeTLS(t *testing.T) {
+	dir := t.TempDir()
+	cert, key := writeSelfSigned(t, dir)
+	cfg := config.Config{Addr: "127.0.0.1:0", DataDir: filepath.Join(dir, "data"), TLSCert: cert, TLSKey: key}
+	log := slog.New(slog.NewJSONHandler(io.Discard, nil))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addrc := make(chan string, 1)
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, cfg, log, func(a string) { addrc <- a }) }()
+	var addr string
+	select {
+	case addr = <-addrc:
+	case err := <-done:
+		t.Fatalf("serve exited early: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("hub did not start")
+	}
+
+	hc := cfg
+	hc.Addr = addr
+	if err := healthcheck(context.Background(), hc); err != nil {
+		t.Fatalf("healthcheck over HTTPS: %v", err)
+	}
+	plain := cfg
+	plain.Addr, plain.TLSCert, plain.TLSKey = addr, "", ""
+	if err := healthcheck(context.Background(), plain); err == nil {
+		t.Fatal("plain HTTP got an answer from the TLS listener")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestServeRejectsBadCertificate(t *testing.T) {
+	dir := t.TempDir()
+	bad := filepath.Join(dir, "bad.pem")
+	os.WriteFile(bad, []byte("not a certificate"), 0o600)
+	var logs bytes.Buffer
+	cfg := config.Config{Addr: "127.0.0.1:0", DataDir: filepath.Join(dir, "data"), TLSCert: bad, TLSKey: bad}
+	err := serve(context.Background(), cfg, slog.New(slog.NewJSONHandler(&logs, nil)), nil)
+	if err == nil || !strings.Contains(err.Error(), "TLS certificate") {
+		t.Fatalf("error = %v", err)
+	}
+	if strings.Contains(logs.String(), "hub started") {
+		t.Fatal("logged 'hub started' with a broken certificate")
+	}
+	if _, err := os.Stat(cfg.DataDir); err == nil {
+		t.Fatal("created the data directory before checking the certificate")
 	}
 }

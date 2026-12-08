@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 )
@@ -41,8 +43,8 @@ func TestOpenCreatesAndMigrates(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, FileName)); err != nil {
 		t.Fatalf("database file: %v", err)
 	}
-	if v, _ := Version(ctx, s.DB); v != Latest() || v < 1 {
-		t.Fatalf("schema version %d, latest %d", v, Latest())
+	if v, _ := Version(ctx, s.DB); v != Latest() || v < 1 || s.Schema != v || s.Applied != v {
+		t.Fatalf("schema version %d, latest %d, store %d/%d", v, Latest(), s.Schema, s.Applied)
 	}
 	if got := pragma(t, s.DB, "journal_mode"); got != "wal" {
 		t.Fatalf("journal_mode = %s", got)
@@ -76,6 +78,9 @@ func TestReopenKeepsData(t *testing.T) {
 		t.Fatalf("second open: %v", err)
 	}
 	defer s.Close()
+	if s.Applied != 0 {
+		t.Fatalf("second open applied %d migrations", s.Applied)
+	}
 	var v string
 	if err := s.DB.QueryRow("SELECT value FROM hub_meta WHERE key = 'probe'").Scan(&v); err != nil || v != "kept" {
 		t.Fatalf("data after reopen: %q %v", v, err)
@@ -104,7 +109,7 @@ func TestFailedMigrationRollsBack(t *testing.T) {
 		"0001_ok.sql":     {Data: []byte("CREATE TABLE a (x INTEGER) STRICT;")},
 		"0002_broken.sql": {Data: []byte("CREATE TABLE b (x INTEGER) STRICT; INSERT INTO missing VALUES (1);")},
 	}
-	err := Migrate(ctx, db, migrations)
+	_, err := Migrate(ctx, db, migrations)
 	if err == nil || !strings.Contains(err.Error(), "0002_broken.sql") {
 		t.Fatalf("error = %v", err)
 	}
@@ -119,8 +124,8 @@ func TestFailedMigrationRollsBack(t *testing.T) {
 
 	// fixed migration applies on the next start
 	migrations["0002_broken.sql"] = &fstest.MapFile{Data: []byte("CREATE TABLE b (x INTEGER) STRICT;")}
-	if err := Migrate(ctx, db, migrations); err != nil {
-		t.Fatal(err)
+	if n, err := Migrate(ctx, db, migrations); err != nil || n != 1 {
+		t.Fatalf("applied %d, err %v", n, err)
 	}
 	if v, _ := Version(ctx, db); v != 2 {
 		t.Fatalf("version = %d, want 2", v)
@@ -137,5 +142,133 @@ func TestMigrationNumbering(t *testing.T) {
 	}
 	if _, err := listMigrations(Migrations); err != nil {
 		t.Fatalf("built-in migrations: %v", err)
+	}
+}
+
+func TestSpecialCharactersInDataDir(t *testing.T) {
+	names := []string{"a#b", "a%41b", "with space"}
+	if runtime.GOOS != "windows" {
+		names = append(names, "a?b")
+	}
+	for _, name := range names {
+		t.Run(name, func(t *testing.T) {
+			parent := t.TempDir()
+			dir := filepath.Join(parent, name)
+			s, err := Open(context.Background(), dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			if got := pragma(t, s.DB, "journal_mode"); got != "wal" {
+				t.Fatalf("journal_mode = %s: the pragmas were cut off", got)
+			}
+			if _, err := s.DB.Exec("INSERT INTO hub_meta (key, value) VALUES ('w', 'x')"); err != nil {
+				t.Fatal(err)
+			}
+			// a cut path makes SQLite create its files next to the data directory
+			entries, _ := os.ReadDir(parent)
+			if len(entries) != 1 || entries[0].Name() != name {
+				var list []string
+				for _, e := range entries {
+					list = append(list, e.Name())
+				}
+				t.Fatalf("database is not in the data directory; parent holds %v", list)
+			}
+			if _, err := os.Stat(filepath.Join(dir, FileName+"-wal")); err != nil {
+				t.Fatalf("no WAL file in the data directory: %v", err)
+			}
+		})
+	}
+}
+
+// Two hubs started on one database (a rolling update, a second replica) must both come up.
+func TestConcurrentOpen(t *testing.T) {
+	ctx := context.Background()
+	for round := 0; round < 10; round++ {
+		dir := t.TempDir()
+		var wg sync.WaitGroup
+		errs := make(chan error, 3)
+		for i := 0; i < 3; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				s, err := Open(ctx, dir)
+				if err == nil {
+					s.Close()
+				}
+				errs <- err
+			}()
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			if err != nil {
+				t.Fatalf("round %d: %v", round, err)
+			}
+		}
+	}
+}
+
+func TestConcurrentMigrate(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	migrations := fstest.MapFS{
+		"0001_a.sql": {Data: []byte("CREATE TABLE a (x INTEGER) STRICT;")},
+		"0002_b.sql": {Data: []byte("CREATE TABLE b (x INTEGER) STRICT;")},
+	}
+	// The database exists and is in WAL mode already (the WAL switch race is Open's job):
+	// this is a hub update meeting a pending migration.
+	if err := openRaw(t, dir).Ping(); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	total := make(chan int, 4)
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			db := openRaw(t, dir)
+			n, err := Migrate(ctx, db, migrations)
+			if err != nil {
+				t.Error(err)
+			}
+			total <- n
+		}()
+	}
+	wg.Wait()
+	close(total)
+	sum := 0
+	for n := range total {
+		sum += n
+	}
+	if sum != 2 {
+		t.Fatalf("migrations applied %d times in total, want each once (2)", sum)
+	}
+}
+
+func TestDatabaseFilesOwnerOnly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix file modes")
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.DB.Exec("INSERT INTO hub_meta (key, value) VALUES ('w', 'x')"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{FileName, FileName + "-wal", FileName + "-shm"} {
+		fi, err := os.Stat(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mode := fi.Mode().Perm(); mode != 0o600 {
+			t.Errorf("%s mode %o, want 600", name, mode)
+		}
 	}
 }
