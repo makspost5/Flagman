@@ -35,6 +35,12 @@ them.
 curl -fsSLO https://raw.githubusercontent.com/makspost5/Flagman/vX.Y.Z/hub/cosign.pub
 ```
 
+Its SHA-256, to compare with what you have (`sha256sum cosign.pub`):
+
+```
+289e307acc6bb97793a8161a36a70e5b53d13dceba4b52ef5fd45301eccaa8c0  cosign.pub
+```
+
 ## Verify without network access
 
 Needs only `openssl`, `base64` and `sha256sum`, so it works in an isolated network. Download
