@@ -38,7 +38,7 @@ def run(args: list[str], out, err, user_agent: str, cwd: str = ".",
                 return hubsync.unpublish(rest, cwd, root, out, err, user_agent)
             if rest:
                 raise HubUsage("sync takes no arguments")
-            return hubsync.run_sync(user_agent)
+            return hubsync.run_sync(user_agent, wait=True)
         except hubsync.HubUsage as exc:
             raise HubUsage(str(exc)) from None
     if command == "login":
@@ -113,6 +113,8 @@ def _login(rest: list[str], out, err, user_agent: str) -> int:
     hubhome.save_config(config)
     from . import hubstate
     hubstate.save_backoff(None)  # a sync paused for a missing sign-in may go now
+    if hubstate.marked():
+        hubstate.spawn()
     if old and old.get("refresh_token") != refresh:
         _revoke_quietly(old, config, user_agent)
     who = ""

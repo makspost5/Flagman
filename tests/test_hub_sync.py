@@ -184,8 +184,9 @@ class PublishTests(SyncTestCase):
         self.assertEqual(code, 1)
         self.assertIn("sent again", err)
         self.assertIsNotNone(self.entry()["create"])
+        self.assertEqual(self.spawned, [1], "the background sync retries it")
         self.fm("start", "3")  # a change meanwhile goes in a later PUT
-        self.assertEqual(self.spawned, [1])
+        self.assertEqual(self.spawned, [1, 1])
         self.sync()
         posts = [r for r in self.fake.requests if r["route"] == "POST /api/v1/graphs"]
         self.assertEqual(len(posts), 2)
@@ -217,6 +218,75 @@ class PublishTests(SyncTestCase):
         code, _, err = run(["hub", "unpublish", str(self.folder)])
         self.assertEqual(code, 1)
         self.assertIn("not published", err)
+
+    def test_a_write_while_publish_runs_is_not_lost(self):
+        def write_then_create(handler, body):
+            self.fm("start", "3")  # its own sync finds the lock taken by publish
+            return self.graph_hub.create(handler, body, None)
+        self.fake.answer("POST /api/v1/graphs", write_then_create)
+        self.publish()
+        self.assertTrue(hubstate.sync_pending(self.folder))
+        self.assertEqual(len(self.spawned), 2, "the write, then publish once it let go")
+        self.sync()
+        gid = self.entry()["id"]
+        self.assertEqual(self.graph_hub.graphs[gid]["snapshot"]["items"][2]["status"], "doing")
+
+    def test_the_seven_days_count_from_the_first_attempt_that_reached_the_hub(self):
+        self.fake.answer("POST /api/v1/graphs", error(503, "unavailable"))
+        run(["hub", "publish", str(self.folder)])
+        graphs = hubstate.load_registry()
+        create = hubstate.find(graphs, self.folder)["create"]
+        self.assertIsNotNone(create["reached_at"])
+        create["first_try_at"] -= 30 * 86400  # tried long ago, but reached the hub just now
+        hubstate.save_registry(graphs)
+        hubstate.save_backoff(None)
+        self.sync()
+        self.assertIsNotNone(self.entry()["id"])
+        self.fake.answer("POST /api/v1/graphs", error(503, "unavailable"))
+        folder2 = helpers.make_task(self.tmp / "work2", helpers.make_graph())
+        run(["hub", "publish", str(folder2)])
+        graphs = hubstate.load_registry()
+        hubstate.find(graphs, folder2)["create"]["reached_at"] -= 8 * 86400
+        hubstate.save_registry(graphs)
+        hubstate.save_backoff(None)
+        n = len(self.fake.requests)
+        self.sync()
+        self.assertEqual(len(self.fake.requests), n, "not resent after 7 days")
+        _, out, _ = run([str(folder2), "show"])
+        self.assertIn("got no answer for 7 days", out)
+
+    def test_a_publish_that_never_reached_the_hub_never_expires(self):
+        self.fake.close()
+        run(["hub", "publish", str(self.folder)])
+        create = self.entry()["create"]
+        self.assertIsNone(create["reached_at"], "connection refused: nothing was sent")
+
+    def test_idempotency_key_reused_is_reported(self):
+        self.fake.answer("POST /api/v1/graphs", (409, {"error": {
+            "code": "idempotency_key_reused", "message": "m", "field": None, "details": None}}))
+        code, _, err = run(["hub", "publish", str(self.folder)])
+        self.assertEqual(code, 1)
+        self.assertIn("idempotency_key_reused", err)
+        self.assertIsNone(self.entry()["create"])
+        self.publish()  # starts over with a new key
+        self.assertIsNotNone(self.entry()["id"])
+
+    def test_the_field_from_the_hub_is_cleaned(self):
+        self.fake.answer("POST /api/v1/graphs", (400, {"error": {
+            "code": "invalid", "message": "m", "field": "items[0]\x1b[31m\n" + "x" * 500,
+            "details": None}}))
+        code, _, err = run(["hub", "publish", str(self.folder)])
+        self.assertEqual(code, 1)
+        self.assertNotIn("\x1b", err)
+        self.assertLess(len(err), 400)
+
+    def test_a_reserved_graph_id_from_the_hub_is_not_used(self):
+        meta = {"id": "con", "url": self.fake.url + "/g/con", "rev": 1}
+        self.fake.answer("POST /api/v1/graphs", (201, meta))
+        code, _, err = run(["hub", "publish", str(self.folder)])
+        self.assertEqual(code, 1)
+        self.assertIn("without a graph id", err)
+        self.assertFalse((hubstate.state_dir("con")).exists())
 
     def test_link_of_a_graph_that_is_not_published(self):
         code, _, err = run(["hub", "link", str(self.folder)])
@@ -423,9 +493,44 @@ class SyncTests(SyncTestCase):
         self.assertEqual(self.puts(), [])
         self.assertTrue(hubstate.sync_pending(self.folder), "left for the running sync")
         self.assertFalse(hubstate.Lock().acquire(wait=0.2))
-        os.utime(str(lock.path), (time.time() - 120, time.time() - 120))
+        os.utime(str(lock.path), (time.time() - 300, time.time() - 300))
         self.sync()  # a lock left by a dead sync is taken over
         self.assertEqual(len(self.puts()), 1)
+
+    def test_an_error_in_the_sync_keeps_the_request(self):
+        self.fm("start", "3")
+        with mock.patch.object(hubstate, "save_state", side_effect=hubhome.HomeError("disk")):
+            self.sync()
+        self.assertTrue(hubstate.sync_pending(self.folder))
+        self.assertIn("disk", hubstate.load_backoff()["error"])
+
+    def test_the_background_sync_waits_out_the_pause(self):
+        self.fake.answer("PUT /api/v1/graphs/%s/snapshot" % self.gid,
+                         error(503, "unavailable"))
+        self.fm("start", "3")
+        slept = []
+
+        def sleep(seconds):
+            slept.append(seconds)
+            back = hubstate.load_backoff()
+            hubstate.save_backoff(dict(back, next_try=time.time() - 1))
+        with mock.patch.object(hubsync, "_sleep", sleep):
+            hubsync.run_sync(UA, wait=True)
+        self.assertEqual(len(slept), 1)
+        self.assertLessEqual(slept[0], 30)
+        self.assertEqual(len(self.puts()), 2)
+        self.assertEqual(self.state()["rev"], 2)
+        self.assertFalse(hubstate.Lock("sleeper").path.exists())
+
+    def test_a_second_sleeper_does_not_wait(self):
+        sleeper = hubstate.Lock("sleeper")
+        self.assertTrue(sleeper.acquire())
+        self.addCleanup(sleeper.release)
+        self.fake.answer("PUT /api/v1/graphs/%s/snapshot" % self.gid,
+                         error(503, "unavailable"))
+        self.fm("start", "3")
+        with mock.patch.object(hubsync, "_sleep", side_effect=AssertionError("slept")):
+            hubsync.run_sync(UA, wait=True)
 
     def test_signed_out_pauses(self):
         hubhome.delete_credentials()
@@ -500,6 +605,12 @@ class BackgroundTests(HubTestCase):
         with mock.patch.object(hubstate, "spawn"):
             self.assertEqual(run(["hub", "publish", str(folder)])[0], 0)
         gid = next(iter(graph_hub.graphs))
+
+        def let_the_sync_finish():  # before the temporary home goes, also when this fails
+            end = time.monotonic() + 30
+            while time.monotonic() < end and hubstate.Lock().path.exists():
+                time.sleep(0.1)
+        self.addCleanup(let_the_sync_finish)
         start = time.monotonic()
         self.assertEqual(run([str(folder), "start", "3"])[0], 0)
         self.assertLess(time.monotonic() - start, 3.0)
@@ -508,8 +619,6 @@ class BackgroundTests(HubTestCase):
             time.sleep(0.1)
         self.assertEqual(graph_hub.graphs[gid]["rev"], 2)
         self.assertEqual(graph_hub.graphs[gid]["snapshot"]["items"][2]["status"], "doing")
-        while time.monotonic() < deadline and hubstate.Lock().path.exists():
-            time.sleep(0.1)  # let the sync finish before the temporary home goes
 
 
 class PrepareTests(unittest.TestCase):
@@ -573,8 +682,9 @@ class PrepareTests(unittest.TestCase):
             "a Flagman hub token": "fmh_at_EXAMPLEnotARealToken000",
             "a GitHub token": "github_pat_" + "a1" * 20,
             "a GitLab token": "glpat-" + "x" * 20,
-            "an AWS access key": "AKIAIOSFODNN7EXAMPLE",
-            "an AWS secret key": "aws_secret_access_key = " + "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "an AWS access key": "AKIA" + "IOSFODNN7EXAMPLE",
+            "an AWS secret key": "aws_secret_access_key = " + "wJalrXUtnFEMI/K7MDENG"
+                                 + "/bPxRfiCYEXAMPLEKEY",
             "a Slack token": "xoxb-1234567890-abcdefghij",
             "a Slack webhook": "https://hooks.slack.com/services/T000/B000/XXXXXXXXXXXXXXXX",
             "a Google API key": "AIza" + "S" * 35,

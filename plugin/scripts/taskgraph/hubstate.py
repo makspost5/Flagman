@@ -24,7 +24,7 @@ from pathlib import Path
 from . import hubhome
 
 REGISTRY_VERSION = 1
-LOCK_STALE = 60.0  # a lock not touched for this long belongs to a sync that died
+LOCK_STALE = 180.0  # a lock not touched for this long belongs to a process that died
 FM_PY = Path(__file__).resolve().parent.parent / "fm.py"
 # a stored problem that stops snapshots of the graph until the person acts
 BLOCKING = ("conflict", "refused", "gone", "owner", "key_reused", "expired")
@@ -184,9 +184,10 @@ class Lock:
     process that died is taken over once it is LOCK_STALE old; a holder touches it while it
     works."""
 
-    def __init__(self) -> None:
-        self.path = sync_dir() / "lock"
+    def __init__(self, name: str = "lock") -> None:
+        self.path = sync_dir() / name
         self.held = False
+        self.mine = b""
 
     def acquire(self, wait: float = 0.0) -> bool:
         hubhome._ensure_dir(private=True)
@@ -195,7 +196,8 @@ class Lock:
         while True:
             try:
                 fd = os.open(str(self.path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                os.write(fd, str(os.getpid()).encode("ascii"))
+                self.mine = ("%d %s" % (os.getpid(), os.urandom(8).hex())).encode("ascii")
+                os.write(fd, self.mine)
                 os.close(fd)
                 self.held = True
                 return True
@@ -225,10 +227,12 @@ class Lock:
                 pass
 
     def release(self) -> None:
+        """Remove the lock, unless another process took it over as stale meanwhile."""
         if self.held:
             self.held = False
             try:
-                self.path.unlink()
+                if self.path.read_bytes() == self.mine:
+                    self.path.unlink()
             except OSError:
                 pass
 
@@ -280,7 +284,7 @@ def describe_problem(problem: dict, task: str) -> str:
         return ("an earlier publish got no answer for 7 days; run fm hub publish %s to "
                 "publish again or fm hub unpublish %s to drop it" % (task, task))
     return "the hub refused the snapshot (%s%s); not sent until: fm hub publish %s" % (
-        code if code != "refused" else problem.get("hub_code"),
+        problem.get("hub_code") or code,
         " at %s" % problem["field"] if problem.get("field") else "", task)
 
 

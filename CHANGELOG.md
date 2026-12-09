@@ -21,6 +21,15 @@ All notable changes to Flagman are listed here. The format follows
   in `~/.flagman/credentials.json` (DPAPI on Windows, mode 0600 elsewhere). Without
   `config.json` the hub is off and `fm` behaves as in 1.0. The client uses `ca_file`, or else the
   system certificates and `SSL_CERT_FILE`, and `HTTPS_PROXY` and `NO_PROXY`.
+- `fm hub publish`, `link`, `status` and `unpublish` (#65): publish a graph to the hub and
+  keep it up to date. Every write to a published graph applies locally, then starts a
+  detached `fm hub sync` that sends the snapshot (one sync at a time, a growing pause while
+  the hub is unreachable). What is published and how far its sync got is in
+  `~/.flagman/graphs.json` and `~/.flagman/state/`, nothing new in the task folder. Before
+  sending, `fm` keeps only the allowed fields, replaces the home directory and host name,
+  and refuses a snapshot that looks like it holds a secret, naming the field. When the hub
+  holds a version this machine did not send, `fm show` says so and nothing is sent until
+  `fm hub publish TASK --overwrite`.
 
 ## [1.0.0] - 2026-11-17
 

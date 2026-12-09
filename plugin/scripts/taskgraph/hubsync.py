@@ -28,6 +28,14 @@ PAUSE_MAX = 1800
 PAUSE_SIGNED_OUT = 1800  # until the person signs in again (login clears it)
 KEY_DAYS = 7             # the hub remembers an Idempotency-Key this long
 GRAPH_ID = re.compile(r"^[a-z0-9]{1,64}\Z")
+# names Windows will not create as folders; a graph id becomes state/<id>
+_RESERVED = re.compile(r"^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])\Z")
+WAIT_MAX = 86400         # a background sync waits out pauses this long at most
+
+
+def valid_id(gid) -> bool:
+    return isinstance(gid, str) and GRAPH_ID.match(gid) is not None \
+        and _RESERVED.match(gid) is None
 
 
 class HubUsage(Exception):
@@ -112,7 +120,8 @@ def _options(args: list, flags: tuple, cmd: str) -> tuple:
 def _send_create(sess: hubclient.Session, entry: dict) -> bool:
     """Send the stored POST /graphs. True when the graph exists on the hub now."""
     create = entry["create"]
-    if create.get("reached") and time.time() - create["first_try_at"] > KEY_DAYS * 86400:
+    reached_at = create.get("reached_at")
+    if isinstance(reached_at, (int, float)) and time.time() - reached_at > KEY_DAYS * 86400:
         entry["create"] = None  # the hub may have forgotten the key: the person decides
         entry["problem"] = {"code": "expired"}
         return False
@@ -121,10 +130,11 @@ def _send_create(sess: hubclient.Session, entry: dict) -> bool:
                                   data=create["body"].encode("utf-8"),
                                   headers={"Idempotency-Key": create["key"]})
     except HubUnreachable as exc:
-        create["reached"] = create.get("reached") or getattr(exc, "maybe_sent", True)
+        if exc.maybe_sent:
+            _reached(create)
         raise _later(exc) from None
     except HubError as exc:
-        create["reached"] = True
+        _reached(create)
         if _transient(exc):
             raise _later(exc) from None
         entry["create"] = None  # refused for good
@@ -133,9 +143,9 @@ def _send_create(sess: hubclient.Session, entry: dict) -> bool:
                             "message": exc.text}
         return False
     gid, url, rev = (body or {}).get("id"), (body or {}).get("url"), (body or {}).get("rev")
-    if not isinstance(gid, str) or not GRAPH_ID.match(gid) or not _is_int(rev) \
+    if not valid_id(gid) or not _is_int(rev) \
             or not isinstance(url, str) or not url.lower().startswith(("https://", "http://")):
-        create["reached"] = True
+        _reached(create)
         raise _Later("the hub sent an answer to publish without a graph id")
     snapshot = _decode(create["body"])["snapshot"]
     state = hubstate.load_state(gid)
@@ -145,6 +155,12 @@ def _send_create(sess: hubclient.Session, entry: dict) -> bool:
     hubstate.save_state(gid, state)
     entry.update(id=gid, url=hubclient.clean(url, 500), create=None, problem=None)
     return True
+
+
+def _reached(create: dict) -> None:
+    """The first attempt that may have reached the hub starts the 7 days of its key."""
+    if not isinstance(create.get("reached_at"), (int, float)):
+        create["reached_at"] = time.time()
 
 
 def _send_put(sess: hubclient.Session, gid: str, state: dict) -> None:
@@ -210,7 +226,7 @@ def _sync_graph(sess: hubclient.Session, entry: dict, graphs: list, context: dic
         if not done:
             return
     gid = entry.get("id")
-    if not gid or not GRAPH_ID.match(gid):
+    if not valid_id(gid):
         return
     state = hubstate.load_state(gid)
     if state.get("problem") and state["problem"].get("code") in BLOCKING:
@@ -249,15 +265,40 @@ def _is_int(value) -> bool:
 # ---------------------------------------------------------------- background sync
 
 
-def run_sync(user_agent: str, rounds: int = 5) -> int:
+def run_sync(user_agent: str, rounds: int = 5, wait: bool = False) -> int:
     """`fm hub sync`: send what writes asked for, then go again if more came in meanwhile.
-    Quiet: what happened is in ~/.flagman (fm hub status, fm show)."""
+    `wait` (the detached process): while the hub is unreachable and something waits to be
+    sent, sleep until the pause ends and try again, so that the last write of the day still
+    arrives; one such sleeper per machine. Quiet: what happened is in ~/.flagman (fm hub
+    status, fm show)."""
     if not hubhome.hub_enabled():
         return 0
+    deadline = time.time() + WAIT_MAX
+    while True:
+        _run_rounds(user_agent, rounds)
+        if not wait or not hubstate.marked() or not hubstate.in_backoff() \
+                or time.time() > deadline:
+            return 0
+        sleeper = hubstate.Lock("sleeper")
+        if not sleeper.acquire():
+            return 0  # another process already waits for the pause to end
+        try:
+            while hubstate.in_backoff() and time.time() < deadline:
+                left = float(hubstate.load_backoff().get("next_try") or 0) - time.time()
+                _sleep(max(0.05, min(30.0, left)))
+                sleeper.touch()
+        finally:
+            sleeper.release()
+
+
+_sleep = time.sleep  # tests replace it
+
+
+def _run_rounds(user_agent: str, rounds: int) -> None:
     lock = hubstate.Lock()
     for _ in range(rounds):
         if hubstate.in_backoff() or not lock.acquire():
-            return 0  # paused, or the sync that holds the lock sees the new requests
+            return  # paused, or the process that holds the lock sees the new requests
         try:
             for _ in range(rounds):
                 if not _sync_marked(lock, user_agent):
@@ -268,8 +309,7 @@ def run_sync(user_agent: str, rounds: int = 5) -> int:
             lock.release()
         # a write that came after the last look found the lock taken and left it to us
         if not hubstate.marked():
-            return 0
-    return 0
+            return
 
 
 def _sync_marked(lock: hubstate.Lock, user_agent: str) -> bool:
@@ -286,7 +326,7 @@ def _sync_marked(lock: hubstate.Lock, user_agent: str) -> bool:
             pass
     work = [g for g in graphs if g.get("hub") == config.get("hub") and (
         hubstate.marker_name(g["folder"]) in wanted or g.get("create")
-        or (g.get("id") and GRAPH_ID.match(g["id"]) and hubstate.load_state(g["id"]).get("put")))]
+        or (valid_id(g.get("id")) and hubstate.load_state(g["id"]).get("put")))]
     for g in graphs:
         if g.get("hub") != config.get("hub"):
             hubstate.unmark(g["folder"])  # published on another hub: waits for that one
@@ -314,6 +354,9 @@ def _sync_marked(lock: hubstate.Lock, user_agent: str) -> bool:
             hubstate.mark(entry["folder"])
             _pause(str(exc), PAUSE_SIGNED_OUT)
             return False
+        except BaseException:
+            hubstate.mark(entry["folder"])  # not lost: sent again after the pause
+            raise
     hubstate.save_backoff(None)
     return True
 
@@ -348,7 +391,19 @@ def _locked(fn):
 def publish(args: list, cwd: str, root: str | None, out, err, user_agent: str) -> int:
     task, flags = _options(args, ("--overwrite",), "publish")
     folder = _resolve_folder(task, cwd, root)
-    return _locked(_publish)(folder, "--overwrite" in flags, out, err, user_agent)
+    try:
+        return _locked(_publish)(folder, "--overwrite" in flags, out, err, user_agent)
+    finally:
+        _spawn_if_marked()
+
+
+def _spawn_if_marked() -> None:
+    """Writes made while a foreground command held the lock found it taken: sync them now."""
+    try:
+        if hubstate.marked() and not hubstate.in_backoff():
+            hubstate.spawn()
+    except Exception:
+        pass
 
 
 def _publish(folder: Path, overwrite: bool, out, err, user_agent: str) -> int:
@@ -363,6 +418,9 @@ def _publish(folder: Path, overwrite: bool, out, err, user_agent: str) -> int:
     if entry is not None and not entry.get("id") and not entry.get("create"):
         graphs.remove(entry)  # an earlier publish the hub refused: start over
         entry = None
+    if entry is not None and entry.get("id") and not valid_id(entry["id"]):
+        raise HubFailure("%s has a damaged entry in %s; run: fm hub unpublish %s"
+                         % (name, hubstate.registry_path(), name))
     if entry is not None and entry.get("id"):
         state = hubstate.load_state(entry["id"])
         problem = state.get("problem") or {}
@@ -395,16 +453,17 @@ def _publish(folder: Path, overwrite: bool, out, err, user_agent: str) -> int:
                  "published_at": hubstate.now_iso(), "problem": None,
                  "create": {"key": secrets.token_urlsafe(24),
                             "body": hubprep.encode({"snapshot": snapshot}).decode("utf-8"),
-                            "first_try_at": time.time(), "reached": False}}
+                            "first_try_at": time.time(), "reached_at": None}}
         graphs.append(entry)
         hubstate.save_registry(graphs)  # stored before it is sent
+    hubstate.unmark(folder)  # a write from now on marks it again
     try:
         _sync_graph(sess, entry, graphs, context)
     except _Later as exc:
         hubstate.mark(folder)
         raise HubFailure("%s; it is sent again with the next fm write or fm hub publish %s"
                          % (exc, name)) from None
-    hubstate.unmark(folder)
+    hubstate.save_backoff(None)  # the hub answers: paused syncs may go
     problem = entry.get("problem") or (
         hubstate.load_state(entry["id"]).get("problem") if entry.get("id") else None)
     if problem:
@@ -471,7 +530,7 @@ def _status_lines(entry: dict, hub: str) -> list:
         lines.append("  publish not answered yet; it is sent again")
     if entry.get("problem"):
         lines.append("  " + hubstate.describe_problem(entry["problem"], name))
-    if entry.get("id") and GRAPH_ID.match(entry["id"]):
+    if valid_id(entry.get("id")):
         state = hubstate.load_state(entry["id"])
         lines.append("  rev %s, last synced %s" % (
             state.get("rev"), (state.get("synced_at") or "never").replace("T", " ")))
@@ -498,7 +557,7 @@ def _unpublish(folder: Path, delete: bool, out, err, user_agent: str) -> int:
         err.write("error: %s is not published\n" % name)
         return 1
     gid = entry.get("id")
-    if delete and gid:
+    if delete and valid_id(gid):
         config = _config()
         if entry.get("hub") != config["hub"]:
             raise HubFailure("%s is on %s; sign in there to delete it" % (name, entry.get("hub")))
@@ -511,7 +570,7 @@ def _unpublish(folder: Path, delete: bool, out, err, user_agent: str) -> int:
     graphs.remove(entry)
     hubstate.save_registry(graphs)
     hubstate.unmark(folder)
-    if gid and GRAPH_ID.match(gid):
+    if valid_id(gid):
         hubstate.drop_state(gid)
     if delete and gid:
         _say(out, "ok: %s deleted from the hub and no longer synced" % name)

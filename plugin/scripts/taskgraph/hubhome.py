@@ -94,7 +94,14 @@ def _write_atomic(path: Path, data: bytes, private: bool) -> None:
                 fh.write(data)
                 fh.flush()
                 os.fsync(fh.fileno())
-            os.replace(str(tmp), str(path))
+            for attempt in range(20):  # on Windows a reader holding the file refuses it
+                try:
+                    os.replace(str(tmp), str(path))
+                    break
+                except PermissionError:
+                    if attempt == 19:
+                        raise
+                    time.sleep(0.05)
         except BaseException:
             try:
                 tmp.unlink()

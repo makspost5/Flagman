@@ -47,8 +47,8 @@ class HubError(HubFailure):
 
 
 class HubUnreachable(HubFailure):
-    """No answer: DNS, connection, TLS, proxy or timeout. `maybe_sent`: the request may have
-    reached the hub (it timed out or the connection broke after it was made)."""
+    """No answer: DNS, connection, TLS, proxy or timeout. `maybe_sent`: the request was sent
+    in full and may have reached the hub (the answer timed out or broke off)."""
 
     def __init__(self, message: str, maybe_sent: bool = True) -> None:
         super().__init__(message)
@@ -148,11 +148,12 @@ class Client:
                 status = resp.status if hasattr(resp, "status") else resp.code
                 raw = resp.read(MAX_RESPONSE_BYTES + 1) if resp.fp is not None else b""
                 rheaders = resp.headers
+        # urllib raises URLError only while connecting and sending (the hub has not seen the
+        # whole request); an error while reading the answer comes after the request was sent
         except urllib.error.URLError as exc:
-            raise HubUnreachable(self._why(host, exc.reason), _maybe_sent(exc.reason)) \
-                from None
+            raise HubUnreachable(self._why(host, exc.reason), False) from None
         except (OSError, http.client.HTTPException) as exc:
-            raise HubUnreachable(self._why(host, exc), _maybe_sent(exc)) from None
+            raise HubUnreachable(self._why(host, exc), True) from None
         except ValueError:  # a malformed URL or header; its text may hold a header value
             raise HubUnreachable("cannot send a request to %s" % host, False) from None
         try:
@@ -189,18 +190,12 @@ class Client:
             err = (data or {}).get("error")
             if not isinstance(err, dict) or not isinstance(err.get("code"), str):
                 raise HubError(status, "bad_response", "an error without the hub's error body")
+            field = clean(err["field"], 200) if isinstance(err.get("field"), str) else None
             raise HubError(status, clean(err["code"], 64), clean(err.get("message") or ""),
-                           err.get("field"), err.get("details"))
+                           field, err.get("details"))
         if data is None and status != 204:
             raise HubError(status, "bad_response", "an empty answer")
         return data
-
-
-def _maybe_sent(reason) -> bool:
-    """False when the connection was never made (no such host, refused, TLS, proxy), so the
-    hub cannot have seen the request."""
-    return not isinstance(reason, (socket.gaierror, ConnectionRefusedError, ssl.SSLError)) \
-        and not (isinstance(reason, OSError) and "proxy" in str(reason).lower())
 
 
 def _retry_after(value) -> float | None:
