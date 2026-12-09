@@ -20,7 +20,11 @@ Files in ~/.flagman/state/<graph id>/: drafts.json (`next`, the number of the ne
 Idempotency-Key). The hub refusing a note for good, or a key it may have forgotten, turns the
 note back into a draft with the reason, for the person to confirm again or drop.
 sync/notes is a short lock around every change of these two files; hubsync sends the outbox
-between the snapshot and the journal pull (send_outbox).
+between the snapshot and the journal pull (_send_notes).
+
+Every draft carries the Idempotency-Key it will be sent with: `confirm` writes the outbox
+first and removes the drafts after, and skips a draft whose key is queued already, so a
+crash between the two writes neither loses a note nor sends it twice.
 """
 from __future__ import annotations
 
@@ -34,6 +38,7 @@ KINDS = ("decision", "question", "answer", "handoff", "blocker")
 DRAFTS = "drafts.json"
 OUTBOX = "outbox.json"
 LOCK_WAIT = 10.0     # seconds a command waits for another one changing the notes
+SYNC_WAIT = 2.0      # the background sync waits less: the notes go with a later sync
 WHOLE_GRAPH = "-"    # the ID of a note about the graph as a whole
 SHOW_BODY = 3        # lines of a queued note's text fm show prints
 
@@ -53,8 +58,16 @@ def _path(gid: str, name: str):
     return hubstate.state_dir(gid) / name
 
 
+class Busy(hubhome.HomeError):
+    """Another process holds sync/notes: try again later."""
+
+
 def _load(gid: str, name: str, key: str) -> dict:
-    data = hubhome._read_json(_path(gid, name)) or {}
+    try:
+        data = hubhome._read_json(_path(gid, name)) or {}
+    except hubhome.HomeError as exc:
+        raise hubhome.HomeError("%s; move the file away to start over (what it holds is "
+                                "lost)" % exc) from None
     records = data.get(key)
     data[key] = [r for r in records if isinstance(r, dict)] if isinstance(records, list) else []
     return data
@@ -92,7 +105,7 @@ class _Notes:
 
     def __enter__(self):
         if not self.lock.acquire(wait=self.wait):
-            raise hubhome.HomeError("another fm command is changing the notes; try again")
+            raise Busy("another fm command is changing the notes; try again")
         return self
 
     def __exit__(self, *exc):
@@ -111,12 +124,16 @@ def _is_int(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _queued(item, kind: str, body: str) -> dict:
+def _new_key() -> str:
+    return secrets.token_urlsafe(24)
+
+
+def _queued(item, kind: str, body: str, key: str | None = None) -> dict:
     """An outbox record: the exact request body, sent as it is until the hub answers."""
     request = {"kind": kind, "body": body}
     if item is not None:
         request["item"] = item
-    return {"key": secrets.token_urlsafe(24), "item": item, "kind": kind, "body": body,
+    return {"key": key or _new_key(), "item": item, "kind": kind, "body": body,
             "request": hubprep.encode(request).decode("utf-8"),
             "queued_at": hubstate.now_iso(), "reached_at": None}
 
@@ -171,7 +188,8 @@ def run(folder, graph: dict, args: list, out, context_fn) -> int:
             data = load_drafts(gid)
             n = data["next"]
             data["drafts"].append({"n": n, "item": item, "kind": kind, "body": body,
-                                   "created_at": hubstate.now_iso(), "problem": None})
+                                   "created_at": hubstate.now_iso(), "problem": None,
+                                   "key": _new_key()})
             data["next"] = n + 1
             _save_drafts(gid, data)
         out.write("draft %d, %s about %s, NOT sent; the text the hub would get:\n" % (n, kind, about))
@@ -207,7 +225,14 @@ def _confirm(gid: str, name: str, graph: dict, numbers: list, folder, out) -> in
                                 "drop it: fm %s note drop %d" % (d["n"], d["item"], name,
                                                                  name, d["n"]))
         notes = load_outbox(gid)
-        notes += [_queued(d.get("item"), d["kind"], d["body"]) for d in chosen]
+        keys = {n["key"] for n in notes}
+        for d in chosen:
+            key = d.get("key") if isinstance(d.get("key"), str) else None
+            if key in keys:
+                continue  # queued by a confirm that stopped before removing the draft
+            if d.get("problem") or key is None:
+                key = _new_key()  # refused or forgotten: a new request
+            notes.append(_queued(d.get("item"), d["kind"], d["body"], key))
         _save_outbox(gid, notes)  # first: a crash between the two writes keeps the draft
         data["drafts"] = [d for d in data["drafts"] if d not in chosen]
         _save_drafts(gid, data)
@@ -306,32 +331,36 @@ def counts(gid: str) -> tuple:
 # ---------------------------------------------------------------- sending (hubsync)
 
 
-def take_back(gid: str, key: str, problem: str) -> None:
+def take_back(gid: str, key: str, problem: str, wait: float = SYNC_WAIT) -> None:
     """The hub refused the queued note `key` for good, or may have forgotten its key: make it
     a draft again with the reason, for the person to confirm again or drop."""
-    with _Notes():
+    with _Notes(wait):
         notes = load_outbox(gid)
         note = next((n for n in notes if n["key"] == key), None)
         if note is None:
             return
         data = load_drafts(gid)
-        data["drafts"].append({"n": data["next"], "item": note.get("item"),
-                               "kind": note.get("kind") if note.get("kind") in KINDS
-                               else "decision", "body": str(note.get("body") or ""),
-                               "created_at": note.get("queued_at"), "problem": problem})
-        data["next"] += 1
-        _save_drafts(gid, data)  # first: a crash between the two writes keeps the note
+        if not any(d.get("key") == key for d in data["drafts"]):
+            data["drafts"].append({"n": data["next"], "item": note.get("item"),
+                                   "kind": note.get("kind") if note.get("kind") in KINDS
+                                   else "decision", "body": str(note.get("body") or ""),
+                                   "created_at": note.get("queued_at"), "problem": problem,
+                                   "key": key})
+            data["next"] += 1
+        # first: a crash between the two writes keeps the note; a confirm of the draft while
+        # the note is still queued (the same key) only removes the draft
+        _save_drafts(gid, data)
         _save_outbox(gid, [n for n in notes if n["key"] != key])
 
 
-def sent(gid: str, key: str) -> None:
-    with _Notes():
+def sent(gid: str, key: str, wait: float = SYNC_WAIT) -> None:
+    with _Notes(wait):
         _save_outbox(gid, [n for n in load_outbox(gid) if n["key"] != key])
 
 
-def reached(gid: str, key: str) -> None:
+def reached(gid: str, key: str, wait: float = SYNC_WAIT) -> None:
     """The first attempt that may have reached the hub starts the 7 days of its key."""
-    with _Notes():
+    with _Notes(wait):
         notes = load_outbox(gid)
         for n in notes:
             if n["key"] == key and not isinstance(n.get("reached_at"), (int, float)):

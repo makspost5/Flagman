@@ -229,6 +229,20 @@ def _send_notes(sess: hubclient.Session, gid: str) -> None:
     wait while the snapshot does not go (the hub would not know a new item yet)."""
     if hubstate.load_state(gid).get("problem"):
         return
+    try:
+        _send_outbox(sess, gid)
+    except hubhome.HomeError:
+        # a command holds the notes (they stay queued for the next sync), or a damaged notes
+        # file (fm show and fm TASK note say so): snapshots and pulls still go
+        pass
+
+
+def _notes_due(gid: str) -> bool:
+    """Queued notes this sync can send: not while the snapshot is stopped."""
+    return hubnotes.pending(gid) and not hubstate.load_state(gid).get("problem")
+
+
+def _send_outbox(sess: hubclient.Session, gid: str) -> None:
     for note in hubnotes.load_outbox(gid):
         key = note["key"]
         at = note.get("reached_at")
@@ -408,7 +422,7 @@ def _sync_marked(lock: hubstate.Lock, user_agent: str) -> bool:
     work = [g for g in graphs if g.get("hub") == config.get("hub") and (
         hubstate.marker_name(g["folder"]) in wanted | pulls or g.get("create")
         or (valid_id(g.get("id")) and (hubstate.load_state(g["id"]).get("put")
-                                       or hubnotes.pending(g["id"]))))]
+                                       or _notes_due(g["id"]))))]
     for g in graphs:
         if g.get("hub") != config.get("hub"):
             hubstate.unmark(g["folder"])  # published on another hub: waits for that one
@@ -447,7 +461,7 @@ def _sync_marked(lock: hubstate.Lock, user_agent: str) -> bool:
         except Exception as exc:  # this graph only: note it and go on with the others
             _note_failure(entry, exc)
     hubstate.save_backoff(None)
-    return True
+    return hubstate.requested()  # another pass only for what was asked for meanwhile
 
 
 def _mark(folder, kinds: list) -> None:

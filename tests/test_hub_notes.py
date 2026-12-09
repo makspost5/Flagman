@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import time
+from unittest import mock
 
 from tests.fakehub import error
 from tests.test_hub_client import run
@@ -62,6 +63,10 @@ class NotesTestCase(JournalTestCase):
 
     def outbox(self) -> list:
         return hubnotes.load_outbox(self.gid)
+
+    def hub_status(self, iid: str) -> str:
+        items = self.graph_hub.graphs[self.gid]["snapshot"]["items"]
+        return next(it["status"] for it in items if it["id"] == iid)
 
 
 class DraftTests(NotesTestCase):
@@ -313,3 +318,71 @@ class SendTests(NotesTestCase):
         [note] = self.outbox()
         self.assertEqual(json.loads(note["request"]), {"kind": "decision", "body": "a\nb"})
         self.assertEqual(self.posts()[0]["raw"], note["request"].encode("utf-8"))
+
+
+class RobustnessTests(NotesTestCase):
+    def test_a_busy_notes_lock_does_not_pause_the_sync(self):
+        self.policy("agent")
+        self.fm("note", "2", "decision", "x")
+        lock = hubstate.Lock("notes")
+        self.assertTrue(lock.acquire())
+        try:
+            self.fm("start", "3")
+            self.sync()
+        finally:
+            lock.release()
+        self.assertFalse(hubstate.in_backoff())
+        self.assertEqual(self.hub_status("3"), "doing", "the snapshot still went")
+        self.assertEqual(len(self.outbox()), 1, "kept: the POST went, its removal did not")
+        self.sync()
+        self.assertEqual(self.outbox(), [])
+        self.assertEqual(len(self.graph_hub.journal[self.gid]), 1, "the same key: no double")
+
+    def test_a_damaged_notes_file_stops_only_the_notes(self):
+        self.policy("agent")
+        path = hubstate.state_dir(self.gid) / "outbox.json"
+        path.write_text("{bad", encoding="utf-8")
+        self.fm("start", "3")
+        self.sync()
+        self.assertFalse(hubstate.in_backoff())
+        self.assertEqual(self.hub_status("3"), "doing")
+        code, _, err = self.fm("note", "2", "decision", "x")
+        self.assertEqual(code, 1)
+        self.assertIn("outbox.json is not valid JSON", err)
+        self.assertIn("move the file away", err)
+        _, out, _ = self.fm("show")
+        self.assertIn("notes: ", out)
+
+    def test_a_graph_whose_notes_wait_is_pulled_once_per_sync(self):
+        self.policy("agent")
+        state = self.state()
+        state["problem"] = {"code": "conflict", "rev": 9}
+        hubstate.save_state(self.gid, state)
+        self.fm("note", "2", "decision", "waits")
+        hubstate.mark(self.folder, "pull")
+        before = len(self.gets())
+        self.sync()
+        self.assertEqual(len(self.gets()) - before, 1)
+        self.assertEqual(self.posts(), [])
+
+    def test_a_confirm_that_stopped_halfway_sends_once(self):
+        self.fm("note", "2", "decision", "x")
+        [draft] = self.drafts()
+        with mock.patch.object(hubnotes, "_save_drafts", side_effect=hubhome.HomeError("disk")):
+            code, _, _ = self.fm("note", "confirm", "1")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(self.outbox()), 1)
+        self.assertEqual(len(self.drafts()), 1, "the draft stayed")
+        code, _, _ = self.fm("note", "confirm", "1")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.drafts(), [])
+        [queued] = self.outbox()
+        self.assertEqual(queued["key"], draft["key"])
+
+    def test_switching_the_policy_leaves_drafts_unsent(self):
+        self.fm("note", "2", "decision", "x")
+        self.policy("agent")
+        hubstate.mark(self.folder)
+        self.sync()
+        self.assertEqual(self.posts(), [])
+        self.assertEqual(len(self.drafts()), 1)
