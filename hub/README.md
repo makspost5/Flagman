@@ -80,6 +80,10 @@ path instead of `NAME`. Setting both is an error.
 | `/auth/oidc`, `/auth/callback` | Start and finish the sign-in through SSO. |
 | `/auth/emergency` | Sign in as the emergency admin (`POST`). |
 | `/auth/signout` | End the browser's session (`POST`). |
+| `/device` | The person confirms a sign-in of `fm` (device flow). |
+| `/tokens` | The person's sign-ins of `fm`, to revoke; admins also revoke everyone's. |
+| `/api/v1/info` | Hub and protocol version, limits. No credentials. |
+| `/api/v1/device/code`, `/api/v1/token`, `/api/v1/token/revoke` | Sign-in of `fm` (`POST`), see [protocol](../docs/hub/protocol.md#authentication). |
 | `/api/v1/me` | The signed-in person: id, login, name and role. |
 
 ## Sign-in
@@ -132,6 +136,20 @@ People who sign in through OIDC and through the trusted proxy are different peop
 `SameSite=Lax`, and `Secure` with the `__Host-` prefix when the base URL is `https`; the hub
 stores only a hash of its token. Requests that change something from the web must carry the
 hub's own `Origin`. Each sign-in, failed sign-in and sign-out is logged with `"msg":"audit"`.
+
+**Sign-in of fm.** `fm hub login URL` uses the device flow: `fm` shows a code, the person opens
+`/device`, signs in through SSO (OIDC or the trusted proxy), checks the code, the time, the
+address and the client of the request, and confirms. This needs `FLAGMAN_HUB_BASE_URL` and SSO;
+without them `/api/v1/device/code` answers `404`. The emergency admin cannot sign `fm` in.
+The hub then gives `fm` an access token for an hour and a refresh token that ends 90 days after
+the sign-in or after 30 days without use; it stores only their SHA-256. A code expires after 10
+minutes and works once. One address may ask for 10 codes in 10 minutes, and a person (and an
+address) may enter 20 codes in 15 minutes; behind a reverse proxy that is not in
+`FLAGMAN_HUB_TRUSTED_PROXIES` all clients share the proxy's address. On `/tokens` a person sees
+each computer signed in as them and revokes one or all; an admin revokes every sign-in of a
+person. `fm hub logout` revokes its own. A revoked sign-in stops working at once. A token acts for
+its person but never with admin powers. Approvals, issued and revoked tokens are in the audit log;
+tokens never are.
 
 ## Logs
 

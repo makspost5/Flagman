@@ -25,6 +25,11 @@ All notable changes to Flagman are listed here. The format follows
   CI), a trusted header mode behind `oauth2-proxy`, an emergency local admin that is off unless
   its password is set, the roles `member` and `admin`, and `GET /api/v1/me`. The hub keeps no
   passwords; sessions are cookies whose tokens are stored only as hashes.
+- Sign-in of `fm` to the hub (#58): the device flow (`POST /api/v1/device/code`, the `/device`
+  page where the person checks where the request came from and confirms, `POST /api/v1/token`),
+  one-hour access tokens and refresh tokens that end after 90 days or 30 days unused, stored as
+  hashes. `fm hub logout` revokes its sign-in; on `/tokens` a person revokes one or all of
+  their sign-ins and an admin revokes all of someone's. Also `GET /api/v1/info`.
 - Hub release pipeline (#71): a tag from `v2.0.0` on builds the binaries and a multi-arch
   image on `ghcr.io/makspost5/flagman-hub`, CycloneDX SBOMs, a vulnerability scan, cosign
   signatures, signed `SHA256SUMS` and an offline bundle that can be checked with openssl

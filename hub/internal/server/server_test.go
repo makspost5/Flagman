@@ -192,3 +192,20 @@ func TestMeAndUnknownAPI(t *testing.T) {
 		t.Fatalf("/signin: %d", rec.Code)
 	}
 }
+
+func TestInfo(t *testing.T) {
+	h, _ := newServer(t, fakeDB{})
+	rec := get(h, "/api/v1/info")
+	var got map[string]any
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil {
+		t.Fatalf("/api/v1/info: %d %s", rec.Code, rec.Body)
+	}
+	want := `{"api":1,"base_url":"http://example.com","features":[],"hub_version":"1.2.3",` +
+		`"limits":{"entries_page":500,"entry_body_bytes":4096,"request_bytes":65536,"snapshot_bytes":1048576}}`
+	if b, _ := json.Marshal(got); string(b) != want {
+		t.Fatalf("/api/v1/info: %s", b)
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("no Cache-Control")
+	}
+}

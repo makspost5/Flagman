@@ -26,7 +26,18 @@ type Options struct {
 	Web     fs.FS // static web assets, served at /
 	Version string
 	Auth    *auth.Service
+	BaseURL string // FLAGMAN_HUB_BASE_URL; empty: the URL a request came to
 }
+
+// API is the version of the hub protocol this hub speaks (docs/hub/protocol.md).
+const API = 1
+
+// Limits the hub announces in /api/v1/info.
+const (
+	snapshotBytes  = 1 << 20
+	entryBodyBytes = 4096
+	entriesPage    = 500
+)
 
 // csp allows only the hub's own scripts, styles and images: no inline code, no external
 // resources, no framing. User data must never reach the page through innerHTML.
@@ -61,6 +72,29 @@ func New(o Options) http.Handler {
 
 	o.Auth.Routes(mux)
 
+	mux.HandleFunc("GET /api/v1/info", func(w http.ResponseWriter, r *http.Request) {
+		base := o.BaseURL
+		if base == "" {
+			scheme := "http"
+			if r.TLS != nil {
+				scheme = "https"
+			}
+			base = scheme + "://" + r.Host
+		}
+		api.JSON(w, http.StatusOK, info{
+			API:        API,
+			HubVersion: o.Version,
+			BaseURL:    base,
+			Features:   []string{},
+			Limits: limits{
+				RequestBytes:   api.SmallBody,
+				SnapshotBytes:  snapshotBytes,
+				EntryBodyBytes: entryBodyBytes,
+				EntriesPage:    entriesPage,
+			},
+		})
+	})
+
 	mux.HandleFunc("GET /api/v1/me", func(w http.ResponseWriter, r *http.Request) {
 		id := auth.FromContext(r.Context())
 		if !id.SignedIn() {
@@ -82,6 +116,21 @@ func New(o Options) http.Handler {
 	})
 
 	return securityHeaders(logRequests(o.Log, o.Auth.Middleware(mux)))
+}
+
+type info struct {
+	API        int      `json:"api"`
+	HubVersion string   `json:"hub_version"`
+	BaseURL    string   `json:"base_url"`
+	Features   []string `json:"features"`
+	Limits     limits   `json:"limits"`
+}
+
+type limits struct {
+	RequestBytes   int `json:"request_bytes"`
+	SnapshotBytes  int `json:"snapshot_bytes"`
+	EntryBodyBytes int `json:"entry_body_bytes"`
+	EntriesPage    int `json:"entries_page"`
 }
 
 type me struct {

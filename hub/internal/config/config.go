@@ -71,7 +71,7 @@ var known = map[string]string{
 type Config struct {
 	Addr     string     // listen address, host:port
 	DataDir  string     // directory with the database; the only place the hub writes to
-	BaseURL  string     // public URL of the hub for the links it gives out; not used yet
+	BaseURL  string     // public URL of the hub: links, cookies, the Origin check
 	LogLevel slog.Level // debug, info, warn or error
 	TLSCert  string     // certificate file; empty = plain HTTP behind a reverse proxy
 	TLSKey   string     // key file for TLSCert

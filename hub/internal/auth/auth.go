@@ -7,7 +7,8 @@
 //   - the emergency admin, a password from the settings, for when SSO is not working yet.
 //
 // A browser that signed in through OIDC or as the emergency admin holds a session cookie.
-// Bearer tokens of fm are issue #58; until then a request with a bearer token is anonymous.
+// fm signs in with the device flow and then sends the hub's own bearer tokens (tokens.go,
+// device.go).
 package auth
 
 import (
@@ -84,10 +85,14 @@ type Service struct {
 	secure      bool   // BaseURL is https: cookies get Secure and the __Host- prefix
 	redirectURI string
 
-	// Bearer checks an fm access token (issue #58). nil: every bearer token is refused.
+	// Bearer checks an fm access token. nil: every bearer token is refused.
 	Bearer func(ctx context.Context, token string) (User, bool, error)
 
 	sealer *sealer // seals the sign-in in progress into a cookie
+	tokens *tokens
+
+	codeRequests *limiter // device codes asked for, by address
+	codeEntries  *limiter // codes entered on /device, by person and by address
 
 	failMu   sync.Mutex
 	failures map[string][]time.Time // failed emergency passwords by client address
@@ -143,6 +148,10 @@ func New(ctx context.Context, db *sql.DB, cfg Config) (*Service, error) {
 		s.cfg.SessionTTL = DefaultSessionTTL
 	}
 	s.users = &users{db: db, now: s.now}
+	s.tokens = &tokens{db: db, now: s.now}
+	s.Bearer = s.tokens.accessUser
+	s.codeRequests = newLimiter(maxCodeRequests, codeRequestSpan)
+	s.codeEntries = newLimiter(maxCodeEntries, codeEntrySpan)
 	if cfg.BaseURL != "" {
 		u, err := url.Parse(cfg.BaseURL)
 		if err != nil || u.Host == "" {
