@@ -25,6 +25,16 @@ All notable changes to Flagman are listed here. The format follows
   CI), a trusted header mode behind `oauth2-proxy`, an emergency local admin that is off unless
   its password is set, the roles `member` and `admin`, and `GET /api/v1/me`. The hub keeps no
   passwords; sessions are cookies whose tokens are stored only as hashes.
+- Hub release pipeline (#71): a tag from `v2.0.0` on builds the binaries and a multi-arch
+  image on `ghcr.io/makspost5/flagman-hub`, CycloneDX SBOMs, a vulnerability scan, cosign
+  signatures, signed `SHA256SUMS` and an offline bundle that can be checked with openssl
+  alone; see [`docs/hub/releases.md`](docs/hub/releases.md). Every change to it runs as a dry
+  run against a local registry.
+
+### Changed
+
+- CI actions and the hub's base images are pinned by digest, with Dependabot proposing
+  updates (#71); the hub CI runs `govulncheck` on every change and weekly.
 
 ## [1.0.0] - 2026-11-17
 

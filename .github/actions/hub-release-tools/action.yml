@@ -1,0 +1,43 @@
+name: hub release tools
+description: >-
+  The tools tools/hub_release.py runs: a buildx builder on a pinned buildkit image (the
+  buildx CLI is the runner's), cosign checked against checksums pinned in its installer,
+  syft and grype at pinned versions checked against their release checksums.
+  Sets SYFT and GRYPE in the environment; cosign goes on PATH.
+runs:
+  using: composite
+  steps:
+    # A docker-container builder: it can push by digest and build several platforms. Host
+    # networking lets it reach a registry on localhost (the dry run's).
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      with:
+        driver-opts: |
+          network=host
+          image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+
+    # The installer checks the cosign binary against checksums pinned in the action itself.
+    - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      with:
+        cosign-release: v3.1.5
+
+    - id: syft
+      uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+      with:
+        syft-version: v1.57.2
+
+    - id: grype
+      uses: anchore/scan-action/download-grype@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+      with:
+        grype-version: v0.122.1
+
+    - shell: bash
+      env:
+        SYFT_CMD: ${{ steps.syft.outputs.cmd }}
+        GRYPE_CMD: ${{ steps.grype.outputs.cmd }}
+      run: |
+        echo "SYFT=$SYFT_CMD" >> "$GITHUB_ENV"
+        echo "GRYPE=$GRYPE_CMD" >> "$GITHUB_ENV"
+        cosign version
+        "$SYFT_CMD" version
+        "$GRYPE_CMD" version
+        docker buildx version

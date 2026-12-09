@@ -13,6 +13,12 @@ the advisory is published after it, with credit to you unless you ask otherwise.
 
 Only the latest release gets security fixes.
 
+## Verify a hub release
+
+Hub releases (2.0.0 and later) are signed with cosign; the public key is `hub/cosign.pub`.
+[Hub releases](docs/hub/releases.md) shows how to check the image and the files, also
+without network access.
+
 ## Scope
 
 In scope:

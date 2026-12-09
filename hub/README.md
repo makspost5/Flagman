@@ -155,6 +155,13 @@ directory's access list applies; a read-only attribute on a database file is cle
 On every system the hub refuses to start when it cannot write a database file, rather than
 run on a read-only database.
 
+## Releases
+
+From 2.0.0 on, each release has signed binaries, a signed multi-arch image on
+`ghcr.io/makspost5/flagman-hub`, CycloneDX SBOMs and an offline bundle for networks without
+internet access. [Hub releases](../docs/hub/releases.md) lists the files and shows how to
+verify them, with cosign or with openssl alone.
+
 ## Tests
 
 ```
