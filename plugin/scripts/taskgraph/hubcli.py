@@ -113,8 +113,11 @@ def _login(rest: list[str], out, err, user_agent: str) -> int:
     hubhome.save_config(config)
     from . import hubstate
     hubstate.save_backoff(None)  # a sync paused for a missing sign-in may go now
-    if hubstate.marked():
-        hubstate.spawn()
+    try:
+        if hubstate.marked():
+            hubstate.spawn()
+    except Exception:
+        pass  # signed in all the same; the next write starts the sync
     if old and old.get("refresh_token") != refresh:
         _revoke_quietly(old, config, user_agent)
     who = ""

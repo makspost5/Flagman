@@ -497,6 +497,39 @@ class SyncTests(SyncTestCase):
         self.sync()  # a lock left by a dead sync is taken over
         self.assertEqual(len(self.puts()), 1)
 
+    def test_publish_keeps_the_request_when_the_sign_in_has_expired(self):
+        self.fm("start", "3")
+        creds = hubhome.load_credentials()
+        hubhome.save_credentials(self.fake.url, None, creds["refresh_token"], None, 0)
+        self.fake.answer("POST /api/v1/token", (400, {"error": {
+            "code": "invalid_grant", "message": "m", "field": None, "details": None}}))
+        code, _, err = run(["hub", "publish", str(self.folder)])
+        self.assertEqual(code, 1)
+        self.assertIn("fm hub login", err)
+        self.assertTrue(hubstate.sync_pending(self.folder))
+
+    def test_an_unexpected_error_in_one_graph_does_not_stop_the_sync(self):
+        self.fm("start", "3")
+        with mock.patch.object(hubsync, "_sync_graph", side_effect=ValueError("boom")):
+            self.sync()
+        self.assertIn("sync failed: boom", self.state()["problem"]["message"])
+        self.assertFalse(hubstate.in_backoff())
+        self.fm("start", "4")
+        self.sync()
+        self.assertIsNone(self.state()["problem"])
+        self.assertEqual(len(self.puts()), 1)
+
+    def test_a_lock_taken_over_is_not_removed_by_its_old_holder(self):
+        old = hubstate.Lock()
+        self.assertTrue(old.acquire())
+        os.utime(str(old.path), (time.time() - 300, time.time() - 300))
+        new = hubstate.Lock()
+        self.assertTrue(new.acquire())
+        old.release()
+        self.assertTrue(new.path.exists())
+        new.release()
+        self.assertFalse(new.path.exists())
+
     def test_an_error_in_the_sync_keeps_the_request(self):
         self.fm("start", "3")
         with mock.patch.object(hubstate, "save_state", side_effect=hubhome.HomeError("disk")):
@@ -531,6 +564,8 @@ class SyncTests(SyncTestCase):
         self.fm("start", "3")
         with mock.patch.object(hubsync, "_sleep", side_effect=AssertionError("slept")):
             hubsync.run_sync(UA, wait=True)
+        self.assertTrue(hubstate.in_backoff())  # so the sleeper branch was reached
+        self.assertTrue(hubstate.marked())
 
     def test_signed_out_pauses(self):
         hubhome.delete_credentials()
@@ -608,8 +643,10 @@ class BackgroundTests(HubTestCase):
 
         def let_the_sync_finish():  # before the temporary home goes, also when this fails
             end = time.monotonic() + 30
-            while time.monotonic() < end and hubstate.Lock().path.exists():
+            while time.monotonic() < end and (hubstate.Lock().path.exists()
+                                              or hubstate.Lock("sleeper").path.exists()):
                 time.sleep(0.1)
+            time.sleep(0.5)  # the process ends a moment after it lets go
         self.addCleanup(let_the_sync_finish)
         start = time.monotonic()
         self.assertEqual(run([str(folder), "start", "3"])[0], 0)

@@ -354,11 +354,27 @@ def _sync_marked(lock: hubstate.Lock, user_agent: str) -> bool:
             hubstate.mark(entry["folder"])
             _pause(str(exc), PAUSE_SIGNED_OUT)
             return False
-        except BaseException:
-            hubstate.mark(entry["folder"])  # not lost: sent again after the pause
+        except hubhome.HomeError:
+            hubstate.mark(entry["folder"])  # ~/.flagman itself fails: pause them all
             raise
+        except Exception as exc:  # this graph only: note it and go on with the others
+            _note_failure(entry, exc)
     hubstate.save_backoff(None)
     return True
+
+
+def _note_failure(entry: dict, exc: Exception) -> None:
+    """An unexpected error in one graph: shown by fm show and status, retried on its next
+    write, and the other graphs still go."""
+    if not valid_id(entry.get("id")):
+        return
+    try:
+        state = hubstate.load_state(entry["id"])
+        state["problem"] = {"code": "local", "message": "sync failed: %s"
+                            % hubclient.clean(str(exc) or type(exc).__name__)}
+        hubstate.save_state(entry["id"], state)
+    except Exception:
+        pass
 
 
 def _pause(message: str, pause: float | None = None, retry_after: float | None = None) -> None:
@@ -463,6 +479,9 @@ def _publish(folder: Path, overwrite: bool, out, err, user_agent: str) -> int:
         hubstate.mark(folder)
         raise HubFailure("%s; it is sent again with the next fm write or fm hub publish %s"
                          % (exc, name)) from None
+    except BaseException:  # signed out, a file that cannot be written: still to be sent
+        hubstate.mark(folder)
+        raise
     hubstate.save_backoff(None)  # the hub answers: paused syncs may go
     problem = entry.get("problem") or (
         hubstate.load_state(entry["id"]).get("problem") if entry.get("id") else None)
@@ -572,7 +591,7 @@ def _unpublish(folder: Path, delete: bool, out, err, user_agent: str) -> int:
     hubstate.unmark(folder)
     if valid_id(gid):
         hubstate.drop_state(gid)
-    if delete and gid:
+    if delete and valid_id(gid):
         _say(out, "ok: %s deleted from the hub and no longer synced" % name)
     elif gid:
         _say(out, "ok: %s is no longer synced; it stays on the hub at %s "

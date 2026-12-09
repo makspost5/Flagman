@@ -18,6 +18,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -162,7 +163,8 @@ def spawn() -> None:
         return
     args = [sys.executable, str(FM_PY), "hub", "sync"]
     common = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                  stderr=subprocess.DEVNULL, close_fds=True, cwd=str(hubhome.flagman_dir()))
+                  stderr=subprocess.DEVNULL, close_fds=True,
+                  cwd=tempfile.gettempdir())  # not a folder the person may want to remove
     if os.name == "nt":
         flags = (getattr(subprocess, "DETACHED_PROCESS", 0x8)
                  | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)
