@@ -65,7 +65,7 @@ path instead of `NAME`. Setting both is an error.
 | `FLAGMAN_HUB_OIDC_SCOPES` | `openid profile email` | Scopes to ask for; `openid` is always added. |
 | `FLAGMAN_HUB_OIDC_GROUPS_CLAIM` | `groups` | ID token claim with the person's groups, for `FLAGMAN_HUB_ADMIN_GROUPS`. |
 | `FLAGMAN_HUB_TRUSTED_PROXIES` | empty | Addresses or CIDR ranges of the sign-in proxy (`oauth2-proxy`), comma-separated. Turns on the trusted header mode. Never list a plain reverse proxy here: the hub would take people from its headers. |
-| `FLAGMAN_HUB_REVERSE_PROXIES` | empty | Addresses or CIDR ranges of other reverse proxies in front of the hub (nginx, Traefik), comma-separated. The hub takes the client's address from the `X-Forwarded-For` they append, for limits, `/device` and the audit; it never takes people from their headers. |
+| `FLAGMAN_HUB_REVERSE_PROXIES` | empty | Addresses or CIDR ranges of other reverse proxies in front of the hub (nginx, Traefik), comma-separated. The hub takes the client's address from the `X-Forwarded-For` they append, for limits, `/device` and the audit; it never takes people from their headers. List only the proxies' own addresses, and each must append the address it got the request from (nginx `$proxy_add_x_forwarded_for`); otherwise clients can make up their address. |
 | `FLAGMAN_HUB_ADMINS` | empty | IdP user names or e-mails, comma-separated, that get the `admin` role. |
 | `FLAGMAN_HUB_ADMIN_GROUPS` | empty | Groups, comma-separated, whose members get the `admin` role. |
 | `FLAGMAN_HUB_EMERGENCY_PASSWORD` | empty | Password of the emergency admin, at least 16 characters. Empty: the emergency admin is off. Prefer `FLAGMAN_HUB_EMERGENCY_PASSWORD_FILE`. |

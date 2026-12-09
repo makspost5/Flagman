@@ -690,6 +690,7 @@ func TestClientAddr(t *testing.T) {
 		{"10.0.1.7:1", "", "10.0.1.7"},                                       // no header
 		{"10.0.1.7:1", "junk", "10.0.1.7"},                                   // garbage stops the walk
 		{"10.0.1.7:1", "[2001:db8::1]:443", "2001:db8::1"},
+		{"10.0.1.7:1", "[2001:db8::2]", "2001:db8::2"},
 	} {
 		r := httptest.NewRequest("GET", "/", nil)
 		r.RemoteAddr = c.peer

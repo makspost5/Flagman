@@ -29,7 +29,9 @@ All notable changes to Flagman are listed here. The format follows
   page where the person checks where the request came from and confirms, `POST /api/v1/token`),
   one-hour access tokens and refresh tokens that end after 90 days or 30 days unused, stored as
   hashes. `fm hub logout` revokes its sign-in; on `/tokens` a person revokes one or all of
-  their sign-ins and an admin revokes all of someone's. Also `GET /api/v1/info`.
+  their sign-ins and an admin revokes all of someone's. Also `GET /api/v1/info`, and
+  `FLAGMAN_HUB_REVERSE_PROXIES` for the client's address behind nginx or Traefik (per-address
+  limits count IPv6 by /64).
 - Hub release pipeline (#71): a tag from `v2.0.0` on builds the binaries and a multi-arch
   image on `ghcr.io/makspost5/flagman-hub`, CycloneDX SBOMs, a vulnerability scan, cosign
   signatures, signed `SHA256SUMS` and an offline bundle that can be checked with openssl

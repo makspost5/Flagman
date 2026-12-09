@@ -249,6 +249,8 @@ func (s *Service) clientAddr(r *http.Request) string {
 		h := strings.TrimSpace(hops[i])
 		if hp, _, err := net.SplitHostPort(h); err == nil {
 			h = hp
+		} else {
+			h = strings.TrimSuffix(strings.TrimPrefix(h, "["), "]")
 		}
 		next, err := netip.ParseAddr(h)
 		if err != nil {
