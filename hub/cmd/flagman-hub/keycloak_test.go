@@ -42,7 +42,7 @@ func TestKeycloakSignIn(t *testing.T) {
 		OIDC: config.OIDC{
 			Issuer:       kc + "/realms/flagman-test",
 			ClientID:     "flagman-hub",
-			ClientSecret: "flagman-test-secret",
+			ClientSecret: "flagman-test+secret:50%/x",
 			Scopes:       []string{"openid", "profile", "email"},
 			GroupsClaim:  "groups",
 		},

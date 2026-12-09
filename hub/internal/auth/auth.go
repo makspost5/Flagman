@@ -87,19 +87,23 @@ type Service struct {
 	// Bearer checks an fm access token (issue #58). nil: every bearer token is refused.
 	Bearer func(ctx context.Context, token string) (User, bool, error)
 
-	pendingMu sync.Mutex
-	pending   map[string]pendingSignIn // by state
+	sealer *sealer // seals the sign-in in progress into a cookie
 
 	failMu   sync.Mutex
-	failures []time.Time // failed emergency passwords
+	failures map[string][]time.Time // failed emergency passwords by client address
+	allFails []time.Time            // and all of them
 
 	proxyMu    sync.Mutex
 	proxyCache map[string]proxyEntry
 }
 
+// pendingSignIn is an OIDC sign-in in progress, kept sealed in the browser's cookie.
 type pendingSignIn struct {
-	verifier, nonce, next string
-	expires               time.Time
+	State    string `json:"s"`
+	Verifier string `json:"v"`
+	Nonce    string `json:"n"`
+	Next     string `json:"x"`
+	Expires  int64  `json:"e"`
 }
 
 type proxyEntry struct {
@@ -109,21 +113,24 @@ type proxyEntry struct {
 
 const (
 	signInTimeout   = 10 * time.Minute
-	maxPending      = 10000
-	maxFailures     = 5
+	maxFailures     = 5   // wrong emergency passwords from one address within failureWindow
+	maxAllFailures  = 100 // from all addresses together
+	maxFailAddrs    = 10000
 	failureWindow   = 15 * time.Minute
 	proxyCacheTTL   = time.Minute
 	maxProxyEntries = 1000
 )
 
-// New prepares the sign-in. When the emergency admin is off, it ends the sessions the
-// emergency admin may still have from before.
+// New prepares the sign-in. It ends every session of the emergency admin left from before
+// the start: when the emergency admin is switched off or its password changed, nobody stays
+// signed in with the old one.
 func New(ctx context.Context, db *sql.DB, cfg Config) (*Service, error) {
 	s := &Service{
 		cfg:        cfg,
 		log:        cfg.Log,
 		now:        cfg.Now,
-		pending:    map[string]pendingSignIn{},
+		sealer:     newSealer(),
+		failures:   map[string][]time.Time{},
 		proxyCache: map[string]proxyEntry{},
 	}
 	if s.log == nil {
@@ -158,14 +165,12 @@ func New(ctx context.Context, db *sql.DB, cfg Config) (*Service, error) {
 		c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		s.oidc = newProvider(*cfg.OIDC, &c, s.now)
 	}
-	if cfg.EmergencyPassword == "" {
-		n, err := s.users.endLocalSessions(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if n > 0 {
-			s.audit("emergency_sessions_ended", "sessions", n)
-		}
+	n, err := s.users.endLocalSessions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if n > 0 {
+		s.audit("emergency_sessions_ended", "sessions", n)
 	}
 	return s, nil
 }
@@ -201,6 +206,11 @@ func (s *Service) audit(event string, args ...any) {
 // change something unless they come from the hub's own pages (Origin check).
 func (s *Service) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Health checks never touch the database, whatever cookies or headers they carry.
+		if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" {
+			next.ServeHTTP(w, r)
+			return
+		}
 		id, err := s.identify(r)
 		if err != nil {
 			s.log.Error("identify request", "err", err)
@@ -331,7 +341,8 @@ func (s *Service) proxyUser(r *http.Request) (User, bool, error) {
 		Subject: subject,
 		Login:   makeLogin(login, email),
 		Name:    cleanName(username),
-		Role:    s.role([]string{subject, username, email}, groups),
+		// oauth2-proxy passes only e-mails the IdP verified (unless told otherwise).
+		Role: s.role([]string{subject, username, email}, groups),
 	})
 	if err != nil {
 		return User{}, false, err
@@ -366,20 +377,31 @@ func (s *Service) role(names []string, groups []string) Role {
 	return Member
 }
 
-// checkEmergency compares the password in constant time and counts failures: after
-// maxFailures within failureWindow it refuses every attempt until the window passes.
-func (s *Service) checkEmergency(password string) (ok, locked bool) {
+// checkEmergency compares the password in constant time and counts failures. An address
+// with maxFailures wrong passwords within failureWindow is refused until they age out, so one
+// client guessing does not lock the admin out for everyone else; maxAllFailures from all
+// addresses together lock the form for everyone, which bounds guessing from many addresses.
+func (s *Service) checkEmergency(remote, password string) (ok, locked bool) {
 	s.failMu.Lock()
 	defer s.failMu.Unlock()
 	now := s.now()
-	recent := s.failures[:0]
-	for _, t := range s.failures {
-		if now.Sub(t) < failureWindow {
-			recent = append(recent, t)
+	recent := func(ts []time.Time) []time.Time {
+		out := ts[:0]
+		for _, t := range ts {
+			if now.Sub(t) < failureWindow {
+				out = append(out, t)
+			}
 		}
+		return out
 	}
-	s.failures = recent
-	if len(s.failures) >= maxFailures {
+	s.allFails = recent(s.allFails)
+	mine := recent(s.failures[remote])
+	if len(mine) == 0 {
+		delete(s.failures, remote)
+	} else {
+		s.failures[remote] = mine
+	}
+	if len(mine) >= maxFailures || len(s.allFails) >= maxAllFailures {
 		return false, true
 	}
 	want := sha256.Sum256([]byte(s.cfg.EmergencyPassword))
@@ -387,6 +409,25 @@ func (s *Service) checkEmergency(password string) (ok, locked bool) {
 	if subtle.ConstantTimeCompare(want[:], got[:]) == 1 {
 		return true, false
 	}
-	s.failures = append(s.failures, now)
+	if len(s.failures) >= maxFailAddrs {
+		for k, ts := range s.failures {
+			if len(recent(ts)) == 0 {
+				delete(s.failures, k)
+			}
+		}
+	}
+	if _, ok := s.failures[remote]; ok || len(s.failures) < maxFailAddrs {
+		s.failures[remote] = append(mine, now)
+	}
+	s.allFails = append(s.allFails, now)
 	return false, false
+}
+
+// peer is the TCP address of the client (the proxy's, behind a reverse proxy).
+func peer(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
 }

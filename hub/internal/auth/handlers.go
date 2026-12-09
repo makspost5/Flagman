@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"crypto/subtle"
 	"errors"
 	"html/template"
 	"net/http"
@@ -23,11 +24,6 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /auth/callback", s.finishOIDC)
 	mux.HandleFunc("POST /auth/emergency", s.emergency)
 	mux.HandleFunc("POST /auth/signout", s.signOut)
-}
-
-// SignInURL is where to send a browser that must sign in before it sees path.
-func SignInURL(path string) string {
-	return "/signin?next=" + url.QueryEscape(safeNext(path))
 }
 
 type pageData struct {
@@ -123,32 +119,19 @@ func (s *Service) startOIDC(w http.ResponseWriter, r *http.Request) {
 			"if it keeps failing, tell the hub's administrator.")
 		return
 	}
-	state, nonce, verifier := randomToken(), randomToken(), randomToken()
-	now := s.now()
-	s.pendingMu.Lock()
-	for k, p := range s.pending {
-		if now.After(p.expires) {
-			delete(s.pending, k)
-		}
+	p := pendingSignIn{
+		State:    randomToken(),
+		Verifier: randomToken(),
+		Nonce:    randomToken(),
+		Next:     safeNext(r.URL.Query().Get("next")),
+		Expires:  s.now().Add(signInTimeout).Unix(),
 	}
-	if len(s.pending) >= maxPending {
-		s.pendingMu.Unlock()
-		s.render(w, r, http.StatusServiceUnavailable, "Too many sign-ins at once. Try again in a few minutes.")
-		return
-	}
-	s.pending[state] = pendingSignIn{
-		verifier: verifier,
-		nonce:    nonce,
-		next:     safeNext(r.URL.Query().Get("next")),
-		expires:  now.Add(signInTimeout),
-	}
-	s.pendingMu.Unlock()
-
-	// The state also goes into a cookie of this browser, so that a callback started in
-	// another browser (someone sends you their link) is refused.
+	// The sign-in in progress lives in a sealed cookie of this browser, not on the hub: a
+	// callback started in another browser (someone sends you their link) is refused, and
+	// nobody can fill the hub's memory by starting sign-ins.
 	http.SetCookie(w, &http.Cookie{
 		Name:     s.cookieName("flagman_signin"),
-		Value:    state,
+		Value:    s.sealer.seal(p),
 		Path:     "/",
 		MaxAge:   int(signInTimeout / time.Second),
 		HttpOnly: true,
@@ -156,7 +139,7 @@ func (s *Service) startOIDC(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode,
 	})
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, s.oidc.authURL(m, s.redirectURI, state, nonce, verifier), http.StatusFound)
+	http.Redirect(w, r, s.oidc.authURL(m, s.redirectURI, p.State, p.Nonce, p.Verifier), http.StatusFound)
 }
 
 func (s *Service) finishOIDC(w http.ResponseWriter, r *http.Request) {
@@ -168,18 +151,15 @@ func (s *Service) finishOIDC(w http.ResponseWriter, r *http.Request) {
 	state := q.Get("state")
 	cookie, err := r.Cookie(s.cookieName("flagman_signin"))
 	s.clearCookie(w, "flagman_signin")
-
-	s.pendingMu.Lock()
-	p, found := s.pending[state]
-	delete(s.pending, state) // a state is good for one try
-	s.pendingMu.Unlock()
+	var p pendingSignIn
 
 	switch {
-	case state == "" || err != nil || cookie.Value != state || !found:
+	case state == "" || err != nil || !s.sealer.open(cookie.Value, &p) ||
+		subtle.ConstantTimeCompare([]byte(p.State), []byte(state)) != 1:
 		s.audit("sign_in_failed", "method", "oidc", "reason", "state")
 		s.render(w, r, http.StatusBadRequest, "This sign-in link is not from this browser or has been used. Sign in again.")
 		return
-	case s.now().After(p.expires):
+	case s.now().Unix() > p.Expires:
 		s.audit("sign_in_failed", "method", "oidc", "reason", "timeout")
 		s.render(w, r, http.StatusBadRequest, "The sign-in took too long. Sign in again.")
 		return
@@ -192,7 +172,7 @@ func (s *Service) finishOIDC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	c, err := s.oidc.exchange(r.Context(), q.Get("code"), s.redirectURI, p.verifier, p.nonce)
+	c, err := s.oidc.exchange(r.Context(), q.Get("code"), s.redirectURI, p.Verifier, p.Nonce)
 	if err != nil {
 		var idp errIdP
 		s.audit("sign_in_failed", "method", "oidc", "reason", "token", "err", err.Error())
@@ -210,14 +190,14 @@ func (s *Service) finishOIDC(w http.ResponseWriter, r *http.Request) {
 		Subject: c.Subject,
 		Login:   makeLogin(c.Username, c.Email),
 		Name:    cleanName(c.Name),
-		Role:    s.role([]string{c.Username, c.Email}, c.Groups),
+		Role:    s.role(c.adminNames(), c.Groups),
 	})
 	if err != nil {
 		s.log.Error("sign-in: store user", "err", err)
 		s.render(w, r, http.StatusInternalServerError, "The hub could not save the sign-in. Try again.")
 		return
 	}
-	s.startSession(w, r, user, "oidc", p.next)
+	s.startSession(w, r, user, "oidc", p.Next)
 }
 
 func (s *Service) emergency(w http.ResponseWriter, r *http.Request) {
@@ -236,14 +216,17 @@ func (s *Service) emergency(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, http.StatusBadRequest, "The form could not be read.")
 		return
 	}
-	ok, locked := s.checkEmergency(r.PostForm.Get("password"))
+	next := safeNext(r.PostForm.Get("next"))
+	r.URL.RawQuery = url.Values{"next": {next}}.Encode() // the page shown after a failure keeps it
+	remote := peer(r)
+	ok, locked := s.checkEmergency(remote, r.PostForm.Get("password"))
 	if locked {
-		s.audit("sign_in_failed", "method", "emergency", "reason", "locked")
+		s.audit("sign_in_failed", "method", "emergency", "reason", "locked", "remote", remote)
 		s.render(w, r, http.StatusTooManyRequests, "Too many wrong passwords. Wait 15 minutes and try again.")
 		return
 	}
 	if !ok {
-		s.audit("sign_in_failed", "method", "emergency", "reason", "password")
+		s.audit("sign_in_failed", "method", "emergency", "reason", "password", "remote", remote)
 		s.render(w, r, http.StatusForbidden, "Wrong password.")
 		return
 	}
@@ -255,10 +238,16 @@ func (s *Service) emergency(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, http.StatusInternalServerError, "The hub could not save the sign-in. Try again.")
 		return
 	}
-	s.startSession(w, r, user, "emergency", safeNext(r.PostForm.Get("next")))
+	s.startSession(w, r, user, "emergency", next)
 }
 
 func (s *Service) startSession(w http.ResponseWriter, r *http.Request, user User, method, next string) {
+	// A new sign-in replaces the browser's old session instead of leaving it valid.
+	if old, err := r.Cookie(s.cookieName("flagman_session")); err == nil && old.Value != "" {
+		if err := s.users.endSession(r.Context(), old.Value); err != nil {
+			s.log.Error("sign-in: end old session", "err", err)
+		}
+	}
 	token, err := s.users.newSession(r.Context(), user.ID, s.cfg.SessionTTL)
 	if err != nil {
 		s.log.Error("sign-in: store session", "err", err)
@@ -274,7 +263,8 @@ func (s *Service) startSession(w http.ResponseWriter, r *http.Request, user User
 		Secure:   s.secure,
 		SameSite: http.SameSiteLaxMode,
 	})
-	s.audit("sign_in", "method", method, "user", user.ID, "login", user.Login, "role", string(user.Role))
+	s.audit("sign_in", "method", method, "user", user.ID, "login", user.Login, "role", string(user.Role),
+		"remote", peer(r))
 	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }

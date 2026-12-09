@@ -394,7 +394,7 @@ func TestOIDCSignIn(t *testing.T) {
 	sc, q := h.start("/g/abc")
 	if q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" || q.Get("client_id") != "flagman-hub" ||
 		q.Get("redirect_uri") != base+"/auth/callback" || q.Get("scope") != "openid profile email" ||
-		q.Get("response_type") != "code" || q.Get("nonce") == "" || q.Get("state") != sc.Value {
+		q.Get("response_type") != "code" || q.Get("nonce") == "" || q.Get("state") == "" || strings.Contains(sc.Value, q.Get("state")) {
 		t.Fatalf("authorization request: %v", q)
 	}
 	if !sc.HttpOnly || !sc.Secure || sc.SameSite != http.SameSiteLaxMode || sc.Path != "/" {
@@ -463,10 +463,19 @@ func TestRoles(t *testing.T) {
 	if w2.Role != Member || w1.ID != w2.ID {
 		t.Fatalf("after leaving the group: %+v %+v", w1, w2)
 	}
-	// by e-mail, without case
-	s3 := h.mustSignIn(map[string]any{"sub": "sub-2", "preferred_username": "boss", "email": "boss@example.com"})
+	// by a verified e-mail, without case
+	s3 := h.mustSignIn(map[string]any{"sub": "sub-2", "preferred_username": "boss", "email": "boss@example.com",
+		"email_verified": true})
 	if w := h.whoami(withCookies(s3)); w.Role != Admin || w.Login != "boss" {
 		t.Fatalf("admin by e-mail: %+v", w)
+	}
+	// an e-mail the provider did not verify gives nothing: people can type any address
+	for _, v := range []any{false, "false", nil} {
+		s := h.mustSignIn(map[string]any{"sub": "sub-4", "preferred_username": "mallory",
+			"email": "boss@example.com", "email_verified": v})
+		if w := h.whoami(withCookies(s)); w.Role != Member {
+			t.Fatalf("unverified e-mail %v: %+v", v, w)
+		}
 	}
 	// a groups claim of the wrong type gives no groups
 	s4 := h.mustSignIn(map[string]any{"sub": "sub-3", "preferred_username": "x", "groups": 7})
@@ -571,9 +580,22 @@ func TestCallbackState(t *testing.T) {
 	if rec := h.do("GET", cb, ""); rec.Code != http.StatusBadRequest || cookie(rec, "__Host-flagman_session") != nil {
 		t.Fatalf("callback without the cookie: %d", rec.Code)
 	}
-	// the state was used up by the failed try
-	if rec := h.do("GET", cb, "", withCookies(sc)); rec.Code != http.StatusBadRequest {
-		t.Fatalf("reused state: %d", rec.Code)
+	// a forged or changed sign-in cookie
+	forged := &http.Cookie{Name: sc.Name, Value: sc.Value[:len(sc.Value)-2] + "AA"}
+	if rec := h.do("GET", cb, "", withCookies(forged)); rec.Code != http.StatusBadRequest {
+		t.Fatalf("forged cookie: %d", rec.Code)
+	}
+	// the cookie of another sign-in of the same browser
+	sc2, _ := h.start("/")
+	if rec := h.do("GET", cb, "", withCookies(sc2)); rec.Code != http.StatusBadRequest {
+		t.Fatalf("cookie of another sign-in: %d", rec.Code)
+	}
+	// the right one works once; replaying the callback finds the code used up at the IdP
+	if rec := h.do("GET", cb, "", withCookies(sc)); rec.Code != http.StatusSeeOther {
+		t.Fatalf("callback: %d %s", rec.Code, rec.Body)
+	}
+	if rec := h.do("GET", cb, "", withCookies(sc)); cookie(rec, "__Host-flagman_session") != nil {
+		t.Fatalf("replayed callback signed in: %d", rec.Code)
 	}
 
 	// too slow
@@ -699,6 +721,15 @@ func TestSessions(t *testing.T) {
 		t.Fatalf("after sign-out: %+v", w)
 	}
 
+	// a new sign-in in the same browser ends its old session
+	s1 := h.mustSignIn(nil)
+	sc, q := h.start("/")
+	code := h.approve(q, nil)
+	rec = h.do("GET", "/auth/callback?code="+code+"&state="+q.Get("state"), "", withCookies(sc, s1))
+	if cookie(rec, "__Host-flagman_session") == nil || h.whoami(withCookies(s1)).Kind != Anonymous {
+		t.Fatal("the old session survived a new sign-in")
+	}
+
 	// sessions end after their time
 	s = h.mustSignIn(nil)
 	h.clock.add(DefaultSessionTTL + time.Second)
@@ -787,17 +818,42 @@ func TestEmergencyAdmin(t *testing.T) {
 		t.Fatalf("emergency admin: %+v", w)
 	}
 
-	// four more wrong passwords lock it, even for the right one
+	// four more wrong passwords lock this address, even for the right one, but not others
 	for i := 0; i < maxFailures-1; i++ {
 		h.do("POST", "/auth/emergency", form("wrong"), origin)
 	}
 	if rec := h.do("POST", "/auth/emergency", form(pw), origin); rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("locked: %d", rec.Code)
 	}
+	if rec := h.do("POST", "/auth/emergency", form(pw), origin, from("198.51.100.9:1")); rec.Code != http.StatusSeeOther {
+		t.Fatalf("another address: %d", rec.Code)
+	}
+	// the page after a wrong password keeps the return path
+	if body := h.do("POST", "/auth/emergency", form("wrong"), origin, from("198.51.100.9:1")).Body.String(); !strings.Contains(body, `value="/g/x"`) {
+		t.Fatalf("next lost: %s", body)
+	}
+	// many addresses together lock it for everyone
+	for i := 0; h.do("POST", "/auth/emergency", form("wrong"), origin, from(netip.AddrFrom4([4]byte{10, 9, byte(i / 250), byte(i % 250)}).String()+":1")).Code != http.StatusTooManyRequests; i++ {
+		if i > maxAllFailures {
+			t.Fatal("no global lock")
+		}
+	}
+	if rec := h.do("POST", "/auth/emergency", form(pw), origin, from("203.0.113.1:1")); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("global lock: %d", rec.Code)
+	}
 	h.clock.add(failureWindow + time.Second)
 	if rec := h.do("POST", "/auth/emergency", form(pw), origin); rec.Code != http.StatusSeeOther {
 		t.Fatalf("after the lock: %d", rec.Code)
 	}
+
+	// a restart ends the emergency sessions (a changed password must not keep them)
+	h2 := newHubOn(t, st, nil, func(c *Config) { c.EmergencyPassword = pw })
+	s = cookie(h2.do("POST", "/auth/emergency", form(pw), origin), "__Host-flagman_session")
+	h3 := newHubOn(t, st, nil, func(c *Config) { c.EmergencyPassword = pw + "!" })
+	if w := h3.whoami(withCookies(s)); w.Kind != Anonymous {
+		t.Fatalf("session after the password changed: %+v", w)
+	}
+	s = cookie(h3.do("POST", "/auth/emergency", form(pw+"!"), origin), "__Host-flagman_session")
 
 	// switched off: the form is gone and the old session no longer works
 	off := newHubOn(t, st, nil, nil)
@@ -834,9 +890,6 @@ func TestSafeNext(t *testing.T) {
 		if got := safeNext(in); got != want {
 			t.Errorf("safeNext(%q) = %q, want %q", in, got, want)
 		}
-	}
-	if u := SignInURL("/g/a b"); u != "/signin?next=%2F" {
-		t.Errorf("SignInURL: %s", u)
 	}
 }
 
@@ -876,5 +929,29 @@ func TestSignInPageEscapes(t *testing.T) {
 	page := h.do("GET", `/signin?next=/g/"><script>`, "").Body.String()
 	if strings.Contains(page, "<script>") {
 		t.Fatalf("next not escaped: %s", page)
+	}
+}
+
+func TestIdPDownBackOff(t *testing.T) {
+	idp := newIdP(t)
+	h := newHub(t, idp, nil)
+	idp.srv.Close()
+	for i := 0; i < 3; i++ {
+		if rec := h.do("GET", "/auth/oidc", ""); rec.Code != http.StatusBadGateway {
+			t.Fatalf("IdP down: %d", rec.Code)
+		}
+	}
+	if h.svc.oidc.metaErr == nil {
+		t.Fatal("failure not remembered")
+	}
+	at := h.svc.oidc.metaErrAt
+	h.do("GET", "/auth/oidc", "")
+	if h.svc.oidc.metaErrAt != at {
+		t.Fatal("the hub asked the provider again within the back-off")
+	}
+	h.clock.add(retryAfterFailure + time.Second)
+	h.do("GET", "/auth/oidc", "")
+	if !h.svc.oidc.metaErrAt.After(at) {
+		t.Fatal("the hub did not try again after the back-off")
 	}
 }

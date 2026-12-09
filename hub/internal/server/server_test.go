@@ -185,6 +185,9 @@ func TestMeAndUnknownAPI(t *testing.T) {
 		!strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") {
 		t.Fatalf("unknown API path: %d %s", rec.Code, rec.Body)
 	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/json; charset=utf-8" {
+		t.Fatalf("Content-Type %q", ct)
+	}
 	if rec := get(h, "/signin"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "not set up") {
 		t.Fatalf("/signin: %d", rec.Code)
 	}

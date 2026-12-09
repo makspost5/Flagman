@@ -39,6 +39,11 @@ type provider struct {
 	keys      []jwk
 	keysAt    time.Time
 	keysFresh bool // keys were fetched for the current metadata
+
+	// The last failed fetch: for retryAfterFailure the hub answers from it (or from the
+	// old copy) instead of asking a provider that is down again on every request.
+	metaErr, keysErr     error
+	metaErrAt, keysErrAt time.Time
 }
 
 type metadata struct {
@@ -54,6 +59,8 @@ const (
 	keysMinReload = 30 * time.Second // an unknown kid reloads the keys at most this often
 	maxIdPBody    = 1 << 20
 	clockSkew     = 2 * time.Minute
+
+	retryAfterFailure = 30 * time.Second
 )
 
 // errIdP is a failure to talk to the identity provider, as opposed to a token it refused.
@@ -73,12 +80,20 @@ func (p *provider) metadata(ctx context.Context) (*metadata, error) {
 	}
 	var m metadata
 	wellKnown := strings.TrimSuffix(p.cfg.Issuer, "/") + "/.well-known/openid-configuration"
+	if p.metaErr != nil && p.now().Sub(p.metaErrAt) < retryAfterFailure {
+		return nil, p.metaErr
+	}
 	if err := p.getJSON(ctx, wellKnown, &m); err != nil {
 		if p.meta != nil {
-			return p.meta, nil // keep using the old metadata while the provider is down
+			// Keep using the old metadata while the provider is down; try again later,
+			// not on every request.
+			p.metaAt = p.now().Add(retryAfterFailure - metadataTTL)
+			return p.meta, nil
 		}
+		p.metaErr, p.metaErrAt = err, p.now()
 		return nil, err
 	}
+	p.metaErr = nil
 	// OpenID Connect Discovery 4.3: the issuer in the metadata must be exactly the one
 	// configured, or an attacker who controls the metadata could name another issuer.
 	if m.Issuer != p.cfg.Issuer {
@@ -114,12 +129,20 @@ func (p *provider) signingKeys(ctx context.Context, m *metadata, reload bool) ([
 	var set struct {
 		Keys []jwk `json:"keys"`
 	}
+	if p.keysErr != nil && p.now().Sub(p.keysErrAt) < retryAfterFailure {
+		if p.keysFresh {
+			return p.keys, nil
+		}
+		return nil, p.keysErr
+	}
 	if err := p.getJSON(ctx, m.JWKSURI, &set); err != nil {
+		p.keysErr, p.keysErrAt = err, p.now()
 		if p.keysFresh {
 			return p.keys, nil
 		}
 		return nil, err
 	}
+	p.keysErr = nil
 	p.keys, p.keysAt, p.keysFresh = set.Keys, p.now(), true
 	return p.keys, nil
 }
@@ -173,11 +196,21 @@ func pkceChallenge(verifier string) string {
 
 // claims are the parts of the ID token the hub uses.
 type claims struct {
-	Subject  string
-	Username string // preferred_username
-	Email    string
-	Name     string
-	Groups   []string
+	Subject       string
+	Username      string // preferred_username
+	Email         string
+	EmailVerified bool
+	Name          string
+	Groups        []string
+}
+
+// adminNames are the names FLAGMAN_HUB_ADMINS is compared with. An e-mail counts only when
+// the provider verified it: many let people type any address into their profile.
+func (c claims) adminNames() []string {
+	if c.EmailVerified {
+		return []string{c.Username, c.Email}
+	}
+	return []string{c.Username}
 }
 
 // exchange trades the code for tokens and returns the checked claims of the ID token.
@@ -265,6 +298,7 @@ func (p *provider) verify(ctx context.Context, m *metadata, token, nonce string)
 		Username string          `json:"preferred_username"`
 		Email    string          `json:"email"`
 		Name     string          `json:"name"`
+		Verified json.RawMessage `json:"email_verified"`
 	}
 	dec := json.NewDecoder(strings.NewReader(string(payload)))
 	dec.UseNumber()
@@ -296,11 +330,12 @@ func (p *provider) verify(ctx context.Context, m *metadata, token, nonce string)
 		return claims{}, errors.New("the ID token has no valid subject")
 	}
 	return claims{
-		Subject:  c.Sub,
-		Username: c.Username,
-		Email:    c.Email,
-		Name:     c.Name,
-		Groups:   groupsClaim(raw[p.cfg.GroupsClaim]),
+		Subject:       c.Sub,
+		Username:      c.Username,
+		Email:         c.Email,
+		EmailVerified: string(c.Verified) == "true" || string(c.Verified) == `"true"`,
+		Name:          c.Name,
+		Groups:        groupsClaim(raw[p.cfg.GroupsClaim]),
 	}, nil
 }
 

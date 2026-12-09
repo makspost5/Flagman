@@ -138,6 +138,9 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, onListen fu
 	}
 	if cfg.EmergencyPassword != "" {
 		log.Warn("the emergency admin is on; unset " + config.KeyEmergencyPass + " once sign-in through SSO works")
+		if strings.HasPrefix(cfg.BaseURL, "http://") {
+			log.Warn("the emergency admin password is sent over plain http; serve the hub over https")
+		}
 	}
 	if !cfg.WebSignIn() {
 		log.Warn("web sign-in is not set up; set " + config.KeyOIDCIssuer + ", " + config.KeyTrustedProxies +

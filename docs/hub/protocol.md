@@ -147,7 +147,9 @@ Two kinds of callers:
 
 Three kinds of requests follow from this:
 
-- a **bearer request** carries a valid bearer token, whatever cookies it also carries;
+- a **bearer request** carries a valid bearer token, whatever cookies it also carries; a
+  request with an `Authorization` header whose token is not valid is anonymous (`401` where
+  credentials are needed), even when it also carries a session cookie;
 - a **web request** is any other request in which the person is signed in, by the session
   cookie or by the trusted proxy;
 - an **anonymous request** has neither: `GET /api/v1/info` and the token endpoints

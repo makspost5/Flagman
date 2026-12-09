@@ -109,7 +109,10 @@ jobs:
       - name: Sign in through Keycloak
         env:
           FLAGMAN_HUB_TEST_KEYCLOAK: http://127.0.0.1:8180
-        run: go test -count=1 -run Keycloak -v ./cmd/flagman-hub
+        # The test skips without the variable; make sure it really ran and passed.
+        run: |
+          go test -count=1 -run '^TestKeycloakSignIn$' -v ./cmd/flagman-hub | tee keycloak.log
+          grep -q -- '--- PASS: TestKeycloakSignIn ' keycloak.log
 
   image:
     name: image

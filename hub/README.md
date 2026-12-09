@@ -107,15 +107,21 @@ request, and nothing else may reach the hub through that address. Sign-out happe
 
 **Emergency admin.** For the first setup, or when SSO is down: set
 `FLAGMAN_HUB_EMERGENCY_PASSWORD` and sign in on `/signin`. The hub shows this person as `@admin` (`@admin2` if someone from SSO already has that login) with the `admin` role.
-After five wrong passwords within 15 minutes the form refuses every attempt for the rest of that window.
-The hub warns in its log while the emergency admin is on. Unset the setting once SSO works:
-at the next start the emergency admin's sessions end.
+After five wrong passwords from one address within 15 minutes the hub refuses that address
+until the oldest of them is 15 minutes old; after 100 wrong passwords from all addresses
+together it refuses everyone the same way. Behind a reverse proxy every request comes from
+the proxy's address, so the per-address limit applies to everyone at once. Failed sign-ins
+are logged with the client's address.
+The hub warns in its log while the emergency admin is on. Unset the setting once SSO works.
+Every start of the hub ends the emergency admin's sessions, so after unsetting or changing the
+password nobody stays signed in with the old one.
 
 **Roles.** Everyone who signs in is a `member`: reads every graph, comments, answers and
-publishes their own graphs. People named in `FLAGMAN_HUB_ADMINS` or in a group from
+publishes their own graphs. People named in `FLAGMAN_HUB_ADMINS` (by IdP user name, or by an e-mail the IdP marks
+verified; groups are the safer choice) or in a group from
 `FLAGMAN_HUB_ADMIN_GROUPS` are `admin`: they also hide entries, delete and hand over graphs,
 revoke tokens and read the audit. The role is set again at every sign-in (with the trusted
-proxy, on every request), so a person removed from the group is a member from their next
+proxy, within a minute), so a person removed from the group is a member from their next
 sign-in. Group names match with or without Keycloak's leading `/`.
 
 **Logins.** A person's `@login` comes from the IdP user name, or the part of the e-mail before
