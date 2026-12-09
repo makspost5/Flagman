@@ -26,6 +26,7 @@ import (
 
 	"github.com/makspost5/Flagman/hub/internal/auth"
 	"github.com/makspost5/Flagman/hub/internal/config"
+	"github.com/makspost5/Flagman/hub/internal/graphs"
 	"github.com/makspost5/Flagman/hub/internal/server"
 	"github.com/makspost5/Flagman/hub/internal/store"
 	"github.com/makspost5/Flagman/hub/web"
@@ -155,7 +156,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, onListen fu
 
 	srv := &http.Server{
 		Handler: server.New(server.Options{Log: log, DB: st, Web: web.Static(), Version: version, Auth: authn,
-			BaseURL: cfg.BaseURL}),
+			BaseURL: cfg.BaseURL, Graphs: graphs.New(st.DB, graphs.Config{BaseURL: cfg.BaseURL, Log: log})}),
 		// No WriteTimeout: the event stream (SSE) keeps responses open.
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,

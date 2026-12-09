@@ -39,9 +39,16 @@ func Invalid(w http.ResponseWriter, field, message string) {
 //
 // When the body is refused ReadJSON writes the answer and returns false.
 func ReadJSON(w http.ResponseWriter, r *http.Request, max int64, dst any) bool {
+	_, ok := ReadJSONRaw(w, r, max, dst)
+	return ok
+}
+
+// ReadJSONRaw is ReadJSON that also returns the body as it came, for requests that must be
+// compared byte for byte (Idempotency-Key) or validated further.
+func ReadJSONRaw(w http.ResponseWriter, r *http.Request, max int64, dst any) ([]byte, bool) {
 	if !jsonMediaType(r.Header.Get("Content-Type")) {
 		Error(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "the body must be application/json")
-		return false
+		return nil, false
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, max))
 	if err != nil {
@@ -52,25 +59,25 @@ func ReadJSON(w http.ResponseWriter, r *http.Request, max int64, dst any) bool {
 		} else {
 			Error(w, http.StatusBadRequest, "bad_json", "the body could not be read")
 		}
-		return false
+		return nil, false
 	}
 	trimmed := bytes.TrimLeft(body, " \t\r\n")
 	if !utf8.Valid(body) || len(trimmed) == 0 || trimmed[0] != '{' || loneSurrogate(body) {
 		Error(w, http.StatusBadRequest, "bad_json", "the body is not a JSON object in UTF-8")
-		return false
+		return nil, false
 	}
 	var fields map[string]json.RawMessage
 	dec := json.NewDecoder(bytes.NewReader(body))
 	if err := dec.Decode(&fields); err != nil || dec.Decode(new(json.RawMessage)) != io.EOF {
 		Error(w, http.StatusBadRequest, "bad_json", "the body is not one JSON object")
-		return false
+		return nil, false
 	}
 	known := jsonFields(dst)
 	for name := range fields {
 		if !known[name] {
 			name := name
 			ErrorField(w, http.StatusBadRequest, "unknown_field", "the hub does not know this field", &name, nil)
-			return false
+			return nil, false
 		}
 	}
 	if err := json.Unmarshal(body, dst); err != nil {
@@ -80,9 +87,9 @@ func ReadJSON(w http.ResponseWriter, r *http.Request, max int64, dst any) bool {
 			field = typeErr.Field
 		}
 		ErrorField(w, http.StatusBadRequest, "invalid", "a field has the wrong type", nullable(field), nil)
-		return false
+		return nil, false
 	}
-	return true
+	return body, true
 }
 
 func nullable(s string) *string {

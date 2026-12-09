@@ -32,6 +32,11 @@ All notable changes to Flagman are listed here. The format follows
   their sign-ins and an admin revokes all of someone's. Also `GET /api/v1/info`, and
   `FLAGMAN_HUB_REVERSE_PROXIES` for the client's address behind nginx or Traefik (per-address
   limits count IPv6 by /64).
+- Graphs and snapshots on the hub (#59): `POST /api/v1/graphs` (with `Idempotency-Key`),
+  graph metadata and `DELETE`, `GET` of the snapshot with `ETag` and `304`, `PUT` only by the
+  owner and only on the current `base_rev` (`409 rev_conflict` otherwise; the same content is
+  always accepted). Snapshots are checked against the allow-list in `docs/hub/fixtures/` and
+  stored re-encoded; `wait_since` is kept per item; the last 200 snapshots are kept.
 - Hub release pipeline (#71): a tag from `v2.0.0` on builds the binaries and a multi-arch
   image on `ghcr.io/makspost5/flagman-hub`, CycloneDX SBOMs, a vulnerability scan, cosign
   signatures, signed `SHA256SUMS` and an offline bundle that can be checked with openssl
