@@ -11,24 +11,6 @@ import (
 	"unicode"
 )
 
-// Routes adds the sign-in pages to mux:
-//
-//	GET  /signin          the sign-in page; shows who is signed in
-//	GET  /auth/oidc       start the OIDC sign-in
-//	GET  /auth/callback   the identity provider sends the browser back here
-//	POST /auth/emergency  sign in as the emergency admin
-//	POST /auth/signout    end the browser's session
-//
-// and fm's sign-in (see tokenRoutes).
-func (s *Service) Routes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /signin", s.signInPage)
-	mux.HandleFunc("GET /auth/oidc", s.startOIDC)
-	mux.HandleFunc("GET /auth/callback", s.finishOIDC)
-	mux.HandleFunc("POST /auth/emergency", s.emergency)
-	mux.HandleFunc("POST /auth/signout", s.signOut)
-	s.tokenRoutes(mux)
-}
-
 type pageData struct {
 	Error     string
 	User      *User
@@ -106,11 +88,13 @@ func (s *Service) render(w http.ResponseWriter, r *http.Request, status int, err
 	_ = page.Execute(w, d)
 }
 
-func (s *Service) signInPage(w http.ResponseWriter, r *http.Request) {
+// SignInPage serves GET /signin: the sign-in page; shows who is signed in.
+func (s *Service) SignInPage(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, http.StatusOK, "")
 }
 
-func (s *Service) startOIDC(w http.ResponseWriter, r *http.Request) {
+// StartOIDC serves GET /auth/oidc: starts the OIDC sign-in.
+func (s *Service) StartOIDC(w http.ResponseWriter, r *http.Request) {
 	if s.oidc == nil {
 		s.render(w, r, http.StatusNotFound, "Sign-in through SSO is not set up on this hub.")
 		return
@@ -145,7 +129,8 @@ func (s *Service) startOIDC(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, s.oidc.authURL(m, s.redirectURI, p.State, p.Nonce, p.Verifier), http.StatusFound)
 }
 
-func (s *Service) finishOIDC(w http.ResponseWriter, r *http.Request) {
+// FinishOIDC serves GET /auth/callback: the identity provider sends the browser back here.
+func (s *Service) FinishOIDC(w http.ResponseWriter, r *http.Request) {
 	if s.oidc == nil {
 		http.NotFound(w, r)
 		return
@@ -203,7 +188,8 @@ func (s *Service) finishOIDC(w http.ResponseWriter, r *http.Request) {
 	s.startSession(w, r, user, "oidc", p.Next)
 }
 
-func (s *Service) emergency(w http.ResponseWriter, r *http.Request) {
+// Emergency serves POST /auth/emergency: sign-in as the emergency admin.
+func (s *Service) Emergency(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.EmergencyPassword == "" {
 		s.render(w, r, http.StatusNotFound, "The emergency admin is switched off on this hub.")
 		return
@@ -272,7 +258,8 @@ func (s *Service) startSession(w http.ResponseWriter, r *http.Request, user User
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
-func (s *Service) signOut(w http.ResponseWriter, r *http.Request) {
+// SignOut serves POST /auth/signout: ends the browser's session.
+func (s *Service) SignOut(w http.ResponseWriter, r *http.Request) {
 	if !s.sameOrigin(r) {
 		http.Error(w, "the request did not come from the hub's own pages", http.StatusForbidden)
 		return

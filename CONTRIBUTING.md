@@ -48,6 +48,10 @@ go test ./...
 CI (`.github/workflows/hub.yml`) runs them on the same three systems when `hub/` changes,
 then builds the container image and starts it with a read-only root filesystem.
 
+Read [hub/ARCHITECTURE.md](hub/ARCHITECTURE.md) before changing the hub. It covers which
+package holds what, where SQL, rules and handlers go, how errors and logs work, and the
+steps to add an endpoint. `go test ./...` checks the package import rules.
+
 ## Try the plugin locally
 
 Run `fm` straight from the checkout, with no install:

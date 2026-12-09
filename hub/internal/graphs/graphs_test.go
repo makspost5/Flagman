@@ -67,7 +67,13 @@ func newHub(t *testing.T) *hub {
 		return u, ok, nil
 	}
 	mux := http.NewServeMux()
-	New(st.DB, Config{BaseURL: base, Now: now}).Routes(mux)
+	// The same routes as internal/server/routes.go; the server's tests check that they are there.
+	svc := New(st.DB, Config{BaseURL: base, Now: now})
+	mux.HandleFunc("POST /api/v1/graphs", svc.Create)
+	mux.HandleFunc("GET /api/v1/graphs/{id}", svc.Get)
+	mux.HandleFunc("DELETE /api/v1/graphs/{id}", svc.Delete)
+	mux.HandleFunc("GET /api/v1/graphs/{id}/snapshot", svc.GetSnapshot)
+	mux.HandleFunc("PUT /api/v1/graphs/{id}/snapshot", svc.PutSnapshot)
 	h.h = authn.Middleware(mux)
 	return h
 }
@@ -478,7 +484,7 @@ func TestOwnerSyncedAt(t *testing.T) {
 		t.Fatal("moved by someone else or by the web")
 	}
 	got := get(bearer(ivan)).OwnerSyncedAt
-	if got == nil || *got != stamp(h.clock) {
+	if got == nil || *got != store.Stamp(h.clock) {
 		t.Fatalf("owner's fm: %v", got)
 	}
 	h.clock = h.clock.Add(time.Second)

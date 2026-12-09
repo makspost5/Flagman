@@ -46,39 +46,50 @@ const (
 const csp = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
 	"connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 
-// New returns the hub's HTTP handler.
+// New returns the hub's HTTP handler: the routes of routes.go behind the middleware that
+// every request goes through.
 func New(o Options) http.Handler {
+	return securityHeaders(logRequests(o.Log, o.Auth.Middleware(newMux(o))))
+}
+
+func newMux(o Options) *http.ServeMux {
 	mux := http.NewServeMux()
+	addRoutes(mux, o)
+	return mux
+}
 
-	// Liveness: the process serves HTTP. Never touches the database, so a slow disk does
-	// not get the container restarted.
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+// handleHealthz is liveness: the process serves HTTP. It never touches the database, so a
+// slow disk does not get the container restarted.
+func handleHealthz() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		writeText(w, http.StatusOK, "ok\n")
-	})
+	}
+}
 
-	// Readiness: the hub can do its work, i.e. the database answers.
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+// handleReadyz is readiness: the hub can do its work, i.e. the database answers.
+func handleReadyz(log *slog.Logger, db Pinger) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
-		if err := o.DB.Ping(ctx); err != nil {
-			o.Log.Warn("readiness check failed", "err", err)
+		if err := db.Ping(ctx); err != nil {
+			log.Warn("readiness check failed", "err", err)
 			writeText(w, http.StatusServiceUnavailable, "database unavailable\n")
 			return
 		}
 		writeText(w, http.StatusOK, "ok\n")
-	})
-
-	mux.HandleFunc("GET /version", func(w http.ResponseWriter, r *http.Request) {
-		writeText(w, http.StatusOK, o.Version+"\n")
-	})
-
-	o.Auth.Routes(mux)
-	if o.Graphs != nil {
-		o.Graphs.Routes(mux)
 	}
+}
 
-	mux.HandleFunc("GET /api/v1/info", func(w http.ResponseWriter, r *http.Request) {
-		base := o.BaseURL
+func handleVersion(version string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		writeText(w, http.StatusOK, version+"\n")
+	}
+}
+
+// handleInfo tells fm what this hub speaks and its limits (protocol "GET /api/v1/info").
+func handleInfo(version, baseURL string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		base := baseURL
 		if base == "" {
 			scheme := "http"
 			if r.TLS != nil {
@@ -88,7 +99,7 @@ func New(o Options) http.Handler {
 		}
 		api.JSON(w, http.StatusOK, info{
 			API:        API,
-			HubVersion: o.Version,
+			HubVersion: version,
 			BaseURL:    base,
 			Features:   []string{},
 			Limits: limits{
@@ -98,9 +109,12 @@ func New(o Options) http.Handler {
 				EntriesPage:    entriesPage,
 			},
 		})
-	})
+	}
+}
 
-	mux.HandleFunc("GET /api/v1/me", func(w http.ResponseWriter, r *http.Request) {
+// handleMe is the signed-in person.
+func handleMe() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		id := auth.FromContext(r.Context())
 		if !id.SignedIn() {
 			api.Unauthorized(w)
@@ -109,18 +123,20 @@ func New(o Options) http.Handler {
 		api.JSON(w, http.StatusOK, me{
 			ID: id.User.ID, Login: id.User.Login, Name: nullString(id.User.Name), Role: string(id.User.Role),
 		})
-	})
-	static := http.FileServerFS(noListing{o.Web})
-	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-		// Under /api/ a missing endpoint is a JSON 404, not the file server's page.
+	}
+}
+
+// handleStatic serves the web assets; under /api/ a missing endpoint is a JSON 404, not the
+// file server's page.
+func handleStatic(web fs.FS) http.HandlerFunc {
+	static := http.FileServerFS(noListing{web})
+	return func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			api.Error(w, http.StatusNotFound, "not_found", "no such endpoint")
 			return
 		}
 		static.ServeHTTP(w, r)
-	})
-
-	return securityHeaders(logRequests(o.Log, o.Auth.Middleware(mux)))
+	}
 }
 
 type info struct {

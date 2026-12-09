@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/makspost5/Flagman/hub/internal/store"
 )
 
 // Lifetimes and limits of fm's sign-in (docs/hub/protocol.md, "Device flow" and "Refresh").
@@ -49,49 +51,47 @@ type deviceCode struct {
 }
 
 // newDevice starts a device sign-in and returns the device code and the user code.
-func (t *tokens) newDevice(ctx context.Context, addr, client string) (string, string, error) {
+func (t *tokens) newDevice(ctx context.Context, addr, client string) (device, user string, err error) {
 	now := t.now()
-	tx, err := t.db.BeginTx(ctx, nil)
+	err = store.InTx(ctx, t.db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM device_codes WHERE expires_at <= ?",
+			store.Stamp(now.Add(-keepExpired))); err != nil {
+			return err
+		}
+		var waiting int
+		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM device_codes WHERE state = 'pending' AND expires_at > ?",
+			store.Stamp(now)).Scan(&waiting); err != nil {
+			return err
+		}
+		if waiting >= maxPendingCode {
+			return errTooManyCodes
+		}
+		device = prefixDevice + randomToken()
+		for try := 0; ; try++ {
+			user = randomFrom(userCodeLetters, userCodeLen)
+			var one int
+			err := tx.QueryRowContext(ctx, "SELECT 1 FROM device_codes WHERE user_code = ?", user).Scan(&one)
+			if err == nil {
+				if try < 10 {
+					continue // taken; 20^8 codes make this rare
+				}
+				return errors.New("no free user code")
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			_, err = tx.ExecContext(ctx, `INSERT INTO device_codes
+				(code_hash, user_code, state, client, client_addr, interval_s, created_at, expires_at)
+				VALUES (?, ?, 'pending', ?, ?, ?, ?, ?)`,
+				hashToken(device), user, nullable(cleanClient(client)), addr, int(DeviceInterval/time.Second),
+				store.Stamp(now), store.Stamp(now.Add(DeviceCodeTTL)))
+			return err
+		}
+	})
 	if err != nil {
 		return "", "", err
 	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, "DELETE FROM device_codes WHERE expires_at <= ?",
-		stamp(now.Add(-keepExpired))); err != nil {
-		return "", "", err
-	}
-	var waiting int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM device_codes WHERE state = 'pending' AND expires_at > ?",
-		stamp(now)).Scan(&waiting); err != nil {
-		return "", "", err
-	}
-	if waiting >= maxPendingCode {
-		return "", "", errTooManyCodes
-	}
-	device := prefixDevice + randomToken()
-	for try := 0; ; try++ {
-		user := randomFrom(userCodeLetters, userCodeLen)
-		var one int
-		err := tx.QueryRowContext(ctx, "SELECT 1 FROM device_codes WHERE user_code = ?", user).Scan(&one)
-		if err == nil {
-			if try < 10 {
-				continue // taken; 20^8 codes make this rare
-			}
-			return "", "", errors.New("no free user code")
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return "", "", err
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO device_codes
-			(code_hash, user_code, state, client, client_addr, interval_s, created_at, expires_at)
-			VALUES (?, ?, 'pending', ?, ?, ?, ?, ?)`,
-			hashToken(device), user, nullable(cleanClient(client)), addr, int(DeviceInterval/time.Second),
-			stamp(now), stamp(now.Add(DeviceCodeTTL)))
-		if err != nil {
-			return "", "", err
-		}
-		return device, user, tx.Commit()
-	}
+	return device, user, nil
 }
 
 // pendingDevice finds a device sign-in that waits for its person.
@@ -101,7 +101,7 @@ func (t *tokens) pendingDevice(ctx context.Context, userCode string) (deviceCode
 	var created, expires string
 	err := t.db.QueryRowContext(ctx, `SELECT user_code, client, client_addr, created_at, expires_at
 		FROM device_codes WHERE user_code = ? AND state = 'pending' AND expires_at > ?`,
-		userCode, stamp(t.now())).Scan(&d.UserCode, &client, &d.ClientAddr, &created, &expires)
+		userCode, store.Stamp(t.now())).Scan(&d.UserCode, &client, &d.ClientAddr, &created, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return deviceCode{}, false, nil
 	}
@@ -109,8 +109,8 @@ func (t *tokens) pendingDevice(ctx context.Context, userCode string) (deviceCode
 		return deviceCode{}, false, err
 	}
 	d.Client = client.String
-	d.CreatedAt, _ = time.Parse(timeLayout, created)
-	d.ExpiresAt, _ = time.Parse(timeLayout, expires)
+	d.CreatedAt = store.ParseStamp(created)
+	d.ExpiresAt = store.ParseStamp(expires)
 	return d, true, nil
 }
 
@@ -122,7 +122,7 @@ func (t *tokens) decideDevice(ctx context.Context, userCode, userID string, appr
 		state, user = "approved", userID
 	}
 	res, err := t.db.ExecContext(ctx, `UPDATE device_codes SET state = ?, user_id = ?
-		WHERE user_code = ? AND state = 'pending' AND expires_at > ?`, state, user, userCode, stamp(t.now()))
+		WHERE user_code = ? AND state = 'pending' AND expires_at > ?`, state, user, userCode, store.Stamp(t.now()))
 	if err != nil {
 		return false, err
 	}
@@ -151,7 +151,7 @@ const (
 
 // poll answers a client polling with its device code. On approval it issues the tokens and
 // marks the code used in the same transaction, so a code gives tokens once.
-func (t *tokens) poll(ctx context.Context, device string) (tokenGrant, pollResult, error) {
+func (t *tokens) poll(ctx context.Context, device string) (g tokenGrant, res pollResult, err error) {
 	if !strings.HasPrefix(device, prefixDevice) {
 		return tokenGrant{}, pollInvalid, nil
 	}
@@ -164,15 +164,28 @@ func (t *tokens) poll(ctx context.Context, device string) (tokenGrant, pollResul
 		return tokenGrant{}, pollInvalid, nil
 	}
 	now := t.now()
-	tx, err := t.db.BeginTx(ctx, nil)
+	err = store.InTx(ctx, t.db, func(tx *sql.Tx) error {
+		g, res, err = t.pollTx(ctx, tx, device, now)
+		return err
+	})
+	if errors.Is(err, errUserGone) {
+		return tokenGrant{}, pollInvalid, nil
+	}
 	if err != nil {
 		return tokenGrant{}, "", err
 	}
-	defer tx.Rollback()
+	return g, res, nil
+}
+
+// errUserGone: the person who approved a device code no longer exists.
+var errUserGone = errors.New("user gone")
+
+// pollTx is poll inside its transaction.
+func (t *tokens) pollTx(ctx context.Context, tx *sql.Tx, device string, now time.Time) (tokenGrant, pollResult, error) {
 	var state, expires, created, addr string
 	var userID, lastPoll, client sql.NullString
 	var interval int
-	err = tx.QueryRowContext(ctx, `SELECT state, user_id, interval_s, created_at, expires_at, last_poll_at,
+	err := tx.QueryRowContext(ctx, `SELECT state, user_id, interval_s, created_at, expires_at, last_poll_at,
 		client, client_addr FROM device_codes WHERE code_hash = ?`, hashToken(device)).
 		Scan(&state, &userID, &interval, &created, &expires, &lastPoll, &client, &addr)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -184,30 +197,27 @@ func (t *tokens) poll(ctx context.Context, device string) (tokenGrant, pollResul
 	if state == "used" {
 		return tokenGrant{}, pollInvalid, nil
 	}
-	if stamp(now) >= expires {
+	if store.Stamp(now) >= expires {
 		return tokenGrant{}, pollExpired, nil
 	}
 	if lastPoll.Valid {
-		last, _ := time.Parse(timeLayout, lastPoll.String)
+		last := store.ParseStamp(lastPoll.String)
 		if now.Sub(last) < time.Duration(interval)*time.Second-pollTolerance {
 			// RFC 8628 3.5: the client adds 5 seconds for the rest of the flow; so does the hub.
 			_, err := tx.ExecContext(ctx, "UPDATE device_codes SET interval_s = interval_s + ?, last_poll_at = ? WHERE code_hash = ?",
-				int(slowDownStep/time.Second), stamp(now), hashToken(device))
-			if err != nil {
-				return tokenGrant{}, "", err
-			}
-			return tokenGrant{}, pollSlowDown, tx.Commit()
+				int(slowDownStep/time.Second), store.Stamp(now), hashToken(device))
+			return tokenGrant{}, pollSlowDown, err
 		}
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE device_codes SET last_poll_at = ? WHERE code_hash = ?",
-		stamp(now), hashToken(device)); err != nil {
+		store.Stamp(now), hashToken(device)); err != nil {
 		return tokenGrant{}, "", err
 	}
 	switch state {
 	case "pending":
-		return tokenGrant{}, pollPending, tx.Commit()
+		return tokenGrant{}, pollPending, nil
 	case "denied":
-		return tokenGrant{}, pollDenied, tx.Commit()
+		return tokenGrant{}, pollDenied, nil
 	}
 	// approved
 	user, ok, err := userByID(ctx, tx, userID.String)
@@ -215,7 +225,7 @@ func (t *tokens) poll(ctx context.Context, device string) (tokenGrant, pollResul
 		return tokenGrant{}, "", err
 	}
 	if !ok {
-		return tokenGrant{}, pollInvalid, nil
+		return tokenGrant{}, "", errUserGone // rolls back last_poll_at too
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE device_codes SET state = 'used' WHERE code_hash = ?", hashToken(device)); err != nil {
 		return tokenGrant{}, "", err
@@ -227,19 +237,19 @@ func (t *tokens) poll(ctx context.Context, device string) (tokenGrant, pollResul
 	_, err = tx.ExecContext(ctx, `INSERT INTO refresh_tokens
 		(id, token_hash, user_id, client, client_addr, created_at, last_used_at, expires_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, g.RefreshID, hashToken(g.Refresh), user.ID, client, addr,
-		stamp(now), stamp(now), stamp(now.Add(RefreshTokenTTL)))
+		store.Stamp(now), store.Stamp(now), store.Stamp(now.Add(RefreshTokenTTL)))
 	if err != nil {
 		return tokenGrant{}, "", err
 	}
 	if g.Access, err = t.newAccess(ctx, tx, g.RefreshID, now); err != nil {
 		return tokenGrant{}, "", err
 	}
-	return g, "", tx.Commit()
+	return g, "", nil
 }
 
 // refresh gives a new access token for a live refresh token. false: the refresh token is
 // unknown, revoked, expired or idle too long (invalid_grant).
-func (t *tokens) refresh(ctx context.Context, refresh string) (tokenGrant, bool, error) {
+func (t *tokens) refresh(ctx context.Context, refresh string) (g tokenGrant, ok bool, err error) {
 	if !strings.HasPrefix(refresh, prefixRefresh) {
 		return tokenGrant{}, false, nil
 	}
@@ -247,37 +257,35 @@ func (t *tokens) refresh(ctx context.Context, refresh string) (tokenGrant, bool,
 		return tokenGrant{}, false, err
 	}
 	now := t.now()
-	tx, err := t.db.BeginTx(ctx, nil)
-	if err != nil {
-		return tokenGrant{}, false, err
-	}
-	defer tx.Rollback()
-	var g tokenGrant
-	var userID string
-	err = tx.QueryRowContext(ctx, `SELECT r.id, r.user_id FROM refresh_tokens r JOIN users u ON u.id = r.user_id
-		WHERE r.token_hash = ? AND r.expires_at > ? AND r.last_used_at > ? AND u.issuer <> ?`,
-		hashToken(refresh), stamp(now), stamp(now.Add(-RefreshIdleTTL)), issuerLocal).Scan(&g.RefreshID, &userID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return tokenGrant{}, false, nil
-	}
-	if err != nil {
-		return tokenGrant{}, false, err
-	}
-	user, ok, err := userByID(ctx, tx, userID)
+	err = store.InTx(ctx, t.db, func(tx *sql.Tx) error {
+		var userID string
+		err := tx.QueryRowContext(ctx, `SELECT r.id, r.user_id FROM refresh_tokens r JOIN users u ON u.id = r.user_id
+			WHERE r.token_hash = ? AND r.expires_at > ? AND r.last_used_at > ? AND u.issuer <> ?`,
+			hashToken(refresh), store.Stamp(now), store.Stamp(now.Add(-RefreshIdleTTL)), issuerLocal).
+			Scan(&g.RefreshID, &userID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if g.User, ok, err = userByID(ctx, tx, userID); err != nil || !ok {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE refresh_tokens SET last_used_at = ? WHERE id = ?",
+			store.Stamp(now), g.RefreshID); err != nil {
+			return err
+		}
+		if err := t.sweep(ctx, tx, now); err != nil {
+			return err
+		}
+		g.Access, err = t.newAccess(ctx, tx, g.RefreshID, now)
+		return err
+	})
 	if err != nil || !ok {
 		return tokenGrant{}, false, err
 	}
-	g.User = user
-	if _, err := tx.ExecContext(ctx, "UPDATE refresh_tokens SET last_used_at = ? WHERE id = ?", stamp(now), g.RefreshID); err != nil {
-		return tokenGrant{}, false, err
-	}
-	if err := t.sweep(ctx, tx, now); err != nil {
-		return tokenGrant{}, false, err
-	}
-	if g.Access, err = t.newAccess(ctx, tx, g.RefreshID, now); err != nil {
-		return tokenGrant{}, false, err
-	}
-	return g, true, tx.Commit()
+	return g, true, nil
 }
 
 // exists runs a lookup by the hash of secret outside any transaction.
@@ -293,18 +301,18 @@ func (t *tokens) exists(ctx context.Context, query, secret string) (bool, error)
 func (t *tokens) newAccess(ctx context.Context, tx *sql.Tx, refreshID string, now time.Time) (string, error) {
 	access := prefixAccess + randomToken()
 	_, err := tx.ExecContext(ctx, "INSERT INTO access_tokens (token_hash, refresh_id, expires_at) VALUES (?, ?, ?)",
-		hashToken(access), refreshID, stamp(now.Add(AccessTokenTTL)))
+		hashToken(access), refreshID, store.Stamp(now.Add(AccessTokenTTL)))
 	return access, err
 }
 
 // sweep drops expired tokens. Tokens are few; doing it when new ones are issued keeps the
 // tables small without a timer.
 func (t *tokens) sweep(ctx context.Context, tx *sql.Tx, now time.Time) error {
-	if _, err := tx.ExecContext(ctx, "DELETE FROM access_tokens WHERE expires_at <= ?", stamp(now)); err != nil {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM access_tokens WHERE expires_at <= ?", store.Stamp(now)); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, "DELETE FROM refresh_tokens WHERE expires_at <= ? OR last_used_at <= ?",
-		stamp(now), stamp(now.Add(-RefreshIdleTTL)))
+		store.Stamp(now), store.Stamp(now.Add(-RefreshIdleTTL)))
 	return err
 }
 
@@ -319,7 +327,7 @@ func (t *tokens) accessUser(ctx context.Context, access string) (User, bool, err
 	err := t.db.QueryRowContext(ctx, `SELECT u.id, u.login, u.name, u.role
 		FROM access_tokens a JOIN refresh_tokens r ON r.id = a.refresh_id JOIN users u ON u.id = r.user_id
 		WHERE a.token_hash = ? AND a.expires_at > ? AND r.expires_at > ? AND r.last_used_at > ? AND u.issuer <> ?`,
-		hashToken(access), stamp(now), stamp(now), stamp(now.Add(-RefreshIdleTTL)), issuerLocal).
+		hashToken(access), store.Stamp(now), store.Stamp(now), store.Stamp(now.Add(-RefreshIdleTTL)), issuerLocal).
 		Scan(&user.ID, &user.Login, &name, &user.Role)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, false, nil
@@ -391,7 +399,7 @@ func (t *tokens) list(ctx context.Context, userID string) ([]tokenInfo, error) {
 	now := t.now()
 	rows, err := t.db.QueryContext(ctx, `SELECT id, client, client_addr, created_at, last_used_at, expires_at
 		FROM refresh_tokens WHERE user_id = ? AND expires_at > ? AND last_used_at > ?
-		ORDER BY created_at DESC, id`, userID, stamp(now), stamp(now.Add(-RefreshIdleTTL)))
+		ORDER BY created_at DESC, id`, userID, store.Stamp(now), store.Stamp(now.Add(-RefreshIdleTTL)))
 	if err != nil {
 		return nil, err
 	}
@@ -405,9 +413,9 @@ func (t *tokens) list(ctx context.Context, userID string) ([]tokenInfo, error) {
 			return nil, err
 		}
 		ti.Client = client.String
-		ti.CreatedAt, _ = time.Parse(timeLayout, created)
-		ti.LastUsedAt, _ = time.Parse(timeLayout, used)
-		ti.ExpiresAt, _ = time.Parse(timeLayout, expires)
+		ti.CreatedAt = store.ParseStamp(created)
+		ti.LastUsedAt = store.ParseStamp(used)
+		ti.ExpiresAt = store.ParseStamp(expires)
 		if idle := ti.LastUsedAt.Add(RefreshIdleTTL); idle.Before(ti.ExpiresAt) {
 			ti.ExpiresAt = idle
 		}
@@ -427,7 +435,7 @@ func (t *tokens) holders(ctx context.Context) ([]holder, error) {
 	rows, err := t.db.QueryContext(ctx, `SELECT u.id, u.login, u.name, u.role, count(*)
 		FROM refresh_tokens r JOIN users u ON u.id = r.user_id
 		WHERE r.expires_at > ? AND r.last_used_at > ?
-		GROUP BY u.id ORDER BY u.login`, stamp(now), stamp(now.Add(-RefreshIdleTTL)))
+		GROUP BY u.id ORDER BY u.login`, store.Stamp(now), store.Stamp(now.Add(-RefreshIdleTTL)))
 	if err != nil {
 		return nil, err
 	}
@@ -445,11 +453,7 @@ func (t *tokens) holders(ctx context.Context) ([]holder, error) {
 	return out, rows.Err()
 }
 
-type querier interface {
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-}
-
-func userByID(ctx context.Context, q querier, id string) (User, bool, error) {
+func userByID(ctx context.Context, q store.Queryer, id string) (User, bool, error) {
 	var user User
 	var name sql.NullString
 	err := q.QueryRowContext(ctx, "SELECT id, login, name, role FROM users WHERE id = ?", id).

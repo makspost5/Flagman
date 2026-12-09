@@ -13,6 +13,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/makspost5/Flagman/hub/internal/store"
 )
 
 // Role is what a person may do on the hub.
@@ -48,10 +50,6 @@ type identity struct {
 	Role            Role
 }
 
-const timeLayout = "2006-01-02T15:04:05.000Z"
-
-func stamp(t time.Time) string { return t.UTC().Format(timeLayout) }
-
 // users stores people and web sessions.
 type users struct {
 	db  *sql.DB
@@ -60,42 +58,35 @@ type users struct {
 
 // upsert finds the person by issuer and subject or adds them. Name and role are updated;
 // the login stays as it was first given.
-func (u *users) upsert(ctx context.Context, id identity) (User, error) {
-	now := stamp(u.now())
-	tx, err := u.db.BeginTx(ctx, nil)
+func (u *users) upsert(ctx context.Context, id identity) (user User, err error) {
+	now := store.Stamp(u.now())
+	err = store.InTx(ctx, u.db, func(tx *sql.Tx) error {
+		var name sql.NullString
+		err := tx.QueryRowContext(ctx, "SELECT id, login, name, role FROM users WHERE issuer = ? AND subject = ?",
+			id.Issuer, id.Subject).Scan(&user.ID, &user.Login, &name, &user.Role)
+		switch {
+		case err == nil:
+			_, err = tx.ExecContext(ctx, "UPDATE users SET name = ?, role = ?, last_seen_at = ? WHERE id = ?",
+				nullable(id.Name), string(id.Role), now, user.ID)
+			return err
+		case errors.Is(err, sql.ErrNoRows):
+			user.ID = "u_" + randomID(10)
+			if user.Login, err = freeLogin(ctx, tx, id.Login); err != nil {
+				return err
+			}
+			_, err = tx.ExecContext(ctx, `INSERT INTO users (id, issuer, subject, login, name, role, created_at, last_seen_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, user.ID, id.Issuer, id.Subject, user.Login, nullable(id.Name),
+				string(id.Role), now, now)
+			return err
+		default:
+			return err
+		}
+	})
 	if err != nil {
 		return User{}, err
 	}
-	defer tx.Rollback()
-
-	var user User
-	var name sql.NullString
-	err = tx.QueryRowContext(ctx, "SELECT id, login, name, role FROM users WHERE issuer = ? AND subject = ?",
-		id.Issuer, id.Subject).Scan(&user.ID, &user.Login, &name, &user.Role)
-	switch {
-	case err == nil:
-		_, err = tx.ExecContext(ctx, "UPDATE users SET name = ?, role = ?, last_seen_at = ? WHERE id = ?",
-			nullable(id.Name), string(id.Role), now, user.ID)
-		if err != nil {
-			return User{}, err
-		}
-	case errors.Is(err, sql.ErrNoRows):
-		user.ID = "u_" + randomID(10)
-		user.Login, err = freeLogin(ctx, tx, id.Login)
-		if err != nil {
-			return User{}, err
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO users (id, issuer, subject, login, name, role, created_at, last_seen_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, user.ID, id.Issuer, id.Subject, user.Login, nullable(id.Name),
-			string(id.Role), now, now)
-		if err != nil {
-			return User{}, err
-		}
-	default:
-		return User{}, err
-	}
 	user.Name, user.Role = id.Name, id.Role
-	return user, tx.Commit()
+	return user, nil
 }
 
 // freeLogin returns want, or want2, want3... whichever is not taken. The transaction holds
@@ -131,12 +122,12 @@ func (u *users) newSession(ctx context.Context, userID string, ttl time.Duration
 	token := randomToken()
 	now := u.now()
 	// Sessions are few; dropping the expired ones here keeps the table small without a timer.
-	if _, err := u.db.ExecContext(ctx, "DELETE FROM web_sessions WHERE expires_at <= ?", stamp(now)); err != nil {
+	if _, err := u.db.ExecContext(ctx, "DELETE FROM web_sessions WHERE expires_at <= ?", store.Stamp(now)); err != nil {
 		return "", err
 	}
 	_, err := u.db.ExecContext(ctx,
 		"INSERT INTO web_sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
-		hashToken(token), userID, stamp(now), stamp(now.Add(ttl)))
+		hashToken(token), userID, store.Stamp(now), store.Stamp(now.Add(ttl)))
 	return token, err
 }
 
@@ -147,7 +138,7 @@ func (u *users) session(ctx context.Context, token string) (User, string, bool, 
 	var issuer string
 	err := u.db.QueryRowContext(ctx, `SELECT u.id, u.login, u.name, u.role, u.issuer
 		FROM web_sessions s JOIN users u ON u.id = s.user_id
-		WHERE s.token_hash = ? AND s.expires_at > ?`, hashToken(token), stamp(u.now())).
+		WHERE s.token_hash = ? AND s.expires_at > ?`, hashToken(token), store.Stamp(u.now())).
 		Scan(&user.ID, &user.Login, &name, &user.Role, &issuer)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, "", false, nil
@@ -264,4 +255,12 @@ func clipRunes(s string, n int) string {
 		return s
 	}
 	return string([]rune(s)[:n])
+}
+
+// isLocal reports whether the person is the emergency admin, who cannot sign fm in: its
+// sessions end when the hub restarts, and a token would outlive them.
+func (u *users) isLocal(ctx context.Context, userID string) (bool, error) {
+	var issuer string
+	err := u.db.QueryRowContext(ctx, "SELECT issuer FROM users WHERE id = ?", userID).Scan(&issuer)
+	return issuer == issuerLocal, err
 }

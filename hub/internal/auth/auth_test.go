@@ -254,7 +254,16 @@ func newHubOn(t *testing.T, st *store.Store, idp *fakeIdP, mod func(*Config)) *h
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	svc.Routes(mux)
+	// The auth routes of internal/server/routes.go; the server's tests check that they are there.
+	for pattern, h := range map[string]http.HandlerFunc{
+		"GET /signin": svc.SignInPage, "GET /auth/oidc": svc.StartOIDC, "GET /auth/callback": svc.FinishOIDC,
+		"POST /auth/emergency": svc.Emergency, "POST /auth/signout": svc.SignOut,
+		"POST /api/v1/device/code": svc.DeviceCode, "POST /api/v1/token": svc.Token, "POST /api/v1/token/revoke": svc.Revoke,
+		"GET /device": svc.DevicePage, "POST /device": svc.DeviceForm, "GET /tokens": svc.TokensPage,
+		"POST /tokens/revoke": svc.TokensRevoke, "POST /tokens/revoke-user": svc.TokensRevokeUser,
+	} {
+		mux.HandleFunc(pattern, h)
+	}
 	mux.HandleFunc("/whoami", func(w http.ResponseWriter, r *http.Request) {
 		id := FromContext(r.Context())
 		json.NewEncoder(w).Encode(map[string]any{

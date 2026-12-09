@@ -71,6 +71,11 @@ All notable changes to Flagman are listed here. The format follows
 
 ### Changed
 
+- Hub code layout (#85), with no change to what the hub does:
+  - `hub/ARCHITECTURE.md` describes the packages and which may import which; a test checks the rules.
+  - Each feature keeps its handlers, its rules and its SQL in separate files.
+  - All routes are in `internal/server/routes.go`.
+  - Transactions go through one helper.
 - CI actions and the hub's base images are pinned by digest, with Dependabot proposing
   updates (#71); the hub CI runs `govulncheck` on every change and weekly.
 
