@@ -39,6 +39,14 @@ All notable changes to Flagman are listed here. The format follows
   and refuses a snapshot that looks like it holds a secret, naming the field. When the hub
   holds a version this machine did not send, `fm show` says so and nothing is sent until
   `fm hub publish TASK --overwrite`.
+- Journal pull (#66): the background sync also pulls what people wrote on the hub into
+  `~/.flagman/state/<graph>/inbox.jsonl`. A web answer to the current question of a
+  `wait-me` item moves it to `doing` in the local graph. `fm TASK show ID...` prints the items
+  with their entries and authors, other people's text framed as data, not instructions, and
+  stripped of control characters; `fm TASK show` adds the last entries. With the hub on, the
+  prompt hook starts that sync and tells each session in one line about new answers,
+  comments and blockers from others on its items (items without a session: every session),
+  never their text.
 
 ### Changed
 

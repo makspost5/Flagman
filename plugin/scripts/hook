@@ -90,10 +90,23 @@ case "$1" in
             _fm_sid="${BASH_REMATCH[1]//[^A-Za-z0-9_.-]/_}"
             _fm_sid="${_fm_sid:0:80}"
         fi
-        [ "$_fm_full" = 1 ] && cat >/dev/null 2>&1
         _fm_dir="${CLAUDE_PLUGIN_DATA:-$HOME/.flagman}"
         _fm_m=("$_fm_dir"/reminded-"$_fm_sid"-*)
         [ -e "${_fm_m[0]}" ] && rm -f "${_fm_m[@]}" 2>/dev/null
+        # the team hub is on (fm hub login wrote its config): Python starts a sync that pulls
+        # the journal and tells the session what earlier syncs brought. Python looks in the
+        # user profile on Windows, which Git Bash's HOME may not be.
+        if [ -f "$HOME/.flagman/config.json" ] || \
+                { [ -n "${USERPROFILE:-}" ] && [ -f "$USERPROFILE/.flagman/config.json" ]; }; then
+            _fm_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+            _fm_py=$( source "$_fm_here/pick-python.sh" 2>/dev/null; printf '%s' "${PY[*]}" )
+            read -r -a _fm_pya <<< "$_fm_py"
+            if [ "${#_fm_pya[@]}" -gt 0 ]; then
+                { printf '%s' "$_fm_input"; cat; } | "${_fm_pya[@]}" "$_fm_here/hook.py" prompt
+                exit 0
+            fi
+        fi
+        [ "$_fm_full" = 1 ] && cat >/dev/null 2>&1
         exit 0
         ;;
 esac

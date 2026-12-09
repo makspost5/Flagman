@@ -4,8 +4,11 @@
   stored body of a publish the hub has not answered yet (`create`).
 - state/<graph id>/cursor.json: the hub's `rev` of the snapshot (`base_rev` of the next PUT),
   the stored body of a PUT without an answer (`put`), the hash of the last snapshot the hub
-  took (`sent`), `wait_since`, when it last synced and what stops it (`problem`).
-- sync/want/<key>: a write asked for a sync of that folder; sync/lock: one sync at a time;
+  took (`sent`), `wait_since`, when it last synced and what stops it (`problem`), the `seq` of
+  the last journal entry pulled and when (`pulled_at`). Next to it: inbox.jsonl (pulled
+  entries) and reported-<session>.json (hubjournal).
+- sync/want/<key>: a write asked for a sync of that folder; sync/pull/<key>: the prompt hook
+  asked to pull its journal; sync/lock: one sync at a time;
   sync/backoff.json: the pause while the hub is unreachable.
 
 Nothing is written in the task folder. This module does no network and stays cheap to import:
@@ -16,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -29,6 +33,14 @@ LOCK_STALE = 180.0  # a lock not touched for this long belongs to a process that
 FM_PY = Path(__file__).resolve().parent.parent / "fm.py"
 # a stored problem that stops snapshots of the graph until the person acts
 BLOCKING = ("conflict", "refused", "gone", "owner", "key_reused", "expired")
+GRAPH_ID = re.compile(r"^[a-z0-9]{1,64}\Z")
+# names Windows will not create as folders; a graph id becomes state/<id>
+_RESERVED = re.compile(r"^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])\Z")
+
+
+def valid_id(gid) -> bool:
+    return isinstance(gid, str) and GRAPH_ID.match(gid) is not None \
+        and _RESERVED.match(gid) is None
 
 
 def sync_dir() -> Path:
@@ -98,7 +110,7 @@ def load_state(graph_id: str) -> dict:
     except hubhome.HomeError:
         data = None  # damaged: start over from the hub's answer to the next PUT
     state = {"rev": 0, "sent": None, "put": None, "problem": None, "synced_at": None,
-             "wait_since": {}}
+             "wait_since": {}, "seq": 0, "pulled_at": None}
     state.update(data or {})
     return state
 
@@ -123,26 +135,32 @@ def drop_state(graph_id: str) -> None:
 # ---------------------------------------------------------------- sync requests
 
 
-def mark(folder) -> None:
-    d = sync_dir() / "want"
+def mark(folder, kind: str = "want") -> None:
+    """Ask for a sync of the folder: "want" after a write, "pull" from the prompt hook."""
+    d = sync_dir() / kind
     hubhome._ensure_dir(private=True)
     d.mkdir(mode=0o700, parents=True, exist_ok=True)
     (d / marker_name(folder)).write_bytes(b"")
 
 
-def unmark(folder) -> None:
+def unmark(folder, kind: str = "want") -> None:
     try:
-        (sync_dir() / "want" / marker_name(folder)).unlink()
+        (sync_dir() / kind / marker_name(folder)).unlink()
     except OSError:
         pass
 
 
-def marked() -> set:
-    d = sync_dir() / "want"
+def marked(kind: str = "want") -> set:
+    d = sync_dir() / kind
     try:
         return {p.name for p in d.iterdir()}
     except OSError:
         return set()
+
+
+def requested() -> bool:
+    """A write or the prompt hook asked for a sync that has not run yet."""
+    return bool(marked() or marked("pull"))
 
 
 def after_write(folder) -> None:

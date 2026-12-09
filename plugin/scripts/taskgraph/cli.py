@@ -30,7 +30,7 @@ usage: fm [--root DIR] TASK COMMAND [ARGS]   (arguments are key=value)
   group ID [title=] [estimate=]
   session ID [name= dir= note= queue=a,b,c]
   conflict A B WHY      add;  conflict A B -   remove
-  show | check
+  show [ID...] | check    show ID: the items, with their hub journal entries
   log [n=20]              the last changes, oldest first
   open [--no-browser]     copy the page next to taskgraph.js and open it
 """
@@ -99,6 +99,20 @@ def _find_item(graph: dict, iid: str) -> dict:
         if it.get("id") == iid:
             return it
     raise GraphError("unknown item '%s'" % iid)
+
+
+def _item_lines(graph: dict, it: dict) -> list[str]:
+    """`fm show ID`: the item as the owner wrote it."""
+    stages = graph.get("stages") or []
+    st = it.get("stage", -1)
+    stage = stages[st] if isinstance(st, int) and 0 <= st < len(stages) else "-"
+    lines = ["%s - %s (%s/%s%s)" % (it.get("id"), it.get("title"), stage, it.get("status"),
+                                    ", session %s" % it["session"] if it.get("session") else "")]
+    if it.get("status") == "wait-me" and it.get("wait"):
+        lines.append("  waits on the user: %s" % it["wait"])
+    if it.get("summary"):
+        lines.append("  summary: %s" % it["summary"])
+    return lines
 
 
 def _last(graph: dict) -> int:
@@ -496,11 +510,18 @@ def _run(argv: list[str], cwd: str, out, err) -> int:
     if command == "open":
         return _cmd_open(folder, rest, out)
     if command == "show":
-        _parse_args(rest, set(), max_pos=0, cmd="show")
-        lines = model.summary_lines(store.load(folder))
+        ids, _ = _parse_args(rest, set(), cmd="show")
+        graph = store.load(folder)
+        if ids:
+            lines = []
+            for iid in ids:
+                lines += _item_lines(graph, _find_item(graph, iid))
+        else:
+            lines = model.summary_lines(graph)
         if store.hub_on():  # one stat while the hub is off
-            from . import hubstate
+            from . import hubjournal, hubstate
             lines += hubstate.show_lines(folder)
+            lines += hubjournal.show_lines(folder, ids or None)
         out.write("\n".join(lines) + "\n")
         return 0
     if command == "log":
