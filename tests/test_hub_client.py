@@ -18,7 +18,7 @@ from unittest import mock
 
 from tests import fakehub, helpers  # noqa: F401  (helpers puts plugin/scripts on sys.path)
 from tests.fakehub import FakeHub, FakeProxy, error, example
-from taskgraph import cli, hubcli, hubclient, hubhome, store
+from taskgraph import cli, hubcli, hubclient, hubhome
 
 TOKENS = ("fmh_at_EXAMPLEnotARealToken000000000", "fmh_rt_EXAMPLEnotARealToken000000000",
           "fmh_dc_4kQ9bT2xLwZr7NvP0sYeHc", "fmh_at_EXAMPLEnotARealToken111111111")
@@ -32,8 +32,7 @@ def run(argv):
 
 
 class HubTestCase(unittest.TestCase):
-    """A temporary home (HOME and USERPROFILE), no proxy, no SSL_CERT_FILE or FLAGMAN_HOME, a
-    fake clock."""
+    """A temporary home (HOME and USERPROFILE), no proxy, no SSL_CERT_FILE, a fake clock."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -42,7 +41,7 @@ class HubTestCase(unittest.TestCase):
         self.home = self.tmp / "home"
         self.home.mkdir()
         env = {k: v for k, v in os.environ.items()
-               if not k.lower().endswith("_proxy") and k not in ("SSL_CERT_FILE", "FLAGMAN_HOME")}
+               if not k.lower().endswith("_proxy") and k != "SSL_CERT_FILE"}
         env.update(HOME=str(self.home), USERPROFILE=str(self.home), no_proxy="*")
         patcher = mock.patch.dict(os.environ, env, clear=True)
         patcher.start()
@@ -118,26 +117,6 @@ class HubOffTests(HubTestCase):
                     "https://h:99999", "https://h/a b"):
             code, _, err = run(["hub", "login", bad])
             self.assertEqual(code, 2, bad)
-
-
-class FlagmanHomeTests(HubTestCase):
-    def test_flagman_home_moves_the_hub_files(self):
-        elsewhere = self.tmp / "elsewhere"
-        with mock.patch.dict(os.environ, FLAGMAN_HOME=str(elsewhere)):
-            self.assertFalse(store.hub_on())
-            hubhome.save_config({"hub": "https://hub.example.com"})
-            self.assertTrue(hubhome.hub_enabled())
-            self.assertTrue(store.hub_on())
-            self.assertEqual(hubhome.config_path(), elsewhere / "config.json")
-        self.assertTrue((elsewhere / "config.json").is_file())
-        self.assertFalse((self.home / ".flagman").exists())
-        self.assertFalse(store.hub_on())
-
-    def test_a_relative_flagman_home_is_ignored(self):
-        with mock.patch.dict(os.environ, FLAGMAN_HOME="rel"):
-            self.assertEqual(hubhome.flagman_dir(), self.home / ".flagman")
-            hubhome.save_config({"hub": "https://hub.example.com"})
-            self.assertTrue(store.hub_on())
 
 
 class ConfigTests(HubTestCase):

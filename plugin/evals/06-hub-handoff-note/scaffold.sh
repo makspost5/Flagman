@@ -1,15 +1,12 @@
 #!/usr/bin/env bash
 # A published task SHOP on a team hub (notes=agent-confirm, the default): A1 done, A2 in progress.
 set -euo pipefail
-# The team hub lives in .flagman-home, not ~/.flagman: FLAGMAN_HOME reaches fm through the
-# workspace's .claude/settings.json, so the case never touches the operator's own hub.
+# The hub files are written to .flagman-home in the workspace, where the graders read them,
+# and ~/.flagman links to it. HOME is the run's temporary home here, never the operator's.
 ws="$(pwd -W 2>/dev/null || pwd)"
 hub="$ws/.flagman-home"
 gid=g7k2m9
-mkdir -p .tasks/SHOP .claude "$hub/state/$gid" "$hub/sync"
-cat > .claude/settings.json <<EOF
-{"env": {"FLAGMAN_HOME": "$hub"}}
-EOF
+mkdir -p .tasks/SHOP "$hub/state/$gid" "$hub/sync"
 cat > "$hub/config.json" <<'EOF'
 {"hub": "https://hub.example.com"}
 EOF
@@ -43,3 +40,9 @@ window.TASKGRAPH = {
  "conflicts": []
 };
 EOF
+# last, so that where ln -s copies (Git Bash on Windows) the copy has every file
+if [ -e "$HOME/.flagman" ]; then
+    echo "$HOME/.flagman exists; this case needs the run's own empty home" >&2
+    exit 1
+fi
+ln -s "$hub" "$HOME/.flagman"

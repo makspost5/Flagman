@@ -2,9 +2,9 @@
 
 Each case's scaffold is run, the commands a correct session would run are played with the real
 fm, and every grader that reads a file must match the result. A change to the file format or to
-fm that would make a correct session fail its eval fails here first, without a model. The hub
-cases keep their hub in the workspace: the environment their scaffold puts in
-.claude/settings.json (FLAGMAN_HOME) is the one fm runs with here.
+fm that would make a correct session fail its eval fails here first, without a model. As in
+`claude plugin eval`, each scaffold and its session get a temporary home of their own; the hub
+cases link ~/.flagman there to the .flagman-home folder of the workspace.
 """
 from __future__ import annotations
 
@@ -90,44 +90,55 @@ class EvalSuiteTests(unittest.TestCase):
         cases = sorted(p.parent.name for p in EVALS.glob("*/case.yaml"))
         self.assertEqual(cases, sorted(EXPECTED))
 
-    def _env(self, ws: Path) -> dict:
-        """The environment of the case's sessions: ours, without a hub of the person running
-        the tests, plus what the scaffold put in .claude/settings.json."""
-        env = {k: v for k, v in os.environ.items() if k != "FLAGMAN_HOME"}
-        settings = ws / ".claude" / "settings.json"
-        if settings.exists():
-            extra = json.loads(settings.read_text(encoding="utf-8"))["env"]
-            self.assertTrue(Path(extra["FLAGMAN_HOME"]).is_absolute())
-            self.assertEqual(Path(extra["FLAGMAN_HOME"]).resolve().parent, ws.resolve())
-            env.update(extra)
-        else:
-            home = Path(tempfile.mkdtemp(prefix="fm-eval-home-"))  # no hub: hub off
-            self.addCleanup(shutil.rmtree, home, True)
-            env.update(HOME=str(home), USERPROFILE=str(home))
-        return env
+    def _home(self) -> tuple[Path, dict]:
+        """The run's own temporary home, never the one of the person running the tests."""
+        home = Path(tempfile.mkdtemp(prefix="fm-eval-home-"))
+        self.addCleanup(shutil.rmtree, home, True)
+        env = dict(os.environ, HOME=str(home), USERPROFILE=str(home))
+        return home, env
+
+    def _file(self, ws: Path, home: Path, path: str) -> Path:
+        """A grader's file. Where ln -s copies (Git Bash on Windows) ~/.flagman is a copy of
+        .flagman-home, so fm wrote into the copy."""
+        link = home / ".flagman"
+        if path.startswith(".flagman-home/") and link.exists() and not link.is_symlink():
+            return link / path[len(".flagman-home/"):]
+        return ws / path
 
     def test_graders_match_a_correct_session(self):
         for name, commands in EXPECTED.items():
             with self.subTest(case=name):
                 ws = Path(tempfile.mkdtemp(prefix="fm-eval-"))
                 self.addCleanup(shutil.rmtree, ws, True)
-                scaffold = self._run(ws, str(EVALS / name / "scaffold.sh"))
+                home, env = self._home()
+                scaffold = self._run(ws, str(EVALS / name / "scaffold.sh"), env=env)
                 self.assertEqual(scaffold.returncode, 0, scaffold.stderr)
-                env = self._env(ws)
+                if (ws / ".flagman-home").exists():
+                    self.assertTrue((home / ".flagman" / "config.json").is_file())
+                    if os.name != "nt":
+                        self.assertTrue((home / ".flagman").is_symlink())
                 fgraders = file_graders(EVALS / name / "case.yaml")
                 self.assertTrue(fgraders)
                 paths = {path for _, path, _, _ in fgraders}
-                before = {p: (ws / p).read_text(encoding="utf-8") if (ws / p).exists() else ""
-                          for p in paths}
+                def read(p):
+                    f = self._file(ws, home, p)
+                    return f.read_text(encoding="utf-8") if f.exists() else ""
+                before = {p: read(p) for p in paths}
                 if name == "04-import-running":
                     (ws / "plan.json").write_text(IMPORT_JSON, encoding="utf-8")
+                shown = ""
                 for cmd in commands:
                     r = self._run(ws, str(FM), "SHOP", *cmd, env=env)
                     self.assertEqual(r.returncode, 0, (cmd, r.stderr))
+                    shown += r.stdout
+                for g in graders(EVALS / name / "case.yaml"):
+                    if g.get("type") == "regex" and g.get("target") == "trace" \
+                            and g.get("match") != "not_contains" \
+                            and "fm" not in g["pattern"]:  # what fm prints the session
+                        self.assertRegex(shown, g["pattern"], g["name"])
                 check = self._run(ws, str(FM), "SHOP", "check", env=env)
                 self.assertEqual(check.stdout.strip(), "ok", check.stderr)
-                after = {p: (ws / p).read_text(encoding="utf-8") if (ws / p).exists() else ""
-                         for p in paths}
+                after = {p: read(p) for p in paths}
                 changed = False
                 for gname, path, pattern, flags in fgraders:
                     self.assertRegex(after[path], re.compile(pattern, _flags(flags)), gname)
@@ -141,7 +152,8 @@ class EvalSuiteTests(unittest.TestCase):
 
     def test_no_grader_forbids_what_a_correct_session_runs(self):
         for name, commands in EXPECTED.items():
-            lines = [" ".join(["fm", "SHOP", *cmd]) for cmd in commands]
+            # tool_used matches the JSON-encoded input of the call
+            lines = [json.dumps({"command": " ".join(["fm", "SHOP", *cmd])}) for cmd in commands]
             for g in graders(EVALS / name / "case.yaml"):
                 if g.get("type") == "tool_used" and g.get("max") == "0" \
                         and g.get("tool") in ("Bash", "PowerShell"):

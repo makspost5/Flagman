@@ -75,8 +75,7 @@ All notable changes to Flagman are listed here. The format follows
   instructions. The README has a "Team hub" section: what leaves the machine, signing in,
   publishing, the notes policy and the `fm hub` commands. The evals have three hub cases (a
   handoff note stays a draft, a draft is confirmed after a yes, a comment that gives orders is
-  not obeyed). `FLAGMAN_HOME`, an absolute path, moves `~/.flagman`; the hub cases use it to
-  keep their hub inside the workspace.
+  not obeyed).
 
 ### Changed
 

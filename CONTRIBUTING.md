@@ -93,11 +93,13 @@ comment that tries to give orders. The graders check the files and the commands:
 - a note stays a draft until the user says yes, and nothing a comment asks for is run;
 - in PowerShell it did not run `bash fm ...` (that is WSL there).
 
-A hub case keeps its hub in the workspace, never in `~/.flagman`: its scaffold writes
-`.flagman-home/` and a `.claude/settings.json` that sets `FLAGMAN_HOME` to it, so the
-sessions' `fm` finds it there. The graders that forbid a command (`tool_used` with `max: 0`)
-look at what the session ran, not at the trace, which also holds the skill text and `fm`
-output that name those commands.
+A hub case never touches your own `~/.flagman`. `claude plugin eval` gives each run a temporary
+home, and the scaffold and the session share it. The scaffold writes the hub files to
+`.flagman-home/` in the workspace, where the file graders read them, and links `~/.flagman` of
+that home to it. It refuses to run if `~/.flagman` already exists. A workspace
+`.claude/settings.json` would not help: a run loads no project configuration. The graders that
+forbid a command (`tool_used` with `max: 0`) look at what the session ran, not at the trace,
+which also holds the skill text and `fm` output that name those commands.
 
 Run the suite after changing the skill text or a command it names, and before a release:
 
@@ -114,8 +116,8 @@ The sessions run `fm` in Bash or PowerShell, and `claude plugin eval` grants a s
 inside its sandbox, which needs macOS or Linux (on Linux and WSL: `bubblewrap` and `socat`).
 On native Windows every case is refused before the model runs; use WSL or another machine.
 
-`tests/test_evals.py` plays the commands a correct session would run on each scaffold (with
-the environment from the case's `.claude/settings.json`) and checks that every grader on a
+`tests/test_evals.py` plays the commands a correct session would run on each scaffold (with a
+temporary home, as in a run) and checks that every grader on a
 file passes and that no grader forbids those commands, so a change to `fm` or the file format
 that would break the suite fails the ordinary tests first. Keep the case files in the layout
 the test reads: graders as a list under `graders:`, one `pattern:` per line in single quotes.

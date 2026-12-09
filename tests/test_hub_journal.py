@@ -419,12 +419,6 @@ class NoticeTests(JournalTestCase):
         r = prompt()
         self.assertEqual((r.returncode, r.stdout), (0, b""))
         self.assertFalse(started.exists())
-        moved = self.tmp / "moved"  # FLAGMAN_HOME: the hook looks there too
-        moved.mkdir()
-        (moved / "config.json").write_text("{}", encoding="utf-8")
-        env["FLAGMAN_HOME"] = str(moved)
-        self.assertEqual(prompt().returncode, 0)
-        self.assertTrue(started.exists())
 
     def test_only_the_graphs_own_ids_and_hub_made_logins_reach_the_hook_line(self):
         self.bind("s2", "02")
