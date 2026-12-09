@@ -113,7 +113,8 @@ def _resolve(node: dict) -> dict:
 
 
 def _is_int(v) -> bool:
-    return isinstance(v, int) and not isinstance(v, bool)
+    """A JSON integer the hub takes: 64 bits (docs/hub/fixtures/README.md, int)."""
+    return isinstance(v, int) and not isinstance(v, bool) and -2 ** 63 <= v < 2 ** 63
 
 
 _TYPES = {"object": lambda v: isinstance(v, dict), "list": lambda v: isinstance(v, list),
