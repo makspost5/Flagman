@@ -239,11 +239,12 @@ class LoginTests(HubTestCase):
         self.assertFalse(leftover.exists())
 
     def test_damaged_access_token_is_dropped(self):
-        hubhome.save_credentials("https://h", None, TOKENS[1], "bad token\n", time.time() + 99)
+        hubhome.save_credentials("https://h", None, TOKENS[1], "fmh_at_X\n", time.time() + 99)
         creds = hubhome.load_credentials()
         self.assertEqual((creds["access_token"], creds["access_expires_at"]), (None, 0))
-        with self.assertRaises(hubclient.NotSignedIn):  # never reaches http.client
-            hubclient.Client("http://127.0.0.1:9").request("GET", "/", token="a\nb")
+        with self.assertRaises(hubclient.NotSignedIn) as cm:  # never reaches http.client
+            hubclient.Client("http://127.0.0.1:9").request("GET", "/", token="fmh_at_X\n")
+        self.assertIn("fm hub login", str(cm.exception))
 
     def test_login_again_without_url_uses_the_configured_hub_and_revokes_the_old_token(self):
         hub = self.hub()

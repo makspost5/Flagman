@@ -28,7 +28,7 @@ API = 1
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 # what the protocol forbids in strings, C1 controls, bidi marks, overrides and isolates:
 _UNSAFE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
-_BREAKS = re.compile("[\t\n\r]+")  # one line out, so no fake "ok:" lines
+_BREAKS = re.compile("[\t\n\r\u2028\u2029]+")  # one line out, so no fake "ok:" lines
 
 
 class HubFailure(Exception):

@@ -23,7 +23,7 @@ CONFIG_KEYS = ("hub", "notes", "ca_file")
 NOTES_POLICIES = ("manual", "agent", "agent-confirm")
 DEFAULT_NOTES = "agent-confirm"
 CREDENTIALS_VERSION = 1
-TOKEN = re.compile(r"^[\x21-\x7e]{1,1024}$")
+TOKEN = re.compile(r"^[\x21-\x7e]{1,1024}\Z")  # not $: it lets a final newline through
 _ENTROPY = b"flagman hub credentials v1"  # DPAPI optional entropy: ties blobs to this use
 
 
@@ -173,7 +173,8 @@ def load_credentials() -> dict | None:
                         % credentials_path())
     access = tokens.get("access_token")
     expires = tokens.get("access_expires_at")
-    valid = _is_token(access) and isinstance(expires, (int, float))
+    valid = _is_token(access) and isinstance(expires, (int, float)) \
+        and not isinstance(expires, bool)
     return {"hub": data.get("hub"), "user": data.get("user"),
             "refresh_token": tokens["refresh_token"],
             "access_token": access if valid else None,  # a bad one is simply refreshed
