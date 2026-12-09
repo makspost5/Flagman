@@ -573,12 +573,14 @@ class SyncTests(SyncTestCase):
         with mock.patch.object(hubprep, "_fqdn", lambda n: "box9.corp.example.com"):
             hubsync._context()
         self.assertEqual(json.loads(path.read_text(encoding="utf-8")),
-                         {"name": name, "fqdn": "box9.corp.example.com"})
-        with mock.patch.object(hubprep, "_fqdn", lambda n: "box9"):  # off the VPN
-            ctx = hubsync._context()
-        self.assertIn("box9.corp.example.com", ctx["hosts"])
-        self.assertIn("box9.corp.example.com", path.read_text(encoding="utf-8"), "kept")
-        path.write_text(json.dumps({"name": "other", "fqdn": "x.corp.example.com"}),
+                         {"name": name, "fqdns": ["box9.corp.example.com"]})
+        for dns in ("box9", "box9.local", ""):  # off the VPN, then DNS does not answer
+            with mock.patch.object(hubprep, "_fqdn", lambda n: dns):
+                ctx = hubsync._context()
+            self.assertIn("box9.corp.example.com", ctx["hosts"], dns)
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["fqdns"],
+                         ["box9.local", "box9.corp.example.com"])
+        path.write_text(json.dumps({"name": "other", "fqdns": ["x.corp.example.com"]}),
                         encoding="utf-8")
         with mock.patch.object(hubprep, "_fqdn", lambda n: ""):
             ctx = hubsync._context()
@@ -784,7 +786,7 @@ class PrepareTests(unittest.TestCase):
     def test_the_remembered_full_name_is_always_replaced(self):
         for dns in ("", "box9"):  # timed out, or failed fast with the short name
             with self.subTest(dns=dns), mock.patch.object(hubprep, "_fqdn", lambda n: dns):
-                ctx = hubprep.local_context("box9.corp.example.com")
+                ctx = hubprep.local_context(("box9.corp.example.com",))
                 self.assertIn("box9.corp.example.com", ctx["hosts"])
                 self.assertEqual(ctx["fqdn"], "")
 

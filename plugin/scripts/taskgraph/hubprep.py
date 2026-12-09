@@ -148,10 +148,10 @@ def _fqdn(name: str) -> str:
 _ASKING: dict = {}
 
 
-def local_context(known_fqdn: str = "") -> dict:
+def local_context(known: tuple = ()) -> dict:
     """This machine's home directory and host names, for step 3. May ask DNS for the full
     host name: call it from the background sync or a command a person waits for, never
-    from a graph write. `known_fqdn`: the full name from an earlier run, replaced too, so
+    from a graph write. `known`: full names from earlier runs, replaced too, so
     that a slow or failing DNS does not send the domain ("fqdn" in the result is the name
     DNS gave now, to remember)."""
     hosts = set()
@@ -161,7 +161,7 @@ def local_context(known_fqdn: str = "") -> dict:
     full = _fqdn(socket.gethostname())
     if "." not in full:  # DNS failed fast and gave the short name back: not a full name
         full = ""
-    for name in (full, known_fqdn):  # both: replacing too much only costs a word
+    for name in (full, *known):  # all: replacing too much only costs a word
         if name and not name.startswith("localhost"):
             hosts.update((name, name.split(".")[0]))
     return {"os": "windows" if os.name == "nt" else "posix", "home": str(Path.home()),

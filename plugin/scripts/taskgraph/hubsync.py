@@ -26,6 +26,7 @@ LOCK_WAIT = 30.0         # a foreground command waits this long for a running sy
 PAUSE_FIRST = 15         # seconds of the first pause while the hub is unreachable
 PAUSE_MAX = 1800
 PAUSE_SIGNED_OUT = 1800  # until the person signs in again (login clears it)
+HOST_NAMES = 5           # full host names remembered per machine
 KEY_DAYS = 7             # the hub remembers an Idempotency-Key this long
 GRAPH_ID = re.compile(r"^[a-z0-9]{1,64}\Z")
 # names Windows will not create as folders; a graph id becomes state/<id>
@@ -386,12 +387,15 @@ def _context() -> dict:
     except hubhome.HomeError:
         known = {}
     name = hubprep.socket.gethostname()
-    fallback = known.get("fqdn") if known.get("name") == name and \
-        isinstance(known.get("fqdn"), str) else ""
-    context = hubprep.local_context(fallback)
-    if context["fqdn"] and context["fqdn"] != fallback:
+    seen = known.get("fqdns") if known.get("name") == name else None
+    seen = [f for f in seen if isinstance(f, str)][:HOST_NAMES] if isinstance(seen, list) else []
+    context = hubprep.local_context(tuple(seen))
+    # every full name seen lately: off the VPN DNS may give mypc.local, which must not
+    # push out the company's name for the day DNS does not answer at all
+    if context["fqdn"] and context["fqdn"] not in seen:
         try:
-            hubstate._write(path, {"name": name, "fqdn": context["fqdn"]})
+            hubstate._write(path, {"name": name,
+                                   "fqdns": ([context["fqdn"]] + seen)[:HOST_NAMES]})
         except hubhome.HomeError:
             pass
     return context
