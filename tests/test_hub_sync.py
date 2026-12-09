@@ -580,6 +580,10 @@ class SyncTests(SyncTestCase):
             self.assertIn("box9.corp.example.com", ctx["hosts"], dns)
         self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["fqdns"],
                          ["box9.local", "box9.corp.example.com"])
+        with mock.patch.object(hubprep, "_fqdn", lambda n: "box9.corp.example.com"):
+            hubsync._context()  # seen again: first, so five other names do not push it out
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["fqdns"],
+                         ["box9.corp.example.com", "box9.local"])
         path.write_text(json.dumps({"name": "other", "fqdns": ["x.corp.example.com"]}),
                         encoding="utf-8")
         with mock.patch.object(hubprep, "_fqdn", lambda n: ""):

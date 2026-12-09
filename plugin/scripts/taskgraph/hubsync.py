@@ -392,10 +392,11 @@ def _context() -> dict:
     context = hubprep.local_context(tuple(seen))
     # every full name seen lately: off the VPN DNS may give mypc.local, which must not
     # push out the company's name for the day DNS does not answer at all
-    if context["fqdn"] and context["fqdn"] not in seen:
+    fqdn = context["fqdn"]
+    if fqdn and seen[:1] != [fqdn]:  # the one seen last goes first
         try:
-            hubstate._write(path, {"name": name,
-                                   "fqdns": ([context["fqdn"]] + seen)[:HOST_NAMES]})
+            hubstate._write(path, {"name": name, "fqdns": (
+                [fqdn] + [f for f in seen if f != fqdn])[:HOST_NAMES]})
         except hubhome.HomeError:
             pass
     return context
