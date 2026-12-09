@@ -411,8 +411,10 @@ func (s *Service) checkEmergency(remote, password string) (ok, locked bool) {
 	}
 	if len(s.failures) >= maxFailAddrs {
 		for k, ts := range s.failures {
-			if len(recent(ts)) == 0 {
+			if r := recent(ts); len(r) == 0 {
 				delete(s.failures, k)
+			} else {
+				s.failures[k] = r
 			}
 		}
 	}

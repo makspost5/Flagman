@@ -671,6 +671,10 @@ func TestIssuerMismatch(t *testing.T) {
 	if rec.Code != http.StatusBadGateway || cookie(rec, "__Host-flagman_signin") != nil {
 		t.Fatalf("metadata with another issuer: %d", rec.Code)
 	}
+	at := h.svc.oidc.metaErrAt
+	if at.IsZero() || h.do("GET", "/auth/oidc", "").Code != http.StatusBadGateway || h.svc.oidc.metaErrAt != at {
+		t.Fatal("a wrong issuer is not backed off")
+	}
 }
 
 func TestSessions(t *testing.T) {

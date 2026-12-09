@@ -93,12 +93,23 @@ func (p *provider) metadata(ctx context.Context) (*metadata, error) {
 		p.metaErr, p.metaErrAt = err, p.now()
 		return nil, err
 	}
+	if err := checkMetadata(m, p.cfg.Issuer); err != nil {
+		// A misconfigured provider is not asked again on every request either.
+		p.metaErr, p.metaErrAt = err, p.now()
+		return nil, err
+	}
 	p.metaErr = nil
+	p.meta, p.metaAt, p.keysFresh = &m, p.now(), false
+	return p.meta, nil
+}
+
+// checkMetadata checks the provider's metadata against the configured issuer.
+func checkMetadata(m metadata, issuer string) error {
 	// OpenID Connect Discovery 4.3: the issuer in the metadata must be exactly the one
 	// configured, or an attacker who controls the metadata could name another issuer.
-	if m.Issuer != p.cfg.Issuer {
-		return nil, errIdP{fmt.Sprintf("the identity provider calls itself %q, not %q; set FLAGMAN_HUB_OIDC_ISSUER "+
-			"to the issuer exactly as the provider names it", clip(m.Issuer, 200), p.cfg.Issuer)}
+	if m.Issuer != issuer {
+		return errIdP{fmt.Sprintf("the identity provider calls itself %q, not %q; set FLAGMAN_HUB_OIDC_ISSUER "+
+			"to the issuer exactly as the provider names it", clip(m.Issuer, 200), issuer)}
 	}
 	for name, v := range map[string]string{
 		"authorization_endpoint": m.AuthorizationEndpoint,
@@ -107,14 +118,13 @@ func (p *provider) metadata(ctx context.Context) (*metadata, error) {
 	} {
 		u, err := url.Parse(v)
 		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-			return nil, errIdP{"the identity provider's metadata has no valid " + name}
+			return errIdP{"the identity provider's metadata has no valid " + name}
 		}
-		if u.Scheme == "http" && !strings.HasPrefix(p.cfg.Issuer, "http://") {
-			return nil, errIdP{"the identity provider's " + name + " is not https"}
+		if u.Scheme == "http" && !strings.HasPrefix(issuer, "http://") {
+			return errIdP{"the identity provider's " + name + " is not https"}
 		}
 	}
-	p.meta, p.metaAt, p.keysFresh = &m, p.now(), false
-	return p.meta, nil
+	return nil
 }
 
 // signingKeys returns the provider's keys. reload asks for a fresh copy (a token named a key

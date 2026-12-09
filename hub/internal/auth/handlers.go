@@ -298,7 +298,7 @@ func (s *Service) clearCookie(w http.ResponseWriter, base string) {
 // safeNext keeps a return path on this hub: it must start with one slash and may not lead
 // back into the sign-in. Anything else becomes "/".
 func safeNext(next string) string {
-	if next == "" || len(next) > 2048 || next[0] != '/' || strings.HasPrefix(next, "//") ||
+	if next == "" || len(next) > 1024 || next[0] != '/' || strings.HasPrefix(next, "//") ||
 		strings.HasPrefix(next, "/\\") {
 		return "/"
 	}
