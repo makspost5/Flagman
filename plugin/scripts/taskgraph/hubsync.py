@@ -1,21 +1,21 @@
 """Publishing graphs to the team hub and keeping them up to date.
 
 `fm hub publish | link | status | unpublish | sync`. A graph write never waits for the hub:
-it marks the folder and starts `fm hub sync` in the background (hubstate.after_write). The
-sync sends each marked graph's snapshot as docs/hub/protocol.md asks: at most one PUT in
-flight per graph, its body stored before it is sent and resent as it is until the hub
-answers; a 409 stops the graph until the owner decides; an unreachable hub pauses all
-syncs for a growing time.
+it marks the folder and starts `fm hub sync` in the background (hubstate.after_write); the
+prompt hook does the same to pull the journal. The sync sends each marked graph's snapshot
+as docs/hub/protocol.md asks: at most one PUT in flight per graph, its body stored before it
+is sent and resent as it is until the hub answers; a 409 stops the graph until the owner
+decides; an unreachable hub pauses all syncs for a growing time. Then it pulls the journal
+from its cursor (hubjournal.absorb).
 """
 from __future__ import annotations
 
 import json
-import re
 import secrets
 import time
 from pathlib import Path
 
-from . import hubclient, hubhome, hubprep, hubstate, store
+from . import hubclient, hubhome, hubjournal, hubprep, hubstate, store
 from .hubclient import HubError, HubFailure, HubUnreachable, NotSignedIn
 from .hubstate import BLOCKING
 from .model import GraphError
@@ -28,15 +28,12 @@ PAUSE_MAX = 1800
 PAUSE_SIGNED_OUT = 1800  # until the person signs in again (login clears it)
 HOST_NAMES = 5           # full host names remembered per machine
 KEY_DAYS = 7             # the hub remembers an Idempotency-Key this long
-GRAPH_ID = re.compile(r"^[a-z0-9]{1,64}\Z")
-# names Windows will not create as folders; a graph id becomes state/<id>
-_RESERVED = re.compile(r"^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])\Z")
 WAIT_MAX = 86400         # a background sync waits out pauses this long at most
+PULL_LIMIT = 500         # entries per page, the most the hub gives
+PULL_PAGES = 20          # pages per sync; the rest comes with the next one
 
 
-def valid_id(gid) -> bool:
-    return isinstance(gid, str) and GRAPH_ID.match(gid) is not None \
-        and _RESERVED.match(gid) is None
+valid_id = hubstate.valid_id
 
 
 class HubUsage(Exception):
@@ -218,7 +215,54 @@ def _wait_since(value, snapshot: dict) -> dict:
 
 
 def _sync_graph(sess: hubclient.Session, entry: dict, graphs: list, context: dict) -> None:
-    """Bring one published graph up to date. Raises _Later when the hub cannot be reached."""
+    """Bring one published graph up to date: push, then pull. Raises _Later when the hub
+    cannot be reached."""
+    _push_graph(sess, entry, graphs, context)
+    if valid_id(entry.get("id")) and not entry.get("create"):
+        _pull(sess, entry, context)
+
+
+def _pull(sess: hubclient.Session, entry: dict, context: dict) -> None:
+    """Pull journal entries after the cursor into the inbox (hubjournal.absorb)."""
+    gid = entry["id"]
+    state = hubstate.load_state(gid)
+    if (state.get("problem") or {}).get("code") == "gone":
+        return
+    since = state["seq"] if _is_int(state.get("seq")) and state["seq"] > 0 else 0
+    got, failure = [], None
+    try:
+        for _ in range(PULL_PAGES):
+            _, body, _ = sess.request("GET", "/api/v1/graphs/%s/entries?since=%d&limit=%d"
+                                      % (gid, since, PULL_LIMIT))
+            page = body.get("entries") if isinstance(body, dict) else None
+            if not isinstance(page, list):
+                raise _Later("the hub sent journal entries in a form fm does not know")
+            page = [e for e in page if isinstance(e, dict) and _is_int(e.get("seq"))
+                    and e["seq"] > since]
+            got += page
+            if not page or body.get("more") is not True:
+                break
+            since = max(e["seq"] for e in page)
+    except HubUnreachable as exc:
+        failure = _later(exc)
+    except HubError as exc:
+        if _transient(exc):
+            failure = _later(exc)
+        # refused otherwise (a deleted graph too: the next snapshot finds that out and says
+        # so): the cursor stays, the next sync asks again
+    except _Later as exc:
+        failure = exc
+    user = sess.creds.get("user") if isinstance(sess.creds.get("user"), dict) else {}
+    if not failure:
+        state["pulled_at"] = time.time()
+    hubjournal.absorb(gid, state, got, entry["folder"], context, user.get("id"))
+    hubstate.save_state(gid, state)
+    if failure:
+        raise failure
+
+
+def _push_graph(sess: hubclient.Session, entry: dict, graphs: list, context: dict) -> None:
+    """Send the stored publish or PUT, then the snapshot when it changed."""
     if entry.get("create"):
         try:
             done = _send_create(sess, entry)
@@ -277,6 +321,7 @@ def run_sync(user_agent: str, rounds: int = 5, wait: bool = False) -> int:
     deadline = time.time() + WAIT_MAX
     while True:
         _run_rounds(user_agent, rounds)
+        # only writes wait out a pause; a pull comes with the next prompt anyway
         if not wait or not hubstate.marked() or not hubstate.in_backoff() \
                 or time.time() > deadline:
             return 0
@@ -309,7 +354,7 @@ def _run_rounds(user_agent: str, rounds: int) -> None:
         finally:
             lock.release()
         # a write that came after the last look found the lock taken and left it to us
-        if not hubstate.marked():
+        if not hubstate.requested():
             return
 
 
@@ -318,19 +363,21 @@ def _sync_marked(lock: hubstate.Lock, user_agent: str) -> bool:
     False when there was nothing to do or the hub is unreachable."""
     config = hubhome.load_config() or {}
     graphs = hubstate.load_registry()
-    wanted = hubstate.marked()
+    wanted, pulls = hubstate.marked(), hubstate.marked("pull")
     known = {hubstate.marker_name(g["folder"]) for g in graphs}
-    for name in wanted - known:  # unpublished meanwhile
-        try:
-            (hubstate.sync_dir() / "want" / name).unlink()
-        except OSError:
-            pass
+    for kind, names in (("want", wanted), ("pull", pulls)):
+        for name in names - known:  # unpublished meanwhile
+            try:
+                (hubstate.sync_dir() / kind / name).unlink()
+            except OSError:
+                pass
     work = [g for g in graphs if g.get("hub") == config.get("hub") and (
-        hubstate.marker_name(g["folder"]) in wanted or g.get("create")
+        hubstate.marker_name(g["folder"]) in wanted | pulls or g.get("create")
         or (valid_id(g.get("id")) and hubstate.load_state(g["id"]).get("put")))]
     for g in graphs:
         if g.get("hub") != config.get("hub"):
             hubstate.unmark(g["folder"])  # published on another hub: waits for that one
+            hubstate.unmark(g["folder"], "pull")
     if not work:
         return False
     try:
@@ -344,24 +391,33 @@ def _sync_marked(lock: hubstate.Lock, user_agent: str) -> bool:
     context = _context()
     for entry in work:
         lock.touch()
-        hubstate.unmark(entry["folder"])  # a write from now on marks it again
+        name = hubstate.marker_name(entry["folder"])
+        kinds = [k for k, names in (("want", wanted), ("pull", pulls)) if name in names] \
+            or ["want"]
+        for kind in kinds:  # a write from now on marks it again
+            hubstate.unmark(entry["folder"], kind)
         try:
             _sync_graph(sess, entry, graphs, context)
         except _Later as exc:
-            hubstate.mark(entry["folder"])
+            _mark(entry["folder"], kinds)
             _pause(str(exc), exc.pause, exc.retry_after)
             return False
         except NotSignedIn as exc:
-            hubstate.mark(entry["folder"])
+            _mark(entry["folder"], kinds)
             _pause(str(exc), PAUSE_SIGNED_OUT)
             return False
         except hubhome.HomeError:
-            hubstate.mark(entry["folder"])  # ~/.flagman itself fails: pause them all
+            _mark(entry["folder"], kinds)  # ~/.flagman itself fails: pause them all
             raise
         except Exception as exc:  # this graph only: note it and go on with the others
             _note_failure(entry, exc)
     hubstate.save_backoff(None)
     return True
+
+
+def _mark(folder, kinds: list) -> None:
+    for kind in kinds:
+        hubstate.mark(folder, kind)
 
 
 def _note_failure(entry: dict, exc: Exception) -> None:
@@ -441,7 +497,7 @@ def publish(args: list, cwd: str, root: str | None, out, err, user_agent: str) -
 def _spawn_if_marked() -> None:
     """Writes made while a foreground command held the lock found it taken: sync them now."""
     try:
-        if hubstate.marked() and not hubstate.in_backoff():
+        if hubstate.requested() and not hubstate.in_backoff():
             hubstate.spawn()
     except Exception:
         pass
@@ -499,7 +555,7 @@ def _publish(folder: Path, overwrite: bool, out, err, user_agent: str) -> int:
         hubstate.save_registry(graphs)  # stored before it is sent
     hubstate.unmark(folder)  # a write from now on marks it again
     try:
-        _sync_graph(sess, entry, graphs, context)
+        _push_graph(sess, entry, graphs, context)  # the journal comes with the next sync
     except _Later as exc:
         hubstate.mark(folder)
         raise HubFailure("%s; it is sent again with the next fm write or fm hub publish %s"
@@ -614,6 +670,7 @@ def _unpublish(folder: Path, delete: bool, out, err, user_agent: str) -> int:
     graphs.remove(entry)
     hubstate.save_registry(graphs)
     hubstate.unmark(folder)
+    hubstate.unmark(folder, "pull")
     if valid_id(gid):
         hubstate.drop_state(gid)
     if delete and valid_id(gid):
