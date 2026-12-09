@@ -31,6 +31,9 @@ usage: fm [--root DIR] TASK COMMAND [ARGS]   (arguments are key=value)
   session ID [name= dir= note= queue=a,b,c]
   conflict A B WHY      add;  conflict A B -   remove
   show [ID...] | check    show ID: the items, with their hub journal entries
+  note ID KIND TEXT       a note to the hub journal (ID - : the whole graph); KIND is
+         decision, question, answer, handoff or blocker
+  note | note confirm N... | note drop N...    drafts of notes and the notes not sent yet
   log [n=20]              the last changes, oldest first
   open [--no-browser]     copy the page next to taskgraph.js and open it
 """
@@ -424,7 +427,7 @@ _UPDATE_COMMANDS = {"import": _cmd_import, "set": _cmd_set, "add": _cmd_add,
                     "session": _cmd_session, "conflict": _cmd_conflict,
                     **{n: (lambda f, a, n=n: _shortcut(n, f, a))
                        for n in ("start", "done", "ask", "next")}}
-_COMMANDS = {"init", "show", "check", "log", "open", *_UPDATE_COMMANDS}
+_COMMANDS = {"init", "show", "check", "log", "open", "note", *_UPDATE_COMMANDS}
 
 
 PAGE_TEMPLATE = Path(__file__).resolve().parent.parent.parent / "page" / "taskgraph.html"
@@ -472,6 +475,18 @@ def _refresh_page(folder: Path) -> None:
         shutil.copyfile(PAGE_TEMPLATE, target)
     except OSError:
         pass
+
+
+def _cmd_note(folder: Path, args: list[str], out) -> int:
+    """`fm TASK note ...` (hubnotes): loads the hub modules, unlike the other graph commands."""
+    from . import hubhome, hubnotes, hubsync
+    graph = store.load(folder)
+    try:
+        return hubnotes.run(folder, graph, args, out, hubsync._context)
+    except hubnotes.NoteUsage as exc:
+        raise UsageError(str(exc), usage=False) from None
+    except hubhome.HomeError as exc:
+        raise GraphError(str(exc)) from None
 
 
 def _run(argv: list[str], cwd: str, out, err) -> int:
@@ -522,8 +537,12 @@ def _run(argv: list[str], cwd: str, out, err) -> int:
             from . import hubjournal, hubstate
             lines += hubstate.show_lines(folder)
             lines += hubjournal.show_lines(folder, ids or None)
+            from . import hubnotes
+            lines += hubnotes.show_lines(folder, ids or None)
         out.write("\n".join(lines) + "\n")
         return 0
+    if command == "note":
+        return _cmd_note(folder, rest, out)
     if command == "log":
         _, o = _parse_args(rest, {"n"}, max_pos=0, cmd="log")
         n = _one(o, "n")

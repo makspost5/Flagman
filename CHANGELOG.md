@@ -59,6 +59,15 @@ All notable changes to Flagman are listed here. The format follows
   prompt hook starts that sync and tells each session in one line about new answers,
   comments and blockers from others on its items (items without a session: every session),
   never their text.
+- `fm TASK note ID KIND TEXT` (#67): a note to the hub journal about an item (`-`: the whole
+  graph), of kind `decision`, `question`, `answer`, `handoff` or `blocker`. The text goes
+  through the same checks as a snapshot (home directory and host name replaced, a secret
+  refused) and is refused over 4096 bytes, before it is stored anywhere. With the default
+  policy `notes=agent-confirm` the note becomes a draft, printed in full, and leaves the
+  machine only after `fm TASK note confirm N` (`fm TASK note drop N` throws it away); with
+  `agent` or `manual` it goes at once. The background sync sends queued notes after the
+  snapshot, each with its `Idempotency-Key`; a note the hub refuses comes back as a draft.
+  `fm TASK note`, `fm TASK show` and `fm hub status` list the drafts and the notes not sent.
 
 ### Changed
 

@@ -5,8 +5,9 @@ it marks the folder and starts `fm hub sync` in the background (hubstate.after_w
 prompt hook does the same to pull the journal. The sync sends each marked graph's snapshot
 as docs/hub/protocol.md asks: at most one PUT in flight per graph, its body stored before it
 is sent and resent as it is until the hub answers; a 409 stops the graph until the owner
-decides; an unreachable hub pauses all syncs for a growing time. Then it pulls the journal
-from its cursor (hubjournal.absorb).
+decides; an unreachable hub pauses all syncs for a growing time. Then it sends the queued
+notes (hubnotes), each with its Idempotency-Key, and pulls the journal from its cursor
+(hubjournal.absorb).
 """
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ import secrets
 import time
 from pathlib import Path
 
-from . import hubclient, hubhome, hubjournal, hubprep, hubstate, store
+from . import hubclient, hubhome, hubjournal, hubnotes, hubprep, hubstate, store
 from .hubclient import HubError, HubFailure, HubUnreachable, NotSignedIn
 from .hubstate import BLOCKING
 from .model import GraphError
@@ -219,7 +220,40 @@ def _sync_graph(sess: hubclient.Session, entry: dict, graphs: list, context: dic
     cannot be reached."""
     _push_graph(sess, entry, graphs, context)
     if valid_id(entry.get("id")) and not entry.get("create"):
+        _send_notes(sess, entry["id"])
         _pull(sess, entry, context)
+
+
+def _send_notes(sess: hubclient.Session, gid: str) -> None:
+    """Send the queued notes, oldest first, each body exactly as stored with its key. They
+    wait while the snapshot does not go (the hub would not know a new item yet)."""
+    if hubstate.load_state(gid).get("problem"):
+        return
+    for note in hubnotes.load_outbox(gid):
+        key = note["key"]
+        at = note.get("reached_at")
+        if isinstance(at, (int, float)) and time.time() - at > KEY_DAYS * 86400:
+            hubnotes.take_back(gid, key, "got no answer for 7 days, may have reached the "
+                                         "hub; check the journal before sending it again")
+            continue
+        try:
+            sess.request("POST", "/api/v1/graphs/%s/entries" % gid,
+                         data=note["request"].encode("utf-8"),
+                         headers={"Idempotency-Key": key})
+        except HubUnreachable as exc:
+            if exc.maybe_sent:
+                hubnotes.reached(gid, key)
+            raise _later(exc) from None
+        except HubError as exc:
+            hubnotes.reached(gid, key)
+            if _transient(exc):
+                raise _later(exc) from None
+            field = hubclient.clean(exc.field, 64) if isinstance(exc.field, str) else ""
+            hubnotes.take_back(gid, key, "the hub refused it: %s%s" % (
+                hubclient.clean(exc.code, 40) if isinstance(exc.code, str) and exc.code
+                else exc.status, " at %s" % field if field else ""))
+            continue
+        hubnotes.sent(gid, key)
 
 
 def _pull(sess: hubclient.Session, entry: dict, context: dict) -> None:
@@ -373,7 +407,8 @@ def _sync_marked(lock: hubstate.Lock, user_agent: str) -> bool:
                 pass
     work = [g for g in graphs if g.get("hub") == config.get("hub") and (
         hubstate.marker_name(g["folder"]) in wanted | pulls or g.get("create")
-        or (valid_id(g.get("id")) and hubstate.load_state(g["id"]).get("put")))]
+        or (valid_id(g.get("id")) and (hubstate.load_state(g["id"]).get("put")
+                                       or hubnotes.pending(g["id"]))))]
     for g in graphs:
         if g.get("hub") != config.get("hub"):
             hubstate.unmark(g["folder"])  # published on another hub: waits for that one
@@ -634,6 +669,12 @@ def _status_lines(entry: dict, hub: str) -> list:
         state = hubstate.load_state(entry["id"])
         lines.append("  rev %s, last synced %s" % (
             state.get("rev"), (state.get("synced_at") or "never").replace("T", " ")))
+        drafts, queued = hubnotes.counts(entry["id"])
+        if drafts:
+            lines.append("  %d note draft%s, not sent until confirmed (fm %s note)"
+                         % (drafts, "s" if drafts > 1 else "", name))
+        if queued:
+            lines.append("  %d note%s waiting to be sent" % (queued, "s" if queued > 1 else ""))
         if state.get("put"):
             lines.append("  a snapshot not answered yet; it is sent again")
         elif hubstate.sync_pending(entry["folder"]):
@@ -671,8 +712,11 @@ def _unpublish(folder: Path, delete: bool, out, err, user_agent: str) -> int:
     hubstate.save_registry(graphs)
     hubstate.unmark(folder)
     hubstate.unmark(folder, "pull")
+    unsent = sum(hubnotes.counts(gid)) if valid_id(gid) else 0
     if valid_id(gid):
         hubstate.drop_state(gid)
+    if unsent:
+        _say(out, "%d note%s not sent to the hub dropped" % (unsent, "s" if unsent > 1 else ""))
     if delete and valid_id(gid):
         _say(out, "ok: %s deleted from the hub and no longer synced" % name)
     elif gid:
