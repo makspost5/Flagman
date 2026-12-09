@@ -252,27 +252,26 @@ func Version(ctx context.Context, db *sql.DB) (int, error) {
 
 // apply runs one migration. The transaction takes the write lock at BEGIN (_txlock=immediate),
 // so the version read inside it is final: if another hub got there first, skip.
-func apply(ctx context.Context, db *sql.DB, version int, body string) (bool, error) {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback()
-	var current int
-	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&current); err != nil {
-		return false, err
-	}
-	if current >= version {
-		return false, nil
-	}
-	if _, err := tx.ExecContext(ctx, body); err != nil {
-		return false, err
-	}
-	// PRAGMA does not take parameters; version is an int we produced.
-	if _, err := tx.ExecContext(ctx, "PRAGMA user_version = "+strconv.Itoa(version)); err != nil {
-		return false, err
-	}
-	return true, tx.Commit()
+func apply(ctx context.Context, db *sql.DB, version int, body string) (applied bool, err error) {
+	err = InTx(ctx, db, func(tx *sql.Tx) error {
+		var current int
+		if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&current); err != nil {
+			return err
+		}
+		if current >= version {
+			return nil
+		}
+		if _, err := tx.ExecContext(ctx, body); err != nil {
+			return err
+		}
+		// PRAGMA does not take parameters; version is an int we produced.
+		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = "+strconv.Itoa(version)); err != nil {
+			return err
+		}
+		applied = true
+		return nil
+	})
+	return applied && err == nil, err
 }
 
 func listMigrations(dir fs.FS) ([]string, error) {

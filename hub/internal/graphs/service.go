@@ -1,0 +1,153 @@
+package graphs
+
+// The snapshot channel's operations: who may do what, transactions, audit. Requests and
+// answers are http.go's business; the one HTTP notion here is the answer an Idempotency-Key
+// keeps for a repeat.
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"net/http"
+
+	"github.com/makspost5/Flagman/hub/internal/auth"
+	"github.com/makspost5/Flagman/hub/internal/store"
+)
+
+// find returns a graph for a signed-in person, and moves owner_synced_at when the owner's fm
+// (a bearer token) calls it.
+func (s *Service) find(ctx context.Context, who auth.Identity, id string) (graph, error) {
+	if !graphID.MatchString(id) {
+		return graph{}, ErrNotFound
+	}
+	g, err := loadGraph(ctx, s.db, id)
+	if err != nil {
+		return graph{}, err
+	}
+	if who.Kind == auth.Bearer && who.User.ID == g.meta.Owner.ID && syncedDue(g.meta.OwnerSyncedAt, s.now()) {
+		at := store.Stamp(s.now())
+		if err := setOwnerSynced(ctx, s.db, g.meta.ID, at); err != nil {
+			s.log.Error("owner synced", "err", err) // the request itself still works
+		} else {
+			g.meta.OwnerSyncedAt = &at
+		}
+	}
+	return g, nil
+}
+
+// publish creates a graph owned by who with its first snapshot. With an Idempotency-Key
+// (key.key not empty) a repeat gets the first answer back, in the same transaction.
+func (s *Service) publish(ctx context.Context, who auth.Identity, snap any, key idemKey, base string) (reply, error) {
+	now := s.now()
+	at := store.Stamp(now)
+	var out reply
+	var created string
+	err := store.InTx(ctx, s.db, func(tx *sql.Tx) error {
+		if key.key != "" {
+			if err := sweepReplies(ctx, tx, store.Stamp(now.Add(-idempotencyTTL))); err != nil {
+				return err
+			}
+			r, found, err := findReply(ctx, tx, key)
+			if err != nil || found {
+				out = r
+				return err
+			}
+		}
+		g := newGraph{id: newGraphID(), ownerID: who.User.ID, at: at, waits: nextWaits(nil, snap, 0)}
+		if who.Kind == auth.Bearer {
+			g.ownerSyncedAt = &at
+		}
+		if err := insertGraph(ctx, tx, g); err != nil {
+			return err
+		}
+		if err := insertSnapshot(ctx, tx, g.id, 1, canonical(snap), at); err != nil {
+			return err
+		}
+		fresh, err := loadGraph(ctx, tx, g.id)
+		if err != nil {
+			return err
+		}
+		fresh.meta.URL = base + "/g/" + g.id
+		body, err := json.Marshal(fresh.meta)
+		if err != nil {
+			return err
+		}
+		out = reply{status: http.StatusCreated, location: "/api/v1/graphs/" + g.id, body: body}
+		if key.key != "" {
+			if err := saveReply(ctx, tx, key, out, at); err != nil {
+				return err
+			}
+		}
+		created = g.id
+		return nil
+	})
+	if err == nil && created != "" {
+		s.log.Info("audit", "event", "graph_published", "graph", created, "user", who.User.ID)
+	}
+	return out, err
+}
+
+// remove deletes a graph: its owner may, and an admin on the web.
+func (s *Service) remove(ctx context.Context, who auth.Identity, g graph) error {
+	if who.User.ID != g.meta.Owner.ID && !who.Admin() {
+		return ErrNoDelete
+	}
+	if err := deleteGraph(ctx, s.db, g.meta.ID); err != nil {
+		return err
+	}
+	s.log.Info("audit", "event", "graph_deleted", "graph", g.meta.ID, "user", who.User.ID, "owner", g.meta.Owner.ID)
+	return nil
+}
+
+func (s *Service) snapshot(ctx context.Context, g graph) (string, error) {
+	return snapshotBody(ctx, s.db, g.meta.ID, g.meta.Rev)
+}
+
+type putAnswer struct {
+	Rev       int64            `json:"rev"`
+	UpdatedAt string           `json:"updated_at"`
+	Changed   bool             `json:"changed"`
+	WaitSince map[string]int64 `json:"wait_since"`
+}
+
+// put replaces the snapshot of graph id by its owner, on revision baseRev.
+func (s *Service) put(ctx context.Context, who auth.Identity, id string, baseRev int64, snap any) (putAnswer, error) {
+	sent := canonical(snap)
+	now := store.Stamp(s.now())
+	var out putAnswer
+	err := store.InTx(ctx, s.db, func(tx *sql.Tx) error {
+		// Read again under the write lock: the owner and the revision are final from here.
+		cur, err := loadGraph(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if cur.meta.Owner.ID != who.User.ID { // handed over meanwhile
+			return ErrNotOwner
+		}
+		stored, err := snapshotBody(ctx, tx, id, cur.meta.Rev)
+		if err != nil {
+			return err
+		}
+		switch decideWrite([]byte(stored), sent, cur.meta.Rev, baseRev) {
+		case writeSame:
+			out = putAnswer{Rev: cur.meta.Rev, UpdatedAt: cur.meta.UpdatedAt, WaitSince: waitSince(cur.waits)}
+			return nil
+		case writeConflict:
+			return &RevConflict{Rev: cur.meta.Rev, BaseRev: baseRev}
+		}
+		rev := cur.meta.Rev + 1
+		waits := nextWaits(cur.waits, snap, cur.meta.LastSeq)
+		if err := insertSnapshot(ctx, tx, id, rev, sent, now); err != nil {
+			return err
+		}
+		if err := pruneSnapshots(ctx, tx, id, rev); err != nil {
+			return err
+		}
+		if err := setRev(ctx, tx, id, rev, now, waits); err != nil {
+			return err
+		}
+		out = putAnswer{Rev: rev, UpdatedAt: now, Changed: true, WaitSince: waitSince(waits)}
+		return nil
+	})
+	return out, err
+}

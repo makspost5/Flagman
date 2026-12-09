@@ -29,6 +29,11 @@ func newServer(t *testing.T, db Pinger) (http.Handler, *bytes.Buffer) {
 		"assets/app.js":   {Data: []byte("// js")},
 		"docs/index.html": {Data: []byte("<!DOCTYPE html><title>docs</title>")},
 	}
+	return New(Options{Log: log, DB: db, Web: web, Version: "1.2.3", Auth: testAuth(t, log)}), &logs
+}
+
+func testAuth(t *testing.T, log *slog.Logger) *auth.Service {
+	t.Helper()
 	st, err := store.Open(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -38,7 +43,7 @@ func newServer(t *testing.T, db Pinger) (http.Handler, *bytes.Buffer) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return New(Options{Log: log, DB: db, Web: web, Version: "1.2.3", Auth: authn}), &logs
+	return authn
 }
 
 func get(h http.Handler, path string) *httptest.ResponseRecorder {
