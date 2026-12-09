@@ -8,7 +8,7 @@ with one of the templates. For a vulnerability, do not open an issue: see [SECUR
 | Path | What it is |
 |---|---|
 | `plugin/bin/fm`, `plugin/bin/fm.cmd` | The `fm` command: thin launchers for bash and for PowerShell/cmd |
-| `plugin/scripts/taskgraph/` | The Python package behind `fm` and the hook: `model.py` (rules), `store.py` (reading and writing `taskgraph.js`), `cli.py` (commands), `hook.py` (the reminder) |
+| `plugin/scripts/taskgraph/` | The Python package behind `fm` and the hook: `model.py` (rules), `store.py` (reading and writing `taskgraph.js`), `cli.py` (commands), `hook.py` (the reminder); for the team hub `hubcli.py` (`fm hub` commands), `hubclient.py` (HTTP client) and `hubhome.py` (`~/.flagman`: settings and credentials) |
 | `plugin/scripts/hook` | The hook launcher |
 | `plugin/hooks/hooks.json` | When the hook runs |
 | `plugin/skills/graph/` | The skill that tells a session how to use `fm` |
@@ -30,8 +30,12 @@ The page tests open the page in headless Edge or Chrome. Set `TASKGRAPH_BROWSER`
 browser's path to pick one. When no browser is found they are skipped; with
 `TASKGRAPH_REQUIRE_BROWSER=1` a missing browser is a failure.
 
+The hub client tests run a fake hub and proxy from the standard library
+(`tests/fakehub.py`). The TLS tests make a test CA with the `openssl` command; without it
+they are skipped, and with `TASKGRAPH_REQUIRE_OPENSSL=1` that is a failure.
+
 CI (`.github/workflows/tests.yml`) runs the same command on Ubuntu 24.04, macOS and Windows
-with Python 3.9 and 3.13, with `TASKGRAPH_REQUIRE_BROWSER=1`. A pull request needs a green
+with Python 3.9 and 3.13, with `TASKGRAPH_REQUIRE_BROWSER=1` and `TASKGRAPH_REQUIRE_OPENSSL=1`. A pull request needs a green
 matrix. Changes to Markdown files and `docs/` alone do not start CI.
 
 The team hub (`hub/`, Go 1.26 or newer) has its own tests:

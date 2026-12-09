@@ -30,6 +30,8 @@ jobs:
     env:
       # page tests fail instead of being skipped when no browser is found
       TASKGRAPH_REQUIRE_BROWSER: "1"
+      # hub client TLS tests fail instead of being skipped when openssl is missing
+      TASKGRAPH_REQUIRE_OPENSSL: "1"
       PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v5

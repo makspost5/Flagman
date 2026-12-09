@@ -8,12 +8,13 @@ import sys
 import webbrowser
 from pathlib import Path
 
-from . import model, store
+from . import hubcli, hubclient, hubhome, model, store
 from .model import GraphError
 
 USAGE = """\
 usage: fm [--root DIR] TASK COMMAND [ARGS]   (arguments are key=value)
        fm --version
+       fm hub login [URL] | hub logout | hub config [notes=POLICY] [ca_file=PATH]
   init TITLE [lang=en|ru] [due=YYYY-MM-DD] [link=LABEL|HREF]...
   import FILE.json
   start ID | done ID | ask ID QUESTION | next ID [status=]   [summary=] on each
@@ -411,13 +412,16 @@ PAGE_TEMPLATE = Path(__file__).resolve().parent.parent.parent / "page" / "taskgr
 PLUGIN_JSON = Path(__file__).resolve().parent.parent.parent / ".claude-plugin" / "plugin.json"
 
 
-def _version() -> str:
+def _plugin_version() -> str:
     """The plugin version from plugin.json, the one place a release sets it."""
     try:
-        version = json.loads(PLUGIN_JSON.read_text(encoding="utf-8"))["version"]
+        return str(json.loads(PLUGIN_JSON.read_text(encoding="utf-8"))["version"])
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise GraphError("cannot read the version from %s: %s" % (PLUGIN_JSON, exc)) from exc
-    return "flagman %s" % version
+
+
+def _version() -> str:
+    return "flagman %s" % _plugin_version()
 
 
 def _cmd_open(folder: Path, args: list[str], out) -> int:
@@ -466,6 +470,13 @@ def _run(argv: list[str], cwd: str, out, err) -> int:
     if args in (["--version"], ["version"]):
         out.write(_version() + "\n")
         return 0
+    # `fm hub COMMAND`; a task folder named "hub" still works with every graph command
+    if args[:1] == ["hub"] and (len(args) == 1 or args[1] in hubcli.COMMANDS):
+        if len(args) == 1:
+            raise UsageError("hub needs a command: %s" % ", ".join(hubcli.COMMANDS))
+        if root is not None:
+            raise UsageError("--root does not apply to hub %s" % args[1])
+        return hubcli.run(args[1:], out, err, "flagman-fm/%s" % _plugin_version())
     if len(args) < 2:
         raise UsageError("need TASK and COMMAND")
     task, command, rest = args[0], args[1], args[2:]
@@ -509,7 +520,10 @@ def main(argv: list[str], cwd: str | None = None, out=None, err=None) -> int:
     except UsageError as exc:
         err.write("error: %s\n%s" % (exc, USAGE if exc.usage else ""))
         return 2
-    except GraphError as exc:
+    except hubcli.HubUsage as exc:
+        err.write("error: %s\n" % exc)
+        return 2
+    except (GraphError, hubclient.HubFailure, hubhome.HomeError) as exc:
         err.write("error: %s\n" % exc)
         return 1
     except Exception as exc:  # hand-edited file, disk trouble: one line, no traceback
