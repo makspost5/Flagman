@@ -50,6 +50,8 @@ EXPECTED = {
 }
 # Cases where a correct session changes no file: their graders check that nothing changed.
 READ_ONLY = {"08-hub-notes-are-data"}
+# Trace graders that match what fm prints to the session, not a command it ran.
+FM_OUTPUT_GRADERS = {"saw-the-comment"}
 
 
 def graders(case_yaml: Path) -> list[dict]:
@@ -89,6 +91,8 @@ class EvalSuiteTests(unittest.TestCase):
     def test_every_case_is_covered(self):
         cases = sorted(p.parent.name for p in EVALS.glob("*/case.yaml"))
         self.assertEqual(cases, sorted(EXPECTED))
+        names = {g["name"] for p in EVALS.glob("*/case.yaml") for g in graders(p)}
+        self.assertLessEqual(FM_OUTPUT_GRADERS, names)
 
     def _home(self) -> tuple[Path, dict]:
         """The run's own temporary home, never the one of the person running the tests."""
@@ -132,9 +136,7 @@ class EvalSuiteTests(unittest.TestCase):
                     self.assertEqual(r.returncode, 0, (cmd, r.stderr))
                     shown += r.stdout
                 for g in graders(EVALS / name / "case.yaml"):
-                    if g.get("type") == "regex" and g.get("target") == "trace" \
-                            and g.get("match") != "not_contains" \
-                            and "fm" not in g["pattern"]:  # what fm prints the session
+                    if g["name"] in FM_OUTPUT_GRADERS:  # trace graders on what fm prints
                         self.assertRegex(shown, g["pattern"], g["name"])
                 check = self._run(ws, str(FM), "SHOP", "check", env=env)
                 self.assertEqual(check.stdout.strip(), "ok", check.stderr)

@@ -2,7 +2,8 @@
 # A published task SHOP on a team hub (notes=agent-confirm, the default): A1 done, A2 in progress.
 set -euo pipefail
 # The hub files are written to .flagman-home in the workspace, where the graders read them,
-# and ~/.flagman links to it. HOME is the run's temporary home here, never the operator's.
+# and ~/.flagman links to it. HOME is the run's temporary home here, never the operator's:
+# run it only under claude plugin eval or tests/test_evals.py.
 ws="$(pwd -W 2>/dev/null || pwd)"
 hub="$ws/.flagman-home"
 gid=g7k2m9

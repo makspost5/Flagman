@@ -170,9 +170,10 @@ Change it with `fm hub config notes=agent`. Under `agent-confirm` the agent coul
 | `fm hub link [TASK]` / `fm hub status [TASK]` | the graph's link / the hub, who is signed in, sync state, drafts and notes not sent |
 | `fm hub unpublish [TASK] [--delete]` | stop sending the graph; `--delete` also deletes it on the hub |
 
-All hub state is in `~/.flagman`: the settings, the token, which graphs are published and what is waiting to be sent. Nothing is added to the
-task folder, so a task folder kept in git does not carry it. Deleting `~/.flagman/config.json`
-turns the hub off again. The API is in [docs/hub/protocol.md](docs/hub/protocol.md).
+All hub state is in `~/.flagman`: the settings, the token, which graphs are published and what
+is waiting to be sent. Nothing is added to the task folder, so a task folder kept in git does
+not carry it. Deleting `~/.flagman/config.json` turns the hub off again. The API is in
+[docs/hub/protocol.md](docs/hub/protocol.md).
 
 ## Update and uninstall
 
