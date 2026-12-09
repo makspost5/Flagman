@@ -15,11 +15,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/makspost5/Flagman/hub/internal/config"
+	"github.com/makspost5/Flagman/hub/internal/store"
 )
 
 func TestServeEndToEnd(t *testing.T) {
@@ -68,7 +70,7 @@ func TestServeEndToEnd(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("hub did not stop")
 	}
-	for _, want := range []string{`"msg":"hub started"`, `"migrations_applied":1`, `"msg":"hub stopping"`} {
+	for _, want := range []string{`"msg":"hub started"`, `"migrations_applied":` + strconv.Itoa(store.Latest()), `"msg":"hub stopping"`} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("log lacks %s:\n%s", want, logs.String())
 		}

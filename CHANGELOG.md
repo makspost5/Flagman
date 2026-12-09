@@ -21,6 +21,10 @@ All notable changes to Flagman are listed here. The format follows
   in `~/.flagman/credentials.json` (DPAPI on Windows, mode 0600 elsewhere). Without
   `config.json` the hub is off and `fm` behaves as in 1.0. The client uses `ca_file`, or else the
   system certificates and `SSL_CERT_FILE`, and `HTTPS_PROXY` and `NO_PROXY`.
+- Hub sign-in for the web (#57): OIDC Authorization Code with PKCE (checked against Keycloak in
+  CI), a trusted header mode behind `oauth2-proxy`, an emergency local admin that is off unless
+  its password is set, the roles `member` and `admin`, and `GET /api/v1/me`. The hub keeps no
+  passwords; sessions are cookies whose tokens are stored only as hashes.
 
 ## [1.0.0] - 2026-11-17
 

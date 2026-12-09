@@ -78,6 +78,39 @@ jobs:
           # a fresh data directory: at least one migration ran
           grep -q '"migrations_applied":[1-9]' hub.log
 
+  # Sign-in through a real Keycloak: two people from the test realm get their roles.
+  keycloak:
+    name: keycloak
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: hub/go.mod
+          cache-dependency-path: hub/go.sum
+
+      - name: Start Keycloak
+        run: |
+          docker run -d --name keycloak -p 127.0.0.1:8180:8080 \
+            -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
+            -v "$PWD/testdata/keycloak:/opt/keycloak/data/import:ro" \
+            quay.io/keycloak/keycloak:26.4 start-dev --import-realm
+          for i in $(seq 90); do
+            curl -fsS http://127.0.0.1:8180/realms/flagman-test/.well-known/openid-configuration >/dev/null 2>&1 && exit 0
+            sleep 2
+          done
+          docker logs keycloak
+          exit 1
+
+      - name: Sign in through Keycloak
+        env:
+          FLAGMAN_HUB_TEST_KEYCLOAK: http://127.0.0.1:8180
+        run: go test -count=1 -run Keycloak -v ./cmd/flagman-hub
+
   image:
     name: image
     runs-on: ubuntu-24.04

@@ -1,0 +1,328 @@
+package auth
+
+import (
+	"errors"
+	"html/template"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+	"unicode"
+)
+
+// Routes adds the sign-in pages to mux:
+//
+//	GET  /signin          the sign-in page; shows who is signed in
+//	GET  /auth/oidc       start the OIDC sign-in
+//	GET  /auth/callback   the identity provider sends the browser back here
+//	POST /auth/emergency  sign in as the emergency admin
+//	POST /auth/signout    end the browser's session
+func (s *Service) Routes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /signin", s.signInPage)
+	mux.HandleFunc("GET /auth/oidc", s.startOIDC)
+	mux.HandleFunc("GET /auth/callback", s.finishOIDC)
+	mux.HandleFunc("POST /auth/emergency", s.emergency)
+	mux.HandleFunc("POST /auth/signout", s.signOut)
+}
+
+// SignInURL is where to send a browser that must sign in before it sees path.
+func SignInURL(path string) string {
+	return "/signin?next=" + url.QueryEscape(safeNext(path))
+}
+
+type pageData struct {
+	Error     string
+	User      *User
+	Via       string
+	OIDC      bool
+	Proxy     bool
+	Emergency bool
+	Next      string
+}
+
+func (d pageData) None() bool { return !d.OIDC && !d.Proxy && !d.Emergency }
+
+var page = template.Must(template.New("signin").Parse(`<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Sign in - Flagman hub</title>
+<link rel="stylesheet" href="/hub.css">
+</head>
+<body>
+<main class="signin">
+  <h1>Flagman hub</h1>
+{{- if .Error}}
+  <p class="error" role="alert">{{.Error}}</p>
+{{- end}}
+{{- if .User}}
+  <p>Signed in as <strong>@{{.User.Login}}</strong>{{if .User.Name}} ({{.User.Name}}){{end}}, role <strong>{{.User.Role}}</strong>.</p>
+  <p><a href="{{.Next}}">Continue</a></p>
+  {{- if eq .Via "session"}}
+  <form method="post" action="/auth/signout"><button type="submit">Sign out</button></form>
+  {{- else if eq .Via "proxy"}}
+  <p class="hint">You are signed in by the company's sign-in proxy; sign out there.</p>
+  {{- end}}
+{{- else}}
+  {{- if .OIDC}}
+  <p><a class="button" href="/auth/oidc?next={{.Next}}">Sign in with SSO</a></p>
+  {{- end}}
+  {{- if .Proxy}}
+  <p class="hint">This hub signs people in through the company's sign-in proxy. Open it by the hub's usual address.</p>
+  {{- end}}
+  {{- if .Emergency}}
+  <form method="post" action="/auth/emergency" class="emergency">
+    <input type="hidden" name="next" value="{{.Next}}">
+    <label>Emergency admin password
+      <input type="password" name="password" autocomplete="current-password" required></label>
+    <button type="submit">Sign in as admin</button>
+  </form>
+  {{- end}}
+  {{- if .None}}
+  <p>Sign-in is not set up on this hub. The administrator configures it with the FLAGMAN_HUB_OIDC_*,
+  FLAGMAN_HUB_TRUSTED_PROXIES or FLAGMAN_HUB_EMERGENCY_PASSWORD settings.</p>
+  {{- end}}
+{{- end}}
+</main>
+</body>
+</html>
+`))
+
+func (s *Service) render(w http.ResponseWriter, r *http.Request, status int, errMsg string) {
+	d := pageData{
+		Error:     errMsg,
+		OIDC:      s.oidc != nil,
+		Proxy:     len(s.cfg.TrustedProxies) > 0,
+		Emergency: s.cfg.EmergencyPassword != "",
+		Next:      safeNext(r.URL.Query().Get("next")),
+	}
+	if id := FromContext(r.Context()); id.Kind == Web {
+		d.User, d.Via = &id.User, id.Via
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = page.Execute(w, d)
+}
+
+func (s *Service) signInPage(w http.ResponseWriter, r *http.Request) {
+	s.render(w, r, http.StatusOK, "")
+}
+
+func (s *Service) startOIDC(w http.ResponseWriter, r *http.Request) {
+	if s.oidc == nil {
+		s.render(w, r, http.StatusNotFound, "Sign-in through SSO is not set up on this hub.")
+		return
+	}
+	m, err := s.oidc.metadata(r.Context())
+	if err != nil {
+		s.log.Warn("sign-in: identity provider", "err", err)
+		s.render(w, r, http.StatusBadGateway, "The identity provider did not answer. Try again in a minute; "+
+			"if it keeps failing, tell the hub's administrator.")
+		return
+	}
+	state, nonce, verifier := randomToken(), randomToken(), randomToken()
+	now := s.now()
+	s.pendingMu.Lock()
+	for k, p := range s.pending {
+		if now.After(p.expires) {
+			delete(s.pending, k)
+		}
+	}
+	if len(s.pending) >= maxPending {
+		s.pendingMu.Unlock()
+		s.render(w, r, http.StatusServiceUnavailable, "Too many sign-ins at once. Try again in a few minutes.")
+		return
+	}
+	s.pending[state] = pendingSignIn{
+		verifier: verifier,
+		nonce:    nonce,
+		next:     safeNext(r.URL.Query().Get("next")),
+		expires:  now.Add(signInTimeout),
+	}
+	s.pendingMu.Unlock()
+
+	// The state also goes into a cookie of this browser, so that a callback started in
+	// another browser (someone sends you their link) is refused.
+	http.SetCookie(w, &http.Cookie{
+		Name:     s.cookieName("flagman_signin"),
+		Value:    state,
+		Path:     "/",
+		MaxAge:   int(signInTimeout / time.Second),
+		HttpOnly: true,
+		Secure:   s.secure,
+		SameSite: http.SameSiteLaxMode,
+	})
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, s.oidc.authURL(m, s.redirectURI, state, nonce, verifier), http.StatusFound)
+}
+
+func (s *Service) finishOIDC(w http.ResponseWriter, r *http.Request) {
+	if s.oidc == nil {
+		http.NotFound(w, r)
+		return
+	}
+	q := r.URL.Query()
+	state := q.Get("state")
+	cookie, err := r.Cookie(s.cookieName("flagman_signin"))
+	s.clearCookie(w, "flagman_signin")
+
+	s.pendingMu.Lock()
+	p, found := s.pending[state]
+	delete(s.pending, state) // a state is good for one try
+	s.pendingMu.Unlock()
+
+	switch {
+	case state == "" || err != nil || cookie.Value != state || !found:
+		s.audit("sign_in_failed", "method", "oidc", "reason", "state")
+		s.render(w, r, http.StatusBadRequest, "This sign-in link is not from this browser or has been used. Sign in again.")
+		return
+	case s.now().After(p.expires):
+		s.audit("sign_in_failed", "method", "oidc", "reason", "timeout")
+		s.render(w, r, http.StatusBadRequest, "The sign-in took too long. Sign in again.")
+		return
+	case q.Get("error") != "":
+		s.audit("sign_in_failed", "method", "oidc", "reason", "idp", "error", clip(q.Get("error"), 64))
+		s.render(w, r, http.StatusForbidden, "The identity provider did not sign you in ("+clip(q.Get("error"), 64)+").")
+		return
+	case q.Get("code") == "":
+		s.render(w, r, http.StatusBadRequest, "The identity provider sent no code. Sign in again.")
+		return
+	}
+
+	c, err := s.oidc.exchange(r.Context(), q.Get("code"), s.redirectURI, p.verifier, p.nonce)
+	if err != nil {
+		var idp errIdP
+		s.audit("sign_in_failed", "method", "oidc", "reason", "token", "err", err.Error())
+		if errors.As(err, &idp) {
+			s.render(w, r, http.StatusBadGateway, "The identity provider did not complete the sign-in. Try again; "+
+				"if it keeps failing, tell the hub's administrator.")
+		} else {
+			s.render(w, r, http.StatusForbidden, "The hub could not check the identity provider's answer. "+
+				"Tell the hub's administrator.")
+		}
+		return
+	}
+	user, err := s.users.upsert(r.Context(), identity{
+		Issuer:  s.oidc.cfg.Issuer,
+		Subject: c.Subject,
+		Login:   makeLogin(c.Username, c.Email),
+		Name:    cleanName(c.Name),
+		Role:    s.role([]string{c.Username, c.Email}, c.Groups),
+	})
+	if err != nil {
+		s.log.Error("sign-in: store user", "err", err)
+		s.render(w, r, http.StatusInternalServerError, "The hub could not save the sign-in. Try again.")
+		return
+	}
+	s.startSession(w, r, user, "oidc", p.next)
+}
+
+func (s *Service) emergency(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.EmergencyPassword == "" {
+		s.render(w, r, http.StatusNotFound, "The emergency admin is switched off on this hub.")
+		return
+	}
+	// Signing a browser in is a change too: a form on another site must not sign the
+	// visitor in as someone (login CSRF).
+	if !s.sameOrigin(r) {
+		http.Error(w, "the request did not come from the hub's own pages", http.StatusForbidden)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if err := r.ParseForm(); err != nil {
+		s.render(w, r, http.StatusBadRequest, "The form could not be read.")
+		return
+	}
+	ok, locked := s.checkEmergency(r.PostForm.Get("password"))
+	if locked {
+		s.audit("sign_in_failed", "method", "emergency", "reason", "locked")
+		s.render(w, r, http.StatusTooManyRequests, "Too many wrong passwords. Wait 15 minutes and try again.")
+		return
+	}
+	if !ok {
+		s.audit("sign_in_failed", "method", "emergency", "reason", "password")
+		s.render(w, r, http.StatusForbidden, "Wrong password.")
+		return
+	}
+	user, err := s.users.upsert(r.Context(), identity{
+		Issuer: issuerLocal, Subject: subjectAdmin, Login: "admin", Name: "Emergency admin", Role: Admin,
+	})
+	if err != nil {
+		s.log.Error("sign-in: store user", "err", err)
+		s.render(w, r, http.StatusInternalServerError, "The hub could not save the sign-in. Try again.")
+		return
+	}
+	s.startSession(w, r, user, "emergency", safeNext(r.PostForm.Get("next")))
+}
+
+func (s *Service) startSession(w http.ResponseWriter, r *http.Request, user User, method, next string) {
+	token, err := s.users.newSession(r.Context(), user.ID, s.cfg.SessionTTL)
+	if err != nil {
+		s.log.Error("sign-in: store session", "err", err)
+		s.render(w, r, http.StatusInternalServerError, "The hub could not save the sign-in. Try again.")
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     s.cookieName("flagman_session"),
+		Value:    token,
+		Path:     "/",
+		MaxAge:   int(s.cfg.SessionTTL / time.Second),
+		HttpOnly: true,
+		Secure:   s.secure,
+		SameSite: http.SameSiteLaxMode,
+	})
+	s.audit("sign_in", "method", method, "user", user.ID, "login", user.Login, "role", string(user.Role))
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, next, http.StatusSeeOther)
+}
+
+func (s *Service) signOut(w http.ResponseWriter, r *http.Request) {
+	if !s.sameOrigin(r) {
+		http.Error(w, "the request did not come from the hub's own pages", http.StatusForbidden)
+		return
+	}
+	if c, err := r.Cookie(s.cookieName("flagman_session")); err == nil && c.Value != "" {
+		if err := s.users.endSession(r.Context(), c.Value); err != nil {
+			s.log.Error("sign-out", "err", err)
+			http.Error(w, "the hub could not end the session", http.StatusInternalServerError)
+			return
+		}
+		if id := FromContext(r.Context()); id.Via == "session" {
+			s.audit("sign_out", "user", id.User.ID, "login", id.User.Login)
+		}
+	}
+	s.clearCookie(w, "flagman_session")
+	http.Redirect(w, r, "/signin", http.StatusSeeOther)
+}
+
+func (s *Service) clearCookie(w http.ResponseWriter, base string) {
+	http.SetCookie(w, &http.Cookie{
+		Name: s.cookieName(base), Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteLaxMode,
+	})
+}
+
+// safeNext keeps a return path on this hub: it must start with one slash and may not lead
+// back into the sign-in. Anything else becomes "/".
+func safeNext(next string) string {
+	if next == "" || len(next) > 2048 || next[0] != '/' || strings.HasPrefix(next, "//") ||
+		strings.HasPrefix(next, "/\\") {
+		return "/"
+	}
+	for _, r := range next {
+		if r == '\\' || unicode.IsControl(r) || unicode.IsSpace(r) {
+			return "/"
+		}
+	}
+	u, err := url.Parse(next)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil {
+		return "/"
+	}
+	if u.Path == "/signin" || strings.HasPrefix(u.Path, "/auth/") {
+		return "/"
+	}
+	return next
+}

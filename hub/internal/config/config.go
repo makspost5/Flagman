@@ -12,6 +12,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
+	"net/url"
 	"os"
 	"sort"
 	"strings"
@@ -29,7 +31,21 @@ const (
 	KeyLogLevel = Prefix + "LOG_LEVEL"
 	KeyTLSCert  = Prefix + "TLS_CERT_FILE"
 	KeyTLSKey   = Prefix + "TLS_KEY_FILE"
+
+	// Sign-in of people in the web (see hub/README.md, "Sign-in").
+	KeyOIDCIssuer       = Prefix + "OIDC_ISSUER"
+	KeyOIDCClientID     = Prefix + "OIDC_CLIENT_ID"
+	KeyOIDCClientSecret = Prefix + "OIDC_CLIENT_SECRET"
+	KeyOIDCScopes       = Prefix + "OIDC_SCOPES"
+	KeyOIDCGroupsClaim  = Prefix + "OIDC_GROUPS_CLAIM"
+	KeyTrustedProxies   = Prefix + "TRUSTED_PROXIES"
+	KeyAdmins           = Prefix + "ADMINS"
+	KeyAdminGroups      = Prefix + "ADMIN_GROUPS"
+	KeyEmergencyPass    = Prefix + "EMERGENCY_PASSWORD"
 )
+
+// MinEmergencyPassword is the shortest emergency admin password the hub accepts.
+const MinEmergencyPassword = 16
 
 // known lists the settings with their defaults. The config file may set only these.
 var known = map[string]string{
@@ -39,6 +55,16 @@ var known = map[string]string{
 	KeyLogLevel: "info",
 	KeyTLSCert:  "",
 	KeyTLSKey:   "",
+
+	KeyOIDCIssuer:       "",
+	KeyOIDCClientID:     "",
+	KeyOIDCClientSecret: "",
+	KeyOIDCScopes:       "openid profile email",
+	KeyOIDCGroupsClaim:  "groups",
+	KeyTrustedProxies:   "",
+	KeyAdmins:           "",
+	KeyAdminGroups:      "",
+	KeyEmergencyPass:    "",
 }
 
 // Config is the resolved hub configuration.
@@ -49,6 +75,26 @@ type Config struct {
 	LogLevel slog.Level // debug, info, warn or error
 	TLSCert  string     // certificate file; empty = plain HTTP behind a reverse proxy
 	TLSKey   string     // key file for TLSCert
+
+	OIDC              OIDC           // sign-in through the company's identity provider; off when Issuer is empty
+	TrustedProxies    []netip.Prefix // addresses of the proxy whose user headers are trusted; empty = off
+	Admins            []string       // IdP user names or e-mails that get the admin role
+	AdminGroups       []string       // IdP groups whose members get the admin role
+	EmergencyPassword string         // password of the local emergency admin; empty = off
+}
+
+// OIDC is the OpenID Connect client of the hub.
+type OIDC struct {
+	Issuer       string   // issuer URL, exactly as the provider names itself
+	ClientID     string   //
+	ClientSecret string   // empty for a public client (PKCE only)
+	Scopes       []string // always has openid
+	GroupsClaim  string   // the ID token claim with the person's groups
+}
+
+// WebSignIn reports whether people can sign in to the web pages in any way.
+func (c Config) WebSignIn() bool {
+	return c.OIDC.Issuer != "" || len(c.TrustedProxies) > 0 || c.EmergencyPassword != ""
 }
 
 // Load resolves the configuration. getenv is os.Getenv in production; environ lists the
@@ -101,10 +147,123 @@ func Load(getenv func(string) string, environ []string) (Config, []string, error
 	if (c.TLSCert == "") != (c.TLSKey == "") {
 		return Config{}, nil, fmt.Errorf("%s and %s must be set together", KeyTLSCert, KeyTLSKey)
 	}
-	if c.BaseURL != "" && !strings.HasPrefix(c.BaseURL, "https://") && !strings.HasPrefix(c.BaseURL, "http://") {
-		return Config{}, nil, fmt.Errorf("%s must start with https:// or http://", KeyBaseURL)
+	if c.BaseURL != "" {
+		if err := checkBaseURL(c.BaseURL); err != nil {
+			return Config{}, nil, err
+		}
+	}
+	if err := signIn(&c, values); err != nil {
+		return Config{}, nil, err
 	}
 	return c, warnings, nil
+}
+
+// checkBaseURL accepts an http or https URL with a host and nothing after the path.
+func checkBaseURL(s string) error {
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" ||
+		u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.HasSuffix(s, "?") {
+		return fmt.Errorf("%s must be an https:// or http:// URL without a user name, query or fragment", KeyBaseURL)
+	}
+	return nil
+}
+
+// signIn reads the sign-in settings. Any way of signing in to the web needs the base URL:
+// the hub checks the Origin of web requests against it and builds the OIDC redirect URL
+// from it, and never takes either from request headers.
+func signIn(c *Config, v map[string]string) error {
+	o := OIDC{
+		Issuer:       v[KeyOIDCIssuer],
+		ClientID:     v[KeyOIDCClientID],
+		ClientSecret: v[KeyOIDCClientSecret],
+		GroupsClaim:  strings.TrimSpace(v[KeyOIDCGroupsClaim]),
+	}
+	switch {
+	case o.Issuer == "" && (o.ClientID != "" || o.ClientSecret != ""):
+		return fmt.Errorf("%s is set but %s is not", KeyOIDCClientID, KeyOIDCIssuer)
+	case o.Issuer != "" && o.ClientID == "":
+		return fmt.Errorf("%s is set but %s is not", KeyOIDCIssuer, KeyOIDCClientID)
+	case o.Issuer != "":
+		if err := checkIssuer(o.Issuer); err != nil {
+			return err
+		}
+		o.Scopes = []string{"openid"}
+		for _, s := range strings.Fields(strings.ReplaceAll(v[KeyOIDCScopes], ",", " ")) {
+			if s != "openid" {
+				o.Scopes = append(o.Scopes, s)
+			}
+		}
+		c.OIDC = o
+	}
+
+	for _, s := range list(v[KeyTrustedProxies]) {
+		p, err := parsePrefix(s)
+		if err != nil {
+			return fmt.Errorf("%s: %q is not an IP address or CIDR range", KeyTrustedProxies, s)
+		}
+		c.TrustedProxies = append(c.TrustedProxies, p)
+	}
+	c.Admins = list(v[KeyAdmins])
+	c.AdminGroups = list(v[KeyAdminGroups])
+
+	c.EmergencyPassword = v[KeyEmergencyPass]
+	if c.EmergencyPassword != "" && len([]rune(c.EmergencyPassword)) < MinEmergencyPassword {
+		return fmt.Errorf("%s must be at least %d characters long", KeyEmergencyPass, MinEmergencyPassword)
+	}
+
+	if c.WebSignIn() && c.BaseURL == "" {
+		return fmt.Errorf("sign-in needs %s: the hub checks requests against it and builds "+
+			"the sign-in redirect from it", KeyBaseURL)
+	}
+	return nil
+}
+
+// checkIssuer wants https, except on the loopback address, where a test identity provider runs.
+func checkIssuer(s string) error {
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return fmt.Errorf("%s must be the issuer URL, such as https://sso.example.com/realms/main", KeyOIDCIssuer)
+	}
+	if u.Scheme == "https" {
+		return nil
+	}
+	if u.Scheme == "http" && isLoopback(u.Hostname()) {
+		return nil
+	}
+	return fmt.Errorf("%s must be an https:// URL (http:// is allowed only for localhost)", KeyOIDCIssuer)
+}
+
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	a, err := netip.ParseAddr(host)
+	return err == nil && a.IsLoopback()
+}
+
+// list splits a comma-separated setting, dropping blanks.
+func list(s string) []string {
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
+// parsePrefix takes an address (one host) or a CIDR range.
+func parsePrefix(s string) (netip.Prefix, error) {
+	if strings.Contains(s, "/") {
+		p, err := netip.ParsePrefix(s)
+		return p.Masked(), err
+	}
+	a, err := netip.ParseAddr(s)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	a = a.Unmap()
+	return netip.PrefixFrom(a, a.BitLen()), nil
 }
 
 // lookup returns a setting from, in order: KEY, KEY_FILE in the environment, KEY, KEY_FILE

@@ -1,0 +1,267 @@
+package auth
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+// Role is what a person may do on the hub.
+type Role string
+
+const (
+	// Member is every signed-in person: reads all graphs, comments, answers, publishes own graphs.
+	Member Role = "member"
+	// Admin may also hide entries, delete and hand over graphs, revoke tokens and read the audit.
+	Admin Role = "admin"
+)
+
+// User is a person known to the hub.
+type User struct {
+	ID    string
+	Login string
+	Name  string // may be empty
+	Role  Role
+}
+
+// Where a person signed in, for users.issuer.
+const (
+	issuerProxy  = "proxy"
+	issuerLocal  = "local"
+	subjectAdmin = "admin"
+)
+
+// identity is what a sign-in says about a person.
+type identity struct {
+	Issuer, Subject string
+	Login           string // wanted login, before it is made unique
+	Name            string
+	Role            Role
+}
+
+const timeLayout = "2006-01-02T15:04:05.000Z"
+
+func stamp(t time.Time) string { return t.UTC().Format(timeLayout) }
+
+// users stores people and web sessions.
+type users struct {
+	db  *sql.DB
+	now func() time.Time
+}
+
+// upsert finds the person by issuer and subject or adds them. Name and role are updated;
+// the login stays as it was first given.
+func (u *users) upsert(ctx context.Context, id identity) (User, error) {
+	now := stamp(u.now())
+	tx, err := u.db.BeginTx(ctx, nil)
+	if err != nil {
+		return User{}, err
+	}
+	defer tx.Rollback()
+
+	var user User
+	var name sql.NullString
+	err = tx.QueryRowContext(ctx, "SELECT id, login, name, role FROM users WHERE issuer = ? AND subject = ?",
+		id.Issuer, id.Subject).Scan(&user.ID, &user.Login, &name, &user.Role)
+	switch {
+	case err == nil:
+		_, err = tx.ExecContext(ctx, "UPDATE users SET name = ?, role = ?, last_seen_at = ? WHERE id = ?",
+			nullable(id.Name), string(id.Role), now, user.ID)
+		if err != nil {
+			return User{}, err
+		}
+	case errors.Is(err, sql.ErrNoRows):
+		user.ID = "u_" + randomID(10)
+		user.Login, err = freeLogin(ctx, tx, id.Login)
+		if err != nil {
+			return User{}, err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO users (id, issuer, subject, login, name, role, created_at, last_seen_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, user.ID, id.Issuer, id.Subject, user.Login, nullable(id.Name),
+			string(id.Role), now, now)
+		if err != nil {
+			return User{}, err
+		}
+	default:
+		return User{}, err
+	}
+	user.Name, user.Role = id.Name, id.Role
+	return user, tx.Commit()
+}
+
+// freeLogin returns want, or want2, want3... whichever is not taken. The transaction holds
+// the write lock (_txlock=immediate), so nobody takes it in between.
+func freeLogin(ctx context.Context, tx *sql.Tx, want string) (string, error) {
+	for n := 1; n < 10000; n++ {
+		login := want
+		if n > 1 {
+			suffix := strconv.Itoa(n)
+			login = strings.TrimRight(clipRunes(want, maxLogin-len(suffix)), "._-") + suffix
+		}
+		var one int
+		err := tx.QueryRowContext(ctx, "SELECT 1 FROM users WHERE login = ?", login).Scan(&one)
+		if errors.Is(err, sql.ErrNoRows) {
+			return login, nil
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	return "", fmt.Errorf("no free login for %q", want)
+}
+
+func nullable(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+// newSession stores a session for the user and returns the cookie value.
+func (u *users) newSession(ctx context.Context, userID string, ttl time.Duration) (string, error) {
+	token := randomToken()
+	now := u.now()
+	// Sessions are few; dropping the expired ones here keeps the table small without a timer.
+	if _, err := u.db.ExecContext(ctx, "DELETE FROM web_sessions WHERE expires_at <= ?", stamp(now)); err != nil {
+		return "", err
+	}
+	_, err := u.db.ExecContext(ctx,
+		"INSERT INTO web_sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+		hashToken(token), userID, stamp(now), stamp(now.Add(ttl)))
+	return token, err
+}
+
+// session returns the user of a live session, and the issuer the person signed in with.
+func (u *users) session(ctx context.Context, token string) (User, string, bool, error) {
+	var user User
+	var name sql.NullString
+	var issuer string
+	err := u.db.QueryRowContext(ctx, `SELECT u.id, u.login, u.name, u.role, u.issuer
+		FROM web_sessions s JOIN users u ON u.id = s.user_id
+		WHERE s.token_hash = ? AND s.expires_at > ?`, hashToken(token), stamp(u.now())).
+		Scan(&user.ID, &user.Login, &name, &user.Role, &issuer)
+	if errors.Is(err, sql.ErrNoRows) {
+		return User{}, "", false, nil
+	}
+	if err != nil {
+		return User{}, "", false, err
+	}
+	user.Name = name.String
+	return user, issuer, true, nil
+}
+
+func (u *users) endSession(ctx context.Context, token string) error {
+	_, err := u.db.ExecContext(ctx, "DELETE FROM web_sessions WHERE token_hash = ?", hashToken(token))
+	return err
+}
+
+// endLocalSessions ends the sessions of the emergency admin. The hub calls it at start when
+// the emergency password is not set, so switching the admin off also signs it out.
+func (u *users) endLocalSessions(ctx context.Context) (int64, error) {
+	res, err := u.db.ExecContext(ctx, `DELETE FROM web_sessions
+		WHERE user_id IN (SELECT id FROM users WHERE issuer = ?)`, issuerLocal)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+func hashToken(token string) []byte {
+	sum := sha256.Sum256([]byte(token))
+	return sum[:]
+}
+
+// randomToken is 256 bits from the system's secure source, base64url.
+func randomToken() string {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		panic(err) // crypto/rand does not fail on supported systems
+	}
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+const idAlphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
+
+func randomID(n int) string { return randomFrom(idAlphabet, n) }
+
+func randomFrom(alphabet string, n int) string {
+	b := make([]byte, n)
+	max := 256 - 256%len(alphabet) // reject bytes that would bias the result
+	for i := 0; i < n; {
+		var c [1]byte
+		if _, err := rand.Read(c[:]); err != nil {
+			panic(err)
+		}
+		if int(c[0]) < max {
+			b[i] = alphabet[int(c[0])%len(alphabet)]
+			i++
+		}
+	}
+	return string(b)
+}
+
+const (
+	maxLogin = 32
+	maxName  = 200
+)
+
+// makeLogin turns an IdP user name or e-mail into a login: lower case letters, digits and
+// . _ -, starting with a letter or digit, at most maxLogin characters.
+func makeLogin(username, email string) string {
+	src := username
+	if src == "" {
+		src, _, _ = strings.Cut(email, "@")
+	}
+	if at := strings.IndexByte(src, '@'); at > 0 {
+		src = src[:at] // a user name that is an e-mail address
+	}
+	var b strings.Builder
+	for _, r := range strings.ToLower(src) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+		case r == '.' || r == '_' || r == '-':
+			if b.Len() > 0 {
+				b.WriteRune(r)
+			}
+		}
+		if b.Len() >= maxLogin {
+			break
+		}
+	}
+	login := strings.TrimRight(b.String(), "._-")
+	if login == "" {
+		return "user"
+	}
+	return login
+}
+
+// cleanName drops control and bidirectional formatting characters and cuts the name.
+func cleanName(s string) string {
+	if !utf8.ValidString(s) {
+		s = strings.ToValidUTF8(s, "")
+	}
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, s)
+	return clipRunes(strings.Join(strings.Fields(s), " "), maxName)
+}
+
+func clipRunes(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return string([]rune(s)[:n])
+}
