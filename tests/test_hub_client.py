@@ -511,7 +511,9 @@ class TransportTests(HubTestCase):
         os.environ["https_proxy"] = proxy.url
         client = hubclient.Client(hub.url, ca_file=certs["ca.pem"], timeout=5)
         self.assertEqual(client.request("GET", "/api/v1/info")[0], 200)
-        self.assertEqual(proxy.seen, ["CONNECT %s HTTP/1.1" % hub.url.split("//")[1]])
+        # Python 3.9 sends CONNECT as HTTP/1.0, later versions as HTTP/1.1
+        self.assertEqual([line.rsplit(" ", 1)[0] for line in proxy.seen],
+                         ["CONNECT %s" % hub.url.split("//")[1]])
 
     def test_timeout(self):
         silent = socket.socket()
