@@ -1,6 +1,6 @@
 # Actions and base images are pinned by digest; Dependabot proposes the updates.
-# Not covered, update by hand: the registry service image in hub-release.yml and the
-# buildkit image in .github/actions/hub-release-tools.
+# Not covered, update by hand: the registry service image in hub-release.yml, the Keycloak
+# image in hub.yml and the buildkit image in .github/actions/hub-release-tools.
 version: 2
 updates:
   - package-ecosystem: github-actions
