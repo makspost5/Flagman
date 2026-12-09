@@ -6,6 +6,7 @@ which runs the whole release against a local registry on every change to it.
 from __future__ import annotations
 
 import base64
+import hashlib
 import importlib.util
 import io
 import tarfile
@@ -25,9 +26,11 @@ class PublicKeyTests(unittest.TestCase):
     def test_public_key_and_its_documented_fingerprint(self):
         key = (ROOT / "hub" / "cosign.pub").read_bytes()
         self.assertTrue(key.startswith(b"-----BEGIN PUBLIC KEY-----\n"))
+        self.assertTrue(key.endswith(b"-----END PUBLIC KEY-----\n"))
+        self.assertEqual(key.count(b"-----BEGIN"), 1)
         self.assertNotIn(b"PRIVATE", key)
         self.assertNotIn(b"\r", key)
-        digest = hub_release.hashlib.sha256(key).hexdigest()
+        digest = hashlib.sha256(key).hexdigest()
         docs = (ROOT / "docs" / "hub" / "releases.md").read_text(encoding="utf-8")
         self.assertIn(f"{digest}  cosign.pub", docs)
 

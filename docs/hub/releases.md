@@ -35,7 +35,8 @@ them.
 curl -fsSLO https://raw.githubusercontent.com/makspost5/Flagman/vX.Y.Z/hub/cosign.pub
 ```
 
-Its SHA-256, to compare with what you have (`sha256sum cosign.pub`):
+Its SHA-256, to compare with what you have, for example the copy inside the offline bundle
+(`sha256sum cosign.pub`):
 
 ```
 289e307acc6bb97793a8161a36a70e5b53d13dceba4b52ef5fd45301eccaa8c0  cosign.pub
@@ -119,7 +120,7 @@ cosign generate-key-pair
 The release job checks every signature against `hub/cosign.pub` from the tagged commit, so a
 secret that does not match the committed key fails the release.
 
-If the key leaks: make a new pair, replace `hub/cosign.pub` and the secrets, publish a
+If the key leaks: make a new pair, replace `hub/cosign.pub`, its SHA-256 above and the secrets, publish a
 security advisory that names the old key, and make a new release signed with the new key.
 
 ### Making a release
