@@ -22,37 +22,37 @@ func TestRoutes(t *testing.T) {
 	o := Options{Log: log, DB: fakeDB{}, Web: fstest.MapFS{}, Auth: testAuth(t, log), Graphs: graphs.New(nil, graphs.Config{})}
 	mux := newMux(o)
 	for _, c := range []struct{ method, path, pattern, handler string }{
-		{"GET", "/healthz", "GET /healthz", "handleHealthz"},
-		{"GET", "/readyz", "GET /readyz", "handleReadyz"},
-		{"GET", "/version", "GET /version", "handleVersion"},
-		{"GET", "/signin", "GET /signin", "auth.(*Service).SignInPage"},
-		{"GET", "/auth/oidc", "GET /auth/oidc", "auth.(*Service).StartOIDC"},
-		{"GET", "/auth/callback", "GET /auth/callback", "auth.(*Service).FinishOIDC"},
-		{"POST", "/auth/emergency", "POST /auth/emergency", "auth.(*Service).Emergency"},
-		{"POST", "/auth/signout", "POST /auth/signout", "auth.(*Service).SignOut"},
-		{"POST", "/api/v1/device/code", "POST /api/v1/device/code", "auth.(*Service).DeviceCode"},
-		{"POST", "/api/v1/token", "POST /api/v1/token", "auth.(*Service).Token"},
-		{"POST", "/api/v1/token/revoke", "POST /api/v1/token/revoke", "auth.(*Service).Revoke"},
-		{"GET", "/device", "GET /device", "auth.(*Service).DevicePage"},
-		{"POST", "/device", "POST /device", "auth.(*Service).DeviceForm"},
-		{"GET", "/tokens", "GET /tokens", "auth.(*Service).TokensPage"},
-		{"POST", "/tokens/revoke", "POST /tokens/revoke", "auth.(*Service).TokensRevoke"},
-		{"POST", "/tokens/revoke-user", "POST /tokens/revoke-user", "auth.(*Service).TokensRevokeUser"},
-		{"GET", "/api/v1/info", "GET /api/v1/info", "handleInfo"},
-		{"GET", "/api/v1/me", "GET /api/v1/me", "handleMe"},
-		{"POST", "/api/v1/graphs", "POST /api/v1/graphs", "graphs.(*Service).Create"},
-		{"GET", "/api/v1/graphs/abc", "GET /api/v1/graphs/{id}", "graphs.(*Service).Get"},
-		{"DELETE", "/api/v1/graphs/abc", "DELETE /api/v1/graphs/{id}", "graphs.(*Service).Delete"},
-		{"GET", "/api/v1/graphs/abc/snapshot", "GET /api/v1/graphs/{id}/snapshot", "graphs.(*Service).GetSnapshot"},
-		{"PUT", "/api/v1/graphs/abc/snapshot", "PUT /api/v1/graphs/{id}/snapshot", "graphs.(*Service).PutSnapshot"},
-		{"GET", "/index.html", "GET /", "handleStatic"},
+		{"GET", "/healthz", "GET /healthz", "/internal/server.handleHealthz.func1"},
+		{"GET", "/readyz", "GET /readyz", "/internal/server.handleReadyz.func1"},
+		{"GET", "/version", "GET /version", "/internal/server.handleVersion.func1"},
+		{"GET", "/signin", "GET /signin", "/internal/auth.(*Service).SignInPage-fm"},
+		{"GET", "/auth/oidc", "GET /auth/oidc", "/internal/auth.(*Service).StartOIDC-fm"},
+		{"GET", "/auth/callback", "GET /auth/callback", "/internal/auth.(*Service).FinishOIDC-fm"},
+		{"POST", "/auth/emergency", "POST /auth/emergency", "/internal/auth.(*Service).Emergency-fm"},
+		{"POST", "/auth/signout", "POST /auth/signout", "/internal/auth.(*Service).SignOut-fm"},
+		{"POST", "/api/v1/device/code", "POST /api/v1/device/code", "/internal/auth.(*Service).DeviceCode-fm"},
+		{"POST", "/api/v1/token", "POST /api/v1/token", "/internal/auth.(*Service).Token-fm"},
+		{"POST", "/api/v1/token/revoke", "POST /api/v1/token/revoke", "/internal/auth.(*Service).Revoke-fm"},
+		{"GET", "/device", "GET /device", "/internal/auth.(*Service).DevicePage-fm"},
+		{"POST", "/device", "POST /device", "/internal/auth.(*Service).DeviceForm-fm"},
+		{"GET", "/tokens", "GET /tokens", "/internal/auth.(*Service).TokensPage-fm"},
+		{"POST", "/tokens/revoke", "POST /tokens/revoke", "/internal/auth.(*Service).TokensRevoke-fm"},
+		{"POST", "/tokens/revoke-user", "POST /tokens/revoke-user", "/internal/auth.(*Service).TokensRevokeUser-fm"},
+		{"GET", "/api/v1/info", "GET /api/v1/info", "/internal/server.handleInfo.func1"},
+		{"GET", "/api/v1/me", "GET /api/v1/me", "/internal/server.handleMe.func1"},
+		{"POST", "/api/v1/graphs", "POST /api/v1/graphs", "/internal/graphs.(*Service).Create-fm"},
+		{"GET", "/api/v1/graphs/abc", "GET /api/v1/graphs/{id}", "/internal/graphs.(*Service).Get-fm"},
+		{"DELETE", "/api/v1/graphs/abc", "DELETE /api/v1/graphs/{id}", "/internal/graphs.(*Service).Delete-fm"},
+		{"GET", "/api/v1/graphs/abc/snapshot", "GET /api/v1/graphs/{id}/snapshot", "/internal/graphs.(*Service).GetSnapshot-fm"},
+		{"PUT", "/api/v1/graphs/abc/snapshot", "PUT /api/v1/graphs/{id}/snapshot", "/internal/graphs.(*Service).PutSnapshot-fm"},
+		{"GET", "/index.html", "GET /", "/internal/server.handleStatic.func1"},
 	} {
 		h, got := mux.Handler(httptest.NewRequest(c.method, c.path, nil))
 		if got != c.pattern {
 			t.Errorf("%s %s reaches %q, want %q", c.method, c.path, got, c.pattern)
 			continue
 		}
-		if name := handlerName(h); !strings.Contains(name, c.handler) {
+		if name := handlerName(h); !strings.HasSuffix(name, c.handler) {
 			t.Errorf("%s is served by %s, want %s", c.pattern, name, c.handler)
 		}
 	}

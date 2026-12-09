@@ -67,9 +67,9 @@ has no package-level state: tests build as many hubs as they need.
 
 - Store and service return domain errors: `ErrNotFound`, `ErrNotOwner`, or a type that
   carries the details (`*RevConflict{Rev}`).
-- Each feature has one `fail(w, op, err)`. `graphs` works this way; `auth` is older and still
-  answers errors in its handlers. It maps known errors to the protocol's codes.
+- Each feature has one `fail(w, op, err)`: it maps known errors to the protocol's codes.
   Anything else is logged with `op` and answered `500 internal`, without the cause.
+  `graphs` works this way; `auth` is older and still answers errors in its handlers.
 - Request problems (`415`, `413`, `bad_json`, `invalid` with the field) are answered by
   `api.ReadJSON` and the feature's validation before any service call.
 
