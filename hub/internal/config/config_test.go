@@ -166,3 +166,60 @@ func TestFileWithBOMBeforeCommentOrBlank(t *testing.T) {
 		})
 	}
 }
+
+func TestSignInSettings(t *testing.T) {
+	c := load(t, nil)
+	if c.WebSignIn() || c.OIDC.Issuer != "" {
+		t.Fatalf("sign-in on by default: %+v", c)
+	}
+
+	secret := write(t, "secret", "s3cret\n")
+	c = load(t, map[string]string{
+		KeyBaseURL:                    "https://hub.example",
+		KeyOIDCIssuer:                 "https://sso.example/realms/main",
+		KeyOIDCClientID:               "flagman-hub",
+		KeyOIDCClientSecret + "_FILE": secret,
+		KeyOIDCScopes:                 "profile, email openid groups",
+		KeyTrustedProxies:             "10.0.0.0/8, 192.168.1.5 ,::1",
+		KeyAdmins:                     "ivan, maria@example.com",
+		KeyAdminGroups:                "/flagman-admins",
+		KeyEmergencyPass:              "0123456789abcdef",
+	})
+	if c.OIDC.ClientSecret != "s3cret" || strings.Join(c.OIDC.Scopes, " ") != "openid profile email groups" ||
+		c.OIDC.GroupsClaim != "groups" || !c.WebSignIn() {
+		t.Fatalf("oidc: %+v", c.OIDC)
+	}
+	if len(c.TrustedProxies) != 3 || c.TrustedProxies[1].String() != "192.168.1.5/32" ||
+		c.TrustedProxies[2].String() != "::1/128" {
+		t.Fatalf("proxies: %v", c.TrustedProxies)
+	}
+	if strings.Join(c.Admins, "|") != "ivan|maria@example.com" || c.AdminGroups[0] != "/flagman-admins" {
+		t.Fatalf("admins: %v %v", c.Admins, c.AdminGroups)
+	}
+
+	// a test identity provider on this machine may use http
+	load(t, map[string]string{KeyBaseURL: "http://127.0.0.1:8080", KeyOIDCIssuer: "http://localhost:8180/realms/t",
+		KeyOIDCClientID: "x"})
+
+	base := map[string]string{KeyBaseURL: "https://hub.example"}
+	with := func(kv ...string) map[string]string {
+		m := map[string]string{}
+		for k, v := range base {
+			m[k] = v
+		}
+		for i := 0; i < len(kv); i += 2 {
+			m[kv[i]] = kv[i+1]
+		}
+		return m
+	}
+	loadErr(t, with(KeyOIDCIssuer, "https://sso.example"), KeyOIDCClientID)
+	loadErr(t, with(KeyOIDCClientID, "x"), KeyOIDCIssuer)
+	loadErr(t, with(KeyOIDCIssuer, "http://sso.example", KeyOIDCClientID, "x"), "https")
+	loadErr(t, with(KeyOIDCIssuer, "sso.example", KeyOIDCClientID, "x"), KeyOIDCIssuer)
+	loadErr(t, with(KeyTrustedProxies, "proxy.internal"), KeyTrustedProxies)
+	loadErr(t, with(KeyEmergencyPass, "short"), "at least 16")
+	loadErr(t, map[string]string{KeyEmergencyPass: "0123456789abcdef"}, KeyBaseURL)
+	loadErr(t, map[string]string{KeyTrustedProxies: "10.0.0.1"}, KeyBaseURL)
+	loadErr(t, map[string]string{KeyBaseURL: "https://u:p@hub.example"}, KeyBaseURL)
+	loadErr(t, map[string]string{KeyBaseURL: "https://hub.example/?x"}, KeyBaseURL)
+}

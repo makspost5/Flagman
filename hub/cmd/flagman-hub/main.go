@@ -24,6 +24,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/makspost5/Flagman/hub/internal/auth"
 	"github.com/makspost5/Flagman/hub/internal/config"
 	"github.com/makspost5/Flagman/hub/internal/server"
 	"github.com/makspost5/Flagman/hub/internal/store"
@@ -114,13 +115,45 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, onListen fu
 		log.Warn(w)
 	}
 
+	authCfg := auth.Config{
+		BaseURL:           cfg.BaseURL,
+		TrustedProxies:    cfg.TrustedProxies,
+		Admins:            cfg.Admins,
+		AdminGroups:       cfg.AdminGroups,
+		EmergencyPassword: cfg.EmergencyPassword,
+		Log:               log,
+	}
+	if cfg.OIDC.Issuer != "" {
+		authCfg.OIDC = &auth.OIDCConfig{
+			Issuer:       cfg.OIDC.Issuer,
+			ClientID:     cfg.OIDC.ClientID,
+			ClientSecret: cfg.OIDC.ClientSecret,
+			Scopes:       cfg.OIDC.Scopes,
+			GroupsClaim:  cfg.OIDC.GroupsClaim,
+		}
+	}
+	authn, err := auth.New(ctx, st.DB, authCfg)
+	if err != nil {
+		return err
+	}
+	if cfg.EmergencyPassword != "" {
+		log.Warn("the emergency admin is on; unset " + config.KeyEmergencyPass + " once sign-in through SSO works")
+		if strings.HasPrefix(cfg.BaseURL, "http://") {
+			log.Warn("the emergency admin password is sent over plain http; serve the hub over https")
+		}
+	}
+	if !cfg.WebSignIn() {
+		log.Warn("web sign-in is not set up; set " + config.KeyOIDCIssuer + ", " + config.KeyTrustedProxies +
+			" or " + config.KeyEmergencyPass)
+	}
+
 	ln, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
 		return err
 	}
 
 	srv := &http.Server{
-		Handler: server.New(server.Options{Log: log, DB: st, Web: web.Static(), Version: version}),
+		Handler: server.New(server.Options{Log: log, DB: st, Web: web.Static(), Version: version, Auth: authn}),
 		// No WriteTimeout: the event stream (SSE) keeps responses open.
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
@@ -145,6 +178,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, onListen fu
 		"data_dir", cfg.DataDir,
 		"schema", st.Schema,
 		"migrations_applied", st.Applied,
+		"sign_in", signInMethods(cfg),
 	)
 	if onListen != nil {
 		onListen(ln.Addr().String())
@@ -203,4 +237,19 @@ func healthcheck(ctx context.Context, cfg config.Config) error {
 		return fmt.Errorf("%s: %d %s", url, resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	return nil
+}
+
+// signInMethods lists the ways people can sign in, for the start line of the log.
+func signInMethods(cfg config.Config) []string {
+	m := []string{}
+	if cfg.OIDC.Issuer != "" {
+		m = append(m, "oidc")
+	}
+	if len(cfg.TrustedProxies) > 0 {
+		m = append(m, "proxy")
+	}
+	if cfg.EmergencyPassword != "" {
+		m = append(m, "emergency")
+	}
+	return m
 }

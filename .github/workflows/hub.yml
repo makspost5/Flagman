@@ -82,6 +82,43 @@ jobs:
           # a fresh data directory: at least one migration ran
           grep -q '"migrations_applied":[1-9]' hub.log
 
+  # Sign-in through a real Keycloak: two people from the test realm get their roles.
+  keycloak:
+    name: keycloak
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: hub/go.mod
+          cache-dependency-path: hub/go.sum
+
+      - name: Start Keycloak
+        run: |
+          docker run -d --name keycloak -p 127.0.0.1:8180:8080 \
+            -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
+            -v "$PWD/testdata/keycloak:/opt/keycloak/data/import:ro" \
+            quay.io/keycloak/keycloak:26.4@sha256:9409c59bdfb65dbffa20b11e6f18b8abb9281d480c7ca402f51ed3d5977e6007 start-dev --import-realm
+          for i in $(seq 90); do
+            curl -fsS http://127.0.0.1:8180/realms/flagman-test/.well-known/openid-configuration >/dev/null 2>&1 && exit 0
+            sleep 2
+          done
+          docker logs keycloak
+          exit 1
+
+      - name: Sign in through Keycloak
+        env:
+          FLAGMAN_HUB_TEST_KEYCLOAK: http://127.0.0.1:8180
+        # The test skips without the variable; make sure it really ran and passed.
+        run: |
+          go test -count=1 -run '^TestKeycloakSignIn$' -v ./cmd/flagman-hub | tee keycloak.log
+          grep -q -- '--- PASS: TestKeycloakSignIn ' keycloak.log
+
   # Known vulnerabilities in the code the hub calls, its modules and the standard library of
   # the Go toolchain releases are built with: the build stage of the Dockerfile.
   vulncheck:
