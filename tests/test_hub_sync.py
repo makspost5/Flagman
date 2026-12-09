@@ -748,6 +748,17 @@ class PrepareTests(unittest.TestCase):
         self.assertNotIn(ctx["home"], json.dumps(sent, ensure_ascii=False))
         self.assertTrue(sent["items"][0]["summary"].startswith("logs in ~"))
 
+    def test_a_slow_dns_does_not_hold_the_sync(self):
+        def slow():
+            time.sleep(5)
+            return "late.example.com"
+        with mock.patch.object(hubprep.socket, "getfqdn", slow), \
+                mock.patch.object(hubprep, "FQDN_WAIT", 0.2), \
+                mock.patch.dict(hubprep._FQDN, clear=True):
+            start = time.monotonic()
+            self.assertEqual(hubprep._fqdn("box"), "")
+            self.assertLess(time.monotonic() - start, 2)
+
     def test_content_hash(self):
         a = {"version": 1, "task": {"key": "K", "due": None}, "stages": ["a", "b"]}
         b = {"stages": ["a", "b"], "task": {"key": "K"}, "version": 1}

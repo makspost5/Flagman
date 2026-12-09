@@ -123,13 +123,25 @@ _TYPES = {"object": lambda v: isinstance(v, dict), "list": lambda v: isinstance(
 _FQDN: dict = {}
 
 
+FQDN_WAIT = 2.0  # seconds; some systems (macOS runners, a VPN without DNS) take far longer
+
+
 def _fqdn(name: str) -> str:
-    """socket.getfqdn() once per process: it may wait on DNS for a second or more."""
+    """socket.getfqdn(), once per process and waiting at most FQDN_WAIT: it asks DNS, which
+    may hang for half a minute. Without an answer only the short names are replaced."""
     if name not in _FQDN:
-        try:
-            _FQDN[name] = socket.getfqdn()
-        except OSError:
-            _FQDN[name] = ""
+        import threading
+        found: list = []
+
+        def ask() -> None:
+            try:
+                found.append(socket.getfqdn())
+            except OSError:
+                pass
+        t = threading.Thread(target=ask, daemon=True)
+        t.start()
+        t.join(FQDN_WAIT)
+        _FQDN[name] = found[0] if found else ""
     return _FQDN[name]
 
 
