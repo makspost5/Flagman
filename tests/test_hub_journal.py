@@ -379,8 +379,11 @@ class NoticeTests(JournalTestCase):
         self.graph_hub.write(self.gid, "4", "comment", "a")
         self.pull()
         state = self.state()
-        state["pulled_at"] = time.time()  # pulled just now: no background sync from this test
+        state["pulled_at"] = time.time()
         hubstate.save_state(self.gid, state)
+        # paused: the hook never starts a real background sync, however slow the runner
+        back = {"failures": 1, "next_try": time.time() + 3600, "error": "test"}
+        hubstate.save_backoff(back)
         env = dict(os.environ, CLAUDE_PLUGIN_DATA=str(self.state_dir))
         payload = {"session_id": "s2", "cwd": str(self.tmp), "prompt": "x" * 5000}
         r = subprocess.run([helpers.find_bash(), HOOK_SH.as_posix(), "prompt"],
@@ -394,7 +397,7 @@ class NoticeTests(JournalTestCase):
                            input=json.dumps(payload).encode("utf-8"), capture_output=True,
                            env=env)
         self.assertEqual((r.returncode, r.stdout, r.stderr), (0, b"", b""))
-        self.assertEqual(hubstate.marked("pull"), set())  # nothing was started
+        self.assertEqual(hubstate.load_backoff(), back)  # still paused: nothing was started
 
     def test_the_hook_does_not_start_python_with_the_hub_off(self):
         config = Path(os.environ["HOME"]) / ".flagman" / "config.json"
