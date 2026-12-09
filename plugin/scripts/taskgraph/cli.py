@@ -15,6 +15,8 @@ USAGE = """\
 usage: fm [--root DIR] TASK COMMAND [ARGS]   (arguments are key=value)
        fm --version
        fm hub login [URL] | hub logout | hub config [notes=POLICY] [ca_file=PATH]
+       fm hub publish [TASK] [--overwrite] | hub link [TASK] | hub status [TASK]
+       fm hub unpublish [TASK] [--delete]
   init TITLE [lang=en|ru] [due=YYYY-MM-DD] [link=LABEL|HREF]...
   import FILE.json
   start ID | done ID | ask ID QUESTION | next ID [status=]   [summary=] on each
@@ -33,7 +35,9 @@ usage: fm [--root DIR] TASK COMMAND [ARGS]   (arguments are key=value)
   open [--no-browser]     copy the page next to taskgraph.js and open it
 """
 
-HUB_COMMANDS = ("login", "logout", "config")  # hubcli.COMMANDS, without importing it
+# hubcli.COMMANDS and GRAPH_COMMANDS, without importing it
+HUB_COMMANDS = ("login", "logout", "config", "publish", "link", "status", "unpublish", "sync")
+HUB_GRAPH_COMMANDS = ("publish", "link", "status", "unpublish")
 _KEY = re.compile(r"^([a-z]+)=(.*)$", re.DOTALL)
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -475,11 +479,12 @@ def _run(argv: list[str], cwd: str, out, err) -> int:
     if args[:1] == ["hub"] and (len(args) == 1 or args[1] in HUB_COMMANDS):
         if len(args) == 1:
             raise UsageError("hub needs a command: %s" % ", ".join(HUB_COMMANDS))
-        if root is not None:
+        if root is not None and args[1] not in HUB_GRAPH_COMMANDS:
             raise UsageError("--root does not apply to hub %s" % args[1])
         from . import hubcli  # only here: graph commands stay as fast as in 1.0
         try:
-            return hubcli.run(args[1:], out, err, "flagman-fm/%s" % _plugin_version())
+            return hubcli.run(args[1:], out, err, "flagman-fm/%s" % _plugin_version(),
+                              cwd, root)
         except hubcli.HubUsage as exc:
             raise UsageError(str(exc), usage=False) from None
     if len(args) < 2:
@@ -492,7 +497,11 @@ def _run(argv: list[str], cwd: str, out, err) -> int:
         return _cmd_open(folder, rest, out)
     if command == "show":
         _parse_args(rest, set(), max_pos=0, cmd="show")
-        out.write("\n".join(model.summary_lines(store.load(folder))) + "\n")
+        lines = model.summary_lines(store.load(folder))
+        if store.hub_on():  # one stat while the hub is off
+            from . import hubstate
+            lines += hubstate.show_lines(folder)
+        out.write("\n".join(lines) + "\n")
         return 0
     if command == "log":
         _, o = _parse_args(rest, {"n"}, max_pos=0, cmd="log")

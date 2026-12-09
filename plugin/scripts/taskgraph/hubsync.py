@@ -1,0 +1,526 @@
+"""Publishing graphs to the team hub and keeping them up to date.
+
+`fm hub publish | link | status | unpublish | sync`. A graph write never waits for the hub:
+it marks the folder and starts `fm hub sync` in the background (hubstate.after_write). The
+sync sends each marked graph's snapshot as docs/hub/protocol.md asks: at most one PUT in
+flight per graph, its body stored before it is sent and resent as it is until the hub
+answers; a 409 stops the graph until the owner decides; an unreachable hub pauses all
+syncs for a growing time.
+"""
+from __future__ import annotations
+
+import json
+import re
+import secrets
+import time
+from pathlib import Path
+
+from . import hubclient, hubhome, hubprep, hubstate, store
+from .hubclient import HubError, HubFailure, HubUnreachable, NotSignedIn
+from .hubstate import BLOCKING
+from .model import GraphError
+
+SYNC_TIMEOUT = 5.0       # seconds per request in the background
+COMMAND_TIMEOUT = 10.0   # while a person waits at the terminal
+LOCK_WAIT = 30.0         # a foreground command waits this long for a running sync
+PAUSE_FIRST = 15         # seconds of the first pause while the hub is unreachable
+PAUSE_MAX = 1800
+PAUSE_SIGNED_OUT = 1800  # until the person signs in again (login clears it)
+KEY_DAYS = 7             # the hub remembers an Idempotency-Key this long
+GRAPH_ID = re.compile(r"^[a-z0-9]{1,64}\Z")
+
+
+class HubUsage(Exception):
+    """Bad `fm hub` command line: one line, exit 2."""
+
+
+class _Later(Exception):
+    """The hub cannot be reached now: keep everything queued and pause."""
+
+    def __init__(self, message: str, retry_after: float | None = None,
+                 pause: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after, self.pause = retry_after, pause
+
+
+# ---------------------------------------------------------------- shared
+
+
+def _say(out, text: str) -> None:
+    out.write(text + "\n")
+
+
+def _config() -> dict:
+    config = hubhome.load_config()
+    if config is None or not config.get("hub"):
+        raise HubFailure("the hub is off; sign in first: fm hub login URL")
+    return config
+
+
+def _session(config: dict, user_agent: str, timeout: float) -> hubclient.Session:
+    try:
+        creds = hubhome.load_credentials()
+    except hubhome.HomeError as exc:
+        raise NotSignedIn(str(exc)) from None
+    if creds is None:
+        raise NotSignedIn("not signed in; run: fm hub login")
+    if creds.get("hub") and creds["hub"] != config["hub"]:
+        raise NotSignedIn("signed in to %s, not to %s; run: fm hub login"
+                          % (creds["hub"], config["hub"]))
+    client = hubclient.Client(config["hub"], ca_file=config.get("ca_file"), timeout=timeout,
+                              user_agent=user_agent)
+    return hubclient.Session(client, creds)
+
+
+def _transient(exc: HubError) -> bool:
+    """Worth sending again later: 408, 429, 5xx, or an answer that is not the hub's."""
+    return exc.status in (408, 429) or exc.status >= 500 or \
+        exc.code in ("bad_response", "redirect")
+
+
+def _later(exc: HubFailure) -> _Later:
+    return _Later(str(exc), getattr(exc, "retry_after", None))
+
+
+def _task_name(entry: dict) -> str:
+    return Path(entry["folder"]).name
+
+
+def _resolve_folder(task: str | None, cwd: str, root: str | None) -> Path:
+    if task:
+        return store.resolve_task(task, cwd, root)
+    found = store.find_graph_upwards(cwd)
+    if found is None:
+        raise HubUsage("no task folder here; pass TASK (the folder name or path)")
+    return found
+
+
+def _options(args: list, flags: tuple, cmd: str) -> tuple:
+    given = {a for a in args if a.startswith("--")}
+    unknown = given - set(flags)
+    if unknown:
+        raise HubUsage("%s does not take %s" % (cmd, ", ".join(sorted(unknown))))
+    pos = [a for a in args if not a.startswith("--")]
+    if len(pos) > 1:
+        raise HubUsage("%s takes one TASK" % cmd)
+    return (pos[0] if pos else None), given
+
+
+# ---------------------------------------------------------------- one graph
+
+
+def _send_create(sess: hubclient.Session, entry: dict) -> bool:
+    """Send the stored POST /graphs. True when the graph exists on the hub now."""
+    create = entry["create"]
+    if create.get("reached") and time.time() - create["first_try_at"] > KEY_DAYS * 86400:
+        entry["create"] = None  # the hub may have forgotten the key: the person decides
+        entry["problem"] = {"code": "expired"}
+        return False
+    try:
+        _, body, _ = sess.request("POST", "/api/v1/graphs",
+                                  data=create["body"].encode("utf-8"),
+                                  headers={"Idempotency-Key": create["key"]})
+    except HubUnreachable as exc:
+        create["reached"] = create.get("reached") or getattr(exc, "maybe_sent", True)
+        raise _later(exc) from None
+    except HubError as exc:
+        create["reached"] = True
+        if _transient(exc):
+            raise _later(exc) from None
+        entry["create"] = None  # refused for good
+        entry["problem"] = {"code": "key_reused" if exc.code == "idempotency_key_reused"
+                            else "refused", "hub_code": exc.code, "field": exc.field,
+                            "message": exc.text}
+        return False
+    gid, url, rev = (body or {}).get("id"), (body or {}).get("url"), (body or {}).get("rev")
+    if not isinstance(gid, str) or not GRAPH_ID.match(gid) or not _is_int(rev) \
+            or not isinstance(url, str) or not url.lower().startswith(("https://", "http://")):
+        create["reached"] = True
+        raise _Later("the hub sent an answer to publish without a graph id")
+    snapshot = _decode(create["body"])["snapshot"]
+    state = hubstate.load_state(gid)
+    state.update(rev=rev, sent=hubprep.content_hash(snapshot), put=None, problem=None,
+                 synced_at=hubstate.now_iso(),
+                 wait_since=_wait_since(body.get("wait_since"), snapshot))
+    hubstate.save_state(gid, state)
+    entry.update(id=gid, url=hubclient.clean(url, 500), create=None, problem=None)
+    return True
+
+
+def _send_put(sess: hubclient.Session, gid: str, state: dict) -> None:
+    """Send the stored PUT and record the hub's answer in `state` (saved)."""
+    put = state["put"]
+    try:
+        _, body, _ = sess.request("PUT", "/api/v1/graphs/%s/snapshot" % gid,
+                                  data=put["body"].encode("utf-8"))
+    except HubUnreachable as exc:
+        raise _later(exc) from None
+    except HubError as exc:
+        if _transient(exc):
+            raise _later(exc) from None
+        state["put"] = None  # refused for good: never resent
+        if exc.code == "rev_conflict":
+            rev = (exc.details or {}).get("rev") if isinstance(exc.details, dict) else None
+            state["problem"] = {"code": "conflict", "rev": rev if _is_int(rev) else None}
+        elif exc.status == 404:
+            state["problem"] = {"code": "gone"}
+        elif exc.status == 403:
+            state["problem"] = {"code": "owner", "owner": _owner(sess, gid)}
+        else:
+            state["problem"] = {"code": "refused", "hub_code": exc.code, "field": exc.field,
+                                "message": exc.text}
+        hubstate.save_state(gid, state)
+        return
+    rev = (body or {}).get("rev")
+    if not _is_int(rev):
+        raise _Later("the hub answered the snapshot without a rev")
+    snapshot = _decode(put["body"])["snapshot"]
+    state.update(rev=rev, sent=put["hash"], put=None, problem=None,
+                 synced_at=hubstate.now_iso(),
+                 wait_since=_wait_since(body.get("wait_since"), snapshot))
+    hubstate.save_state(gid, state)
+
+
+def _owner(sess: hubclient.Session, gid: str) -> str | None:
+    try:
+        owner = (sess.request("GET", "/api/v1/graphs/%s" % gid)[1] or {}).get("owner")
+        login = owner.get("login") if isinstance(owner, dict) else None
+        return hubclient.clean(login, 100) if isinstance(login, str) else None
+    except HubFailure:
+        return None
+
+
+def _wait_since(value, snapshot: dict) -> dict:
+    """wait_since with the prepared `wait` of each item it was received for (protocol "Answers
+    and wait-me"): an answer moves an item only while its question is the same."""
+    if not isinstance(value, dict):
+        return {}
+    waits = {it.get("id"): it.get("wait") or "" for it in snapshot.get("items") or []}
+    return {k: {"since": v, "wait": waits.get(k, "")} for k, v in value.items()
+            if isinstance(k, str) and _is_int(v)}
+
+
+def _sync_graph(sess: hubclient.Session, entry: dict, graphs: list, context: dict) -> None:
+    """Bring one published graph up to date. Raises _Later when the hub cannot be reached."""
+    if entry.get("create"):
+        try:
+            done = _send_create(sess, entry)
+        finally:
+            hubstate.save_registry(graphs)
+        if not done:
+            return
+    gid = entry.get("id")
+    if not gid or not GRAPH_ID.match(gid):
+        return
+    state = hubstate.load_state(gid)
+    if state.get("problem") and state["problem"].get("code") in BLOCKING:
+        return
+    if state.get("put"):  # an unanswered PUT goes first, exactly as it was
+        _send_put(sess, gid, state)
+        if state.get("problem"):
+            return
+    try:
+        local = store.load(Path(entry["folder"]))
+        snapshot = hubprep.prepare(local, context, base_rev=state["rev"])
+    except (GraphError, hubprep.PrepareError) as exc:
+        state["problem"] = {"code": "local", "message": str(exc)}
+        hubstate.save_state(gid, state)
+        return
+    digest = hubprep.content_hash(snapshot)
+    if state.get("problem") or digest != state.get("sent"):
+        state["problem"] = None
+    if digest == state.get("sent"):
+        hubstate.save_state(gid, state)
+        return
+    body = hubprep.encode({"base_rev": state["rev"], "snapshot": snapshot})
+    state["put"] = {"body": body.decode("utf-8"), "hash": digest}
+    hubstate.save_state(gid, state)  # stored before it is sent
+    _send_put(sess, gid, state)
+
+
+def _decode(text: str) -> dict:
+    return json.loads(text)
+
+
+def _is_int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+# ---------------------------------------------------------------- background sync
+
+
+def run_sync(user_agent: str, rounds: int = 5) -> int:
+    """`fm hub sync`: send what writes asked for, then go again if more came in meanwhile.
+    Quiet: what happened is in ~/.flagman (fm hub status, fm show)."""
+    if not hubhome.hub_enabled():
+        return 0
+    lock = hubstate.Lock()
+    for _ in range(rounds):
+        if hubstate.in_backoff() or not lock.acquire():
+            return 0  # paused, or the sync that holds the lock sees the new requests
+        try:
+            for _ in range(rounds):
+                if not _sync_marked(lock, user_agent):
+                    break
+        except Exception as exc:  # a bug must not make every write start a crashing sync
+            _pause("sync failed: %s" % (str(exc) or type(exc).__name__), PAUSE_MAX)
+        finally:
+            lock.release()
+        # a write that came after the last look found the lock taken and left it to us
+        if not hubstate.marked():
+            return 0
+    return 0
+
+
+def _sync_marked(lock: hubstate.Lock, user_agent: str) -> bool:
+    """One pass over the graphs that asked for a sync or have something unanswered.
+    False when there was nothing to do or the hub is unreachable."""
+    config = hubhome.load_config() or {}
+    graphs = hubstate.load_registry()
+    wanted = hubstate.marked()
+    known = {hubstate.marker_name(g["folder"]) for g in graphs}
+    for name in wanted - known:  # unpublished meanwhile
+        try:
+            (hubstate.sync_dir() / "want" / name).unlink()
+        except OSError:
+            pass
+    work = [g for g in graphs if g.get("hub") == config.get("hub") and (
+        hubstate.marker_name(g["folder"]) in wanted or g.get("create")
+        or (g.get("id") and GRAPH_ID.match(g["id"]) and hubstate.load_state(g["id"]).get("put")))]
+    for g in graphs:
+        if g.get("hub") != config.get("hub"):
+            hubstate.unmark(g["folder"])  # published on another hub: waits for that one
+    if not work:
+        return False
+    try:
+        sess = _session(config, user_agent, SYNC_TIMEOUT)
+    except NotSignedIn as exc:
+        _pause(str(exc), PAUSE_SIGNED_OUT)
+        return False
+    except HubFailure as exc:
+        _pause(str(exc), PAUSE_MAX)
+        return False
+    context = hubprep.local_context()
+    for entry in work:
+        lock.touch()
+        hubstate.unmark(entry["folder"])  # a write from now on marks it again
+        try:
+            _sync_graph(sess, entry, graphs, context)
+        except _Later as exc:
+            hubstate.mark(entry["folder"])
+            _pause(str(exc), exc.pause, exc.retry_after)
+            return False
+        except NotSignedIn as exc:
+            hubstate.mark(entry["folder"])
+            _pause(str(exc), PAUSE_SIGNED_OUT)
+            return False
+    hubstate.save_backoff(None)
+    return True
+
+
+def _pause(message: str, pause: float | None = None, retry_after: float | None = None) -> None:
+    back = hubstate.load_backoff()
+    failures = int(back.get("failures") or 0) + 1 if isinstance(back.get("failures"), int) \
+        else 1
+    wait = pause if pause is not None else min(PAUSE_MAX, PAUSE_FIRST * 2 ** (failures - 1))
+    if retry_after is not None:
+        wait = max(wait, min(retry_after, PAUSE_MAX))
+    hubstate.save_backoff({"failures": failures, "error": hubclient.clean(message),
+                           "since": back.get("since") or hubstate.now_iso(),
+                           "next_try": time.time() + wait})
+
+
+# ---------------------------------------------------------------- commands
+
+
+def _locked(fn):
+    def run(*args, **kwargs):
+        lock = hubstate.Lock()
+        if not lock.acquire(wait=LOCK_WAIT):
+            raise HubFailure("another fm hub command or sync is running; try again")
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            lock.release()
+    return run
+
+
+def publish(args: list, cwd: str, root: str | None, out, err, user_agent: str) -> int:
+    task, flags = _options(args, ("--overwrite",), "publish")
+    folder = _resolve_folder(task, cwd, root)
+    return _locked(_publish)(folder, "--overwrite" in flags, out, err, user_agent)
+
+
+def _publish(folder: Path, overwrite: bool, out, err, user_agent: str) -> int:
+    config = _config()
+    hub = config["hub"]
+    graphs = hubstate.load_registry()
+    entry = hubstate.find(graphs, folder)
+    name = folder.name
+    if entry is not None and entry.get("hub") != hub:
+        raise HubFailure("%s is published on %s; to publish it on %s, first run: "
+                         "fm hub unpublish %s" % (name, entry.get("hub"), hub, name))
+    if entry is not None and not entry.get("id") and not entry.get("create"):
+        graphs.remove(entry)  # an earlier publish the hub refused: start over
+        entry = None
+    if entry is not None and entry.get("id"):
+        state = hubstate.load_state(entry["id"])
+        problem = state.get("problem") or {}
+        if problem.get("code") == "conflict":
+            if not overwrite:
+                err.write("error: %s\n" % hubstate.describe_problem(problem, name))
+                return 1
+            if not _is_int(problem.get("rev")):
+                raise HubFailure("the hub did not say which version it holds; try again later")
+            state.update(rev=problem["rev"], problem=None, put=None, sent=None)
+        elif problem.get("code") == "gone":
+            hubstate.drop_state(entry["id"])
+            graphs.remove(entry)
+            entry = None
+        elif problem.get("code") == "owner":
+            raise HubFailure(hubstate.describe_problem(problem, name))
+        elif problem:
+            state["problem"] = None  # refused before: try again
+        if entry is not None:
+            hubstate.save_state(entry["id"], state)
+    sess = _session(config, user_agent, COMMAND_TIMEOUT)
+    context = hubprep.local_context()
+    if entry is None:
+        try:
+            snapshot = hubprep.prepare(store.load(folder), context)
+        except hubprep.PrepareError as exc:
+            err.write("error: %s\n" % exc)
+            return 1
+        entry = {"folder": str(folder.resolve()), "hub": hub, "id": None, "url": None,
+                 "published_at": hubstate.now_iso(), "problem": None,
+                 "create": {"key": secrets.token_urlsafe(24),
+                            "body": hubprep.encode({"snapshot": snapshot}).decode("utf-8"),
+                            "first_try_at": time.time(), "reached": False}}
+        graphs.append(entry)
+        hubstate.save_registry(graphs)  # stored before it is sent
+    try:
+        _sync_graph(sess, entry, graphs, context)
+    except _Later as exc:
+        hubstate.mark(folder)
+        raise HubFailure("%s; it is sent again with the next fm write or fm hub publish %s"
+                         % (exc, name)) from None
+    hubstate.unmark(folder)
+    problem = entry.get("problem") or (
+        hubstate.load_state(entry["id"]).get("problem") if entry.get("id") else None)
+    if problem:
+        err.write("error: %s\n" % hubstate.describe_problem(problem, name))
+        return 1
+    _say(out, "ok: %s is on the hub: %s" % (name, entry["url"]))
+    return 0
+
+
+def link(args: list, cwd: str, root: str | None, out, err) -> int:
+    task, _ = _options(args, (), "link")
+    folder = _resolve_folder(task, cwd, root)
+    entry = hubstate.find(hubstate.load_registry(), folder)
+    if entry is None or not entry.get("url"):
+        err.write("error: %s is not published%s; run: fm hub publish %s\n" % (
+            folder.name, " yet" if entry is not None else "", folder.name))
+        return 1
+    _say(out, entry["url"])
+    return 0
+
+
+def status(args: list, cwd: str, root: str | None, out, err) -> int:
+    task, _ = _options(args, (), "status")
+    config = hubhome.load_config()
+    if config is None or not config.get("hub"):
+        _say(out, "the hub is off; turn it on with: fm hub login URL")
+        return 0
+    try:
+        creds = hubhome.load_credentials()
+        who = "signed in as @%s" % ((creds.get("user") or {}).get("login") or "?") \
+            if creds else "not signed in (fm hub login)"
+    except hubhome.HomeError as exc:
+        who = "credentials unreadable: %s" % exc
+    _say(out, "hub: %s, %s" % (config["hub"], who))
+    back = hubstate.load_backoff()
+    if back.get("error"):
+        when = time.strftime("%H:%M", time.localtime(back.get("next_try") or 0))
+        _say(out, "sync: paused%s since %s: %s" % (
+            " until %s" % when if hubstate.in_backoff() else "",
+            str(back.get("since") or "?").replace("T", " "), back["error"]))
+    graphs = hubstate.load_registry()
+    if task is not None:
+        entry = hubstate.find(graphs, _resolve_folder(task, cwd, root))
+        if entry is None:
+            err.write("error: %s is not published\n" % task)
+            return 1
+        graphs = [entry]
+    if not graphs:
+        _say(out, "no published graphs; publish one with: fm hub publish TASK")
+    for entry in graphs:
+        for line in _status_lines(entry, config["hub"]):
+            _say(out, line)
+    return 0
+
+
+def _status_lines(entry: dict, hub: str) -> list:
+    name = _task_name(entry)
+    lines = ["%s: %s" % (name, entry.get("url") or "not published yet")]
+    lines.append("  folder: %s" % entry["folder"])
+    if entry.get("hub") != hub:
+        lines.append("  published on %s, not synced while signed in to another hub"
+                     % entry.get("hub"))
+    if entry.get("create"):
+        lines.append("  publish not answered yet; it is sent again")
+    if entry.get("problem"):
+        lines.append("  " + hubstate.describe_problem(entry["problem"], name))
+    if entry.get("id") and GRAPH_ID.match(entry["id"]):
+        state = hubstate.load_state(entry["id"])
+        lines.append("  rev %s, last synced %s" % (
+            state.get("rev"), (state.get("synced_at") or "never").replace("T", " ")))
+        if state.get("put"):
+            lines.append("  a snapshot not answered yet; it is sent again")
+        elif hubstate.sync_pending(entry["folder"]):
+            lines.append("  changes waiting to be sent")
+        if state.get("problem"):
+            lines.append("  " + hubstate.describe_problem(state["problem"], name))
+    return lines
+
+
+def unpublish(args: list, cwd: str, root: str | None, out, err, user_agent: str) -> int:
+    task, flags = _options(args, ("--delete",), "unpublish")
+    folder = _resolve_folder(task, cwd, root)
+    return _locked(_unpublish)(folder, "--delete" in flags, out, err, user_agent)
+
+
+def _unpublish(folder: Path, delete: bool, out, err, user_agent: str) -> int:
+    graphs = hubstate.load_registry()
+    entry = hubstate.find(graphs, folder)
+    name = folder.name
+    if entry is None:
+        err.write("error: %s is not published\n" % name)
+        return 1
+    gid = entry.get("id")
+    if delete and gid:
+        config = _config()
+        if entry.get("hub") != config["hub"]:
+            raise HubFailure("%s is on %s; sign in there to delete it" % (name, entry.get("hub")))
+        try:
+            _session(config, user_agent, COMMAND_TIMEOUT).request(
+                "DELETE", "/api/v1/graphs/%s" % gid)
+        except HubError as exc:
+            if exc.status != 404:
+                raise
+    graphs.remove(entry)
+    hubstate.save_registry(graphs)
+    hubstate.unmark(folder)
+    if gid and GRAPH_ID.match(gid):
+        hubstate.drop_state(gid)
+    if delete and gid:
+        _say(out, "ok: %s deleted from the hub and no longer synced" % name)
+    elif gid:
+        _say(out, "ok: %s is no longer synced; it stays on the hub at %s "
+                  "(delete it with: fm hub unpublish %s --delete)" % (name, entry.get("url"), name))
+    elif entry.get("create"):
+        _say(out, "ok: %s is no longer published (a publish that got no answer may have "
+                  "reached the hub; delete it there if it did)" % name)
+    else:
+        _say(out, "ok: %s is no longer published" % name)
+    return 0
