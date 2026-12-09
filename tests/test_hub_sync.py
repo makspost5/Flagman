@@ -567,6 +567,23 @@ class SyncTests(SyncTestCase):
         self.assertTrue(hubstate.in_backoff())  # so the sleeper branch was reached
         self.assertTrue(hubstate.marked())
 
+    def test_the_full_host_name_is_remembered(self):
+        path = hubstate.sync_dir() / "host.json"
+        name = hubprep.socket.gethostname()
+        with mock.patch.object(hubprep, "_fqdn", lambda n: "box9.corp.example.com"):
+            hubsync._context()
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")),
+                         {"name": name, "fqdn": "box9.corp.example.com"})
+        with mock.patch.object(hubprep, "_fqdn", lambda n: "box9"):  # off the VPN
+            ctx = hubsync._context()
+        self.assertIn("box9.corp.example.com", ctx["hosts"])
+        self.assertIn("box9.corp.example.com", path.read_text(encoding="utf-8"), "kept")
+        path.write_text(json.dumps({"name": "other", "fqdn": "x.corp.example.com"}),
+                        encoding="utf-8")
+        with mock.patch.object(hubprep, "_fqdn", lambda n: ""):
+            ctx = hubsync._context()
+        self.assertNotIn("x.corp.example.com", ctx["hosts"], "another machine's name")
+
     def test_signed_out_pauses(self):
         hubhome.delete_credentials()
         self.fm("start", "3")
@@ -749,18 +766,27 @@ class PrepareTests(unittest.TestCase):
         self.assertTrue(sent["items"][0]["summary"].startswith("logs in ~"))
 
     def test_a_slow_dns_does_not_hold_the_sync(self):
+        release = __import__("threading").Event()
+
         def slow():
-            time.sleep(5)
+            release.wait(10)
             return "late.example.com"
         with mock.patch.object(hubprep.socket, "getfqdn", slow), \
-                mock.patch.object(hubprep, "FQDN_WAIT", 0.2), \
-                mock.patch.dict(hubprep._FQDN, clear=True), \
-                mock.patch.dict(hubprep._ASKING, clear=True):
+                mock.patch.object(hubprep, "FQDN_WAIT", 0.2):
             start = time.monotonic()
-            self.assertEqual(hubprep._fqdn("box"), "")
-            self.assertLess(time.monotonic() - start, 2)
-            ctx = hubprep.local_context("box9.corp.example.com")
-            self.assertIn("box9.corp.example.com", ctx["hosts"])
+            self.assertEqual(hubprep._fqdn("box-slow-test"), "")
+            self.assertEqual(hubprep._fqdn("box-slow-test"), "", "waits only once")
+            self.assertLess(time.monotonic() - start, 1)
+            release.set()
+            hubprep._ASKING["box-slow-test"].join(5)
+        self.assertEqual(hubprep._fqdn("box-slow-test"), "late.example.com", "a late answer is kept")
+
+    def test_the_remembered_full_name_is_always_replaced(self):
+        for dns in ("", "box9"):  # timed out, or failed fast with the short name
+            with self.subTest(dns=dns), mock.patch.object(hubprep, "_fqdn", lambda n: dns):
+                ctx = hubprep.local_context("box9.corp.example.com")
+                self.assertIn("box9.corp.example.com", ctx["hosts"])
+                self.assertEqual(ctx["fqdn"], "")
 
     def test_content_hash(self):
         a = {"version": 1, "task": {"key": "K", "due": None}, "stages": ["a", "b"]}

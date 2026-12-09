@@ -138,11 +138,10 @@ def _fqdn(name: str) -> str:
                 _FQDN[name] = socket.getfqdn()
             except OSError:
                 _FQDN[name] = ""
-        t = _ASKING.get(name)
-        if t is None:
+        if name not in _ASKING:  # wait only the first time; later calls take what is there
             t = _ASKING[name] = threading.Thread(target=ask, daemon=True)
             t.start()
-        t.join(FQDN_WAIT)
+            t.join(FQDN_WAIT)
     return _FQDN.get(name, "")
 
 
@@ -152,15 +151,19 @@ _ASKING: dict = {}
 def local_context(known_fqdn: str = "") -> dict:
     """This machine's home directory and host names, for step 3. May ask DNS for the full
     host name: call it from the background sync or a command a person waits for, never
-    from a graph write. `known_fqdn`: the full name from an earlier run, used when DNS does
-    not answer in time (fqdn() in the result is what to remember)."""
+    from a graph write. `known_fqdn`: the full name from an earlier run, replaced too, so
+    that a slow or failing DNS does not send the domain ("fqdn" in the result is the name
+    DNS gave now, to remember)."""
     hosts = set()
     for name in (socket.gethostname(), os.environ.get("COMPUTERNAME") or ""):
         if name:
             hosts.update((name, name.split(".")[0]))
-    full = _fqdn(socket.gethostname()) or known_fqdn
-    if full and not full.startswith("localhost"):
-        hosts.update((full, full.split(".")[0]))
+    full = _fqdn(socket.gethostname())
+    if "." not in full:  # DNS failed fast and gave the short name back: not a full name
+        full = ""
+    for name in (full, known_fqdn):  # both: replacing too much only costs a word
+        if name and not name.startswith("localhost"):
+            hosts.update((name, name.split(".")[0]))
     return {"os": "windows" if os.name == "nt" else "posix", "home": str(Path.home()),
             "hosts": sorted(h for h in hosts if h), "fqdn": full or ""}
 
