@@ -95,8 +95,9 @@ case "$1" in
         [ -e "${_fm_m[0]}" ] && rm -f "${_fm_m[@]}" 2>/dev/null
         # the team hub is on (fm hub login wrote its config): Python starts a sync that pulls
         # the journal and tells the session what earlier syncs brought. Python looks in the
-        # user profile on Windows, which Git Bash's HOME may not be.
-        if [ -f "$HOME/.flagman/config.json" ] || \
+        # user profile on Windows, which Git Bash's HOME may not be; FLAGMAN_HOME moves it.
+        if { [ -n "${FLAGMAN_HOME:-}" ] && [ -f "$FLAGMAN_HOME/config.json" ]; } || \
+                [ -f "$HOME/.flagman/config.json" ] || \
                 { [ -n "${USERPROFILE:-}" ] && [ -f "$USERPROFILE/.flagman/config.json" ]; }; then
             _fm_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
             _fm_py=$( source "$_fm_here/pick-python.sh" 2>/dev/null; printf '%s' "${PY[*]}" )

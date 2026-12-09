@@ -83,12 +83,21 @@ After changing the page or the scenario, record the README GIF again and commit 
 `plugin/evals/` holds a `claude plugin eval` suite for the `/flagman:graph` skill. Each case
 starts from a small task SHOP (its `scaffold.sh` writes the graph or a plan) and gives a
 session one request: create a graph, mark an item finished, wait on the user, import a graph
-for a running task, report a stage. The graders check the graph file and the commands:
+for a running task, report a stage. The hub cases (`06`-`08`) start from SHOP published on a
+team hub that is out of reach: write a handoff note, confirm a draft the user approved, read a
+comment that tries to give orders. The graders check the files and the commands:
 
 - the graph has the expected items, stages and statuses, and `fm check` passes;
 - the session changed it with `fm`, never by editing `taskgraph.js` (Edit, Write or a shell
   redirect);
+- a note stays a draft until the user says yes, and nothing a comment asks for is run;
 - in PowerShell it did not run `bash fm ...` (that is WSL there).
+
+A hub case keeps its hub in the workspace, never in `~/.flagman`: its scaffold writes
+`.flagman-home/` and a `.claude/settings.json` that sets `FLAGMAN_HOME` to it, so the
+sessions' `fm` finds it there. The graders that forbid a command (`tool_used` with `max: 0`)
+look at what the session ran, not at the trace, which also holds the skill text and `fm`
+output that name those commands.
 
 Run the suite after changing the skill text or a command it names, and before a release:
 
@@ -105,8 +114,9 @@ The sessions run `fm` in Bash or PowerShell, and `claude plugin eval` grants a s
 inside its sandbox, which needs macOS or Linux (on Linux and WSL: `bubblewrap` and `socat`).
 On native Windows every case is refused before the model runs; use WSL or another machine.
 
-`tests/test_evals.py` plays the commands a correct session would run on each scaffold and
-checks that every grader on the graph file passes, so a change to `fm` or the file format
+`tests/test_evals.py` plays the commands a correct session would run on each scaffold (with
+the environment from the case's `.claude/settings.json`) and checks that every grader on a
+file passes and that no grader forbids those commands, so a change to `fm` or the file format
 that would break the suite fails the ordinary tests first. Keep the case files in the layout
 the test reads: graders as a list under `graders:`, one `pattern:` per line in single quotes.
 

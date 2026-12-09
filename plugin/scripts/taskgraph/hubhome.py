@@ -32,6 +32,11 @@ class HomeError(Exception):
 
 
 def flagman_dir() -> Path:
+    """~/.flagman, or the absolute path in FLAGMAN_HOME (the skill evals keep a hub there);
+    a relative FLAGMAN_HOME is ignored, as it would differ from one folder to the next."""
+    env = os.environ.get("FLAGMAN_HOME")
+    if env and os.path.isabs(env):
+        return Path(env)
     return Path.home() / ".flagman"
 
 

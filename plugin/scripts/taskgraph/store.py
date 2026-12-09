@@ -151,7 +151,9 @@ def update(folder: Path, change: Callable[[dict], str],
 def hub_on() -> bool:
     """hubhome.hub_enabled() without importing the hub modules: graph commands load none of
     them while the hub is off."""
-    return (Path.home() / ".flagman" / "config.json").is_file()
+    env = os.environ.get("FLAGMAN_HOME")
+    home = Path(env) if env and os.path.isabs(env) else Path.home() / ".flagman"
+    return (home / "config.json").is_file()
 
 
 def _notify_hub(folder: Path) -> None:

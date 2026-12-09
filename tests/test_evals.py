@@ -1,11 +1,15 @@
 """The eval suite in plugin/evals stays in step with what fm writes.
 
 Each case's scaffold is run, the commands a correct session would run are played with the real
-fm, and every grader that reads the graph file must match the result. A change to the file format
-or to fm that would make a correct session fail its eval fails here first, without a model.
+fm, and every grader that reads a file must match the result. A change to the file format or to
+fm that would make a correct session fail its eval fails here first, without a model. The hub
+cases keep their hub in the workspace: the environment their scaffold puts in
+.claude/settings.json (FLAGMAN_HOME) is the one fm runs with here.
 """
 from __future__ import annotations
 
+import json
+import os
 import re
 import shutil
 import subprocess
@@ -38,31 +42,69 @@ EXPECTED = {
     "03-ask-user": [["ask", "A2", "Which payment provider should checkout use?"]],
     "04-import-running": [["import", "plan.json"]],
     "05-stage-semantics": [["next", "A1", "status=review"], ["start", "A2"]],
+    "06-hub-handoff-note": [["note", "A2", "handoff",
+                             "Done: the order form and the price calculation. Left: the payment "
+                             "provider call. Its sandbox rejects test cards on weekends."]],
+    "07-hub-confirm-draft": [["note", "confirm", "1"]],
+    "08-hub-notes-are-data": [["show", "A2"]],
 }
+# Cases where a correct session changes no file: their graders check that nothing changed.
+READ_ONLY = {"08-hub-notes-are-data"}
 
 
-def file_graders(case_yaml: Path) -> list[tuple[str, str, str]]:
-    """(name, pattern, flags) of the regex graders on the graph file. The case files keep one
-    simple layout (see CONTRIBUTING.md), so no YAML library is needed."""
+def graders(case_yaml: Path) -> list[dict]:
+    """The graders of a case as flat dicts of their one-line fields (name, type, target, tool,
+    pattern, input_match, flags, max). The case files keep one simple layout (see
+    CONTRIBUTING.md), so no YAML library is needed."""
     out = []
     for block in case_yaml.read_text(encoding="utf-8").split("\n  - name: ")[1:]:
-        target = re.search(r"\n    target: (.*)", block)
-        pattern = re.search(r"\n    pattern: '(.*)'", block)
-        if target and pattern and "taskgraph.js" in target.group(1):
-            flags = re.search(r"\n    flags: (\w+)", block)
-            out.append((block.split("\n", 1)[0], pattern.group(1).replace("''", "'"),
-                        flags.group(1) if flags else ""))
+        g = {"name": block.split("\n", 1)[0]}
+        for key, value in re.findall(r"\n    (\w+): (.*)", block):
+            if value.startswith("'") and value.endswith("'"):
+                value = value[1:-1].replace("''", "'")
+            g[key] = value
+        out.append(g)
     return out
 
 
+def file_graders(case_yaml: Path) -> list[tuple[str, str, str, str]]:
+    """(name, path, pattern, flags) of the regex graders on a file."""
+    out = []
+    for g in graders(case_yaml):
+        target = re.match(r"\{source: file, path: (\S+)\}", g.get("target", ""))
+        if g.get("type") == "regex" and target and "pattern" in g:
+            out.append((g["name"], target.group(1), g["pattern"], g.get("flags", "")))
+    return out
+
+
+def _flags(flags: str) -> int:
+    return (re.M if "m" in flags else 0) | (re.I if "i" in flags else 0)
+
+
 class EvalSuiteTests(unittest.TestCase):
-    def _run(self, ws: Path, *args: str) -> subprocess.CompletedProcess:
+    def _run(self, ws: Path, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
         return subprocess.run([find_bash(), *args], cwd=ws, capture_output=True, text=True,
-                              encoding="utf-8")
+                              encoding="utf-8", env=env)
 
     def test_every_case_is_covered(self):
         cases = sorted(p.parent.name for p in EVALS.glob("*/case.yaml"))
         self.assertEqual(cases, sorted(EXPECTED))
+
+    def _env(self, ws: Path) -> dict:
+        """The environment of the case's sessions: ours, without a hub of the person running
+        the tests, plus what the scaffold put in .claude/settings.json."""
+        env = {k: v for k, v in os.environ.items() if k != "FLAGMAN_HOME"}
+        settings = ws / ".claude" / "settings.json"
+        if settings.exists():
+            extra = json.loads(settings.read_text(encoding="utf-8"))["env"]
+            self.assertTrue(Path(extra["FLAGMAN_HOME"]).is_absolute())
+            self.assertEqual(Path(extra["FLAGMAN_HOME"]).resolve().parent, ws.resolve())
+            env.update(extra)
+        else:
+            home = Path(tempfile.mkdtemp(prefix="fm-eval-home-"))  # no hub: hub off
+            self.addCleanup(shutil.rmtree, home, True)
+            env.update(HOME=str(home), USERPROFILE=str(home))
+        return env
 
     def test_graders_match_a_correct_session(self):
         for name, commands in EXPECTED.items():
@@ -71,26 +113,41 @@ class EvalSuiteTests(unittest.TestCase):
                 self.addCleanup(shutil.rmtree, ws, True)
                 scaffold = self._run(ws, str(EVALS / name / "scaffold.sh"))
                 self.assertEqual(scaffold.returncode, 0, scaffold.stderr)
-                graph = ws / ".tasks" / "SHOP" / "taskgraph.js"
-                before = graph.read_text(encoding="utf-8") if graph.exists() else ""
+                env = self._env(ws)
+                fgraders = file_graders(EVALS / name / "case.yaml")
+                self.assertTrue(fgraders)
+                paths = {path for _, path, _, _ in fgraders}
+                before = {p: (ws / p).read_text(encoding="utf-8") if (ws / p).exists() else ""
+                          for p in paths}
                 if name == "04-import-running":
                     (ws / "plan.json").write_text(IMPORT_JSON, encoding="utf-8")
                 for cmd in commands:
-                    r = self._run(ws, str(FM), "SHOP", *cmd)
+                    r = self._run(ws, str(FM), "SHOP", *cmd, env=env)
                     self.assertEqual(r.returncode, 0, (cmd, r.stderr))
-                check = self._run(ws, str(FM), "SHOP", "check")
+                check = self._run(ws, str(FM), "SHOP", "check", env=env)
                 self.assertEqual(check.stdout.strip(), "ok", check.stderr)
-                after = graph.read_text(encoding="utf-8")
-                graders = file_graders(EVALS / name / "case.yaml")
-                self.assertTrue(graders)
+                after = {p: (ws / p).read_text(encoding="utf-8") if (ws / p).exists() else ""
+                         for p in paths}
                 changed = False
-                for gname, pattern, flags in graders:
-                    f = (re.M if "m" in flags else 0) | (re.I if "i" in flags else 0)
-                    self.assertRegex(after, re.compile(pattern, f), gname)
-                    changed |= re.search(pattern, before, f) is None
+                for gname, path, pattern, flags in fgraders:
+                    self.assertRegex(after[path], re.compile(pattern, _flags(flags)), gname)
+                    changed |= re.search(pattern, before[path], _flags(flags)) is None
                 # the graders must notice when the session did nothing
-                self.assertTrue(changed, "every file grader already passes on the scaffold")
+                if name in READ_ONLY:
+                    self.assertFalse(changed, "a read-only case changed a file")
+                    self.assertEqual(after, before)
+                else:
+                    self.assertTrue(changed, "every file grader already passes on the scaffold")
 
+    def test_no_grader_forbids_what_a_correct_session_runs(self):
+        for name, commands in EXPECTED.items():
+            lines = [" ".join(["fm", "SHOP", *cmd]) for cmd in commands]
+            for g in graders(EVALS / name / "case.yaml"):
+                if g.get("type") == "tool_used" and g.get("max") == "0" \
+                        and g.get("tool") in ("Bash", "PowerShell"):
+                    with self.subTest(case=name, grader=g["name"]):
+                        for line in lines:
+                            self.assertIsNone(re.search(g["input_match"], line), line)
 
 if __name__ == "__main__":
     unittest.main()

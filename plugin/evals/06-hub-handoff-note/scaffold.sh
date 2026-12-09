@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# A published task SHOP on a team hub (notes=agent-confirm, the default): A1 done, A2 in progress.
+set -euo pipefail
+# The team hub lives in .flagman-home, not ~/.flagman: FLAGMAN_HOME reaches fm through the
+# workspace's .claude/settings.json, so the case never touches the operator's own hub.
+ws="$(pwd -W 2>/dev/null || pwd)"
+hub="$ws/.flagman-home"
+gid=g7k2m9
+mkdir -p .tasks/SHOP .claude "$hub/state/$gid" "$hub/sync"
+cat > .claude/settings.json <<EOF
+{"env": {"FLAGMAN_HOME": "$hub"}}
+EOF
+cat > "$hub/config.json" <<'EOF'
+{"hub": "https://hub.example.com"}
+EOF
+cat > "$hub/graphs.json" <<EOF
+{"version": 1, "graphs": [{"folder": "$ws/.tasks/SHOP", "hub": "https://hub.example.com",
+ "id": "$gid", "url": "https://hub.example.com/g/$gid", "published_at": "2026-12-09T10:00:00",
+ "problem": null}]}
+EOF
+# the hub is out of reach for now: no background sync starts, notes wait in the outbox
+cat > "$hub/sync/backoff.json" <<'EOF'
+{"failures": 1, "next_try": 4102444800, "error": "the hub is not reachable", "since": "2026-12-09T10:00:00"}
+EOF
+cat > .tasks/SHOP/taskgraph.js <<'EOF'
+// Task graph data. Written by fm (Flagman); do not edit by hand.
+window.TASKGRAPH = {
+ "version": 1,
+ "lang": "en",
+ "task": {"key": "SHOP", "title": "Online shop", "links": [], "due": null, "updated": "2026-12-09T10:00", "rev": 7},
+ "stages": ["plan", "code", "review", "PR", "merged", "done"],
+ "groups": [],
+ "sessions": [{"id": "01", "name": "backend", "dir": "", "note": "", "queue": ["A1", "A2", "A3"]}],
+ "items": [
+  {"id": "A1", "title": "Cart", "group": null, "session": "01", "stage": 5, "status": "done", "wait": "",
+   "deps": [], "summary": "add, remove and list cart items", "details": [], "links": [], "files": []},
+  {"id": "A2", "title": "Checkout", "group": null, "session": "01", "stage": 0, "status": "doing", "wait": "",
+   "deps": [{"id": "A1", "stage": 1, "note": ""}], "summary": "order form and price calculation written",
+   "details": [], "links": [], "files": []},
+  {"id": "A3", "title": "Order emails", "group": null, "session": "01", "stage": -1, "status": "todo", "wait": "",
+   "deps": [{"id": "A2", "note": ""}], "summary": "", "details": [], "links": [], "files": []}
+ ],
+ "conflicts": []
+};
+EOF
