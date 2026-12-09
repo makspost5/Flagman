@@ -5,9 +5,9 @@ name: hub
 on:
   push:
     branches: [main]
-    paths: ["hub/**", ".github/workflows/hub.yml"]
+    paths: ["hub/**", "docs/hub/**", ".github/workflows/hub.yml"]
   pull_request:
-    paths: ["hub/**", ".github/workflows/hub.yml"]
+    paths: ["hub/**", "docs/hub/**", ".github/workflows/hub.yml"]
   # New vulnerabilities are published every day: scan main once a week as well.
   schedule:
     - cron: "17 4 * * 1"

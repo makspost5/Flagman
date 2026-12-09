@@ -1,0 +1,118 @@
+{
+ "description": "The snapshot allow-list of the hub protocol v1 (docs/hub/protocol.md). A field not listed here is not sent by fm and is rejected by the hub. Node rules: see fixtures/README.md.",
+ "protocol": 1,
+ "snapshot": {
+  "type": "object",
+  "required": ["version", "lang", "stages"],
+  "fields": {
+   "version": {"type": "int", "enum": [1]},
+   "lang": {"type": "string", "enum": ["ru", "en"]},
+   "task": {
+    "type": "object",
+    "fields": {
+     "key": {"type": "string", "max": 200, "cut": true},
+     "title": {"type": "string", "max": 500, "cut": true},
+     "links": {"type": "list", "max": 50, "of": {"$ref": "link"}},
+     "due": {"type": "string", "max": 32, "cut": true},
+     "updated": {"type": "string", "max": 32, "cut": true},
+     "rev": {"type": "int", "min": 0}
+    }
+   },
+   "stages": {
+    "type": "list", "min": 2, "max": 30, "unique": true,
+    "of": {"type": "string", "min": 1, "max": 100}
+   },
+   "groups": {
+    "type": "list", "max": 200, "unique_key": "id",
+    "of": {
+     "type": "object",
+     "required": ["id"],
+     "fields": {
+      "id": {"type": "string", "min": 1, "max": 64},
+      "title": {"type": "string", "max": 500, "cut": true},
+      "estimate": {"type": "string", "max": 100, "cut": true}
+     }
+    }
+   },
+   "sessions": {
+    "type": "list", "max": 200, "unique_key": "id",
+    "of": {
+     "type": "object",
+     "required": ["id"],
+     "fields": {
+      "id": {"type": "string", "min": 1, "max": 64},
+      "name": {"type": "string", "max": 200, "cut": true},
+      "note": {"type": "string", "max": 1000, "cut": true},
+      "queue": {"type": "list", "max": 1000, "of": {"type": "string", "min": 1, "max": 64, "ref": "items"}}
+     }
+    }
+   },
+   "items": {
+    "type": "list", "max": 1000, "unique_key": "id",
+    "of": {
+     "type": "object",
+     "required": ["id", "stage", "status"],
+     "fields": {
+      "id": {"type": "string", "min": 1, "max": 64},
+      "title": {"type": "string", "max": 500, "cut": true},
+      "group": {"type": "string", "min": 1, "max": 64, "ref": "groups"},
+      "session": {"type": "string", "min": 1, "max": 64, "ref": "sessions"},
+      "stage": {"type": "int", "stage": "item"},
+      "status": {"type": "string", "enum": ["todo", "doing", "wait-me", "review", "done"]},
+      "wait": {"type": "string", "max": 4000, "cut": true},
+      "deps": {
+       "type": "list", "max": 200,
+       "of": {
+        "type": "object",
+        "required": ["id"],
+        "fields": {
+         "id": {"type": "string", "min": 1, "max": 64, "ref": "items"},
+         "stage": {"type": "int", "stage": "dep"},
+         "kind": {"type": "string", "enum": ["part"]},
+         "note": {"type": "string", "max": 1000, "cut": true}
+        }
+       }
+      },
+      "summary": {"type": "string", "max": 4000, "cut": true},
+      "details": {"type": "list", "max": 100, "of": {"type": "string", "max": 4000, "cut": true}},
+      "links": {"type": "list", "max": 50, "of": {"$ref": "link"}}
+     }
+    }
+   },
+   "conflicts": {
+    "type": "list", "max": 2000,
+    "of": {
+     "type": "object",
+     "required": ["a", "b"],
+     "fields": {
+      "a": {"type": "string", "min": 1, "max": 64, "ref": "items"},
+      "b": {"type": "string", "min": 1, "max": 64, "ref": "items"},
+      "why": {"type": "string", "max": 1000, "cut": true}
+     }
+    }
+   },
+   "history": {
+    "type": "list", "max": 100,
+    "of": {
+     "type": "object",
+     "required": ["msg"],
+     "fields": {
+      "rev": {"type": "int", "min": 0},
+      "at": {"type": "string", "max": 32, "cut": true},
+      "msg": {"type": "string", "max": 200, "cut": true}
+     }
+    }
+   }
+  }
+ },
+ "definitions": {
+  "link": {
+   "type": "object",
+   "required": ["href"],
+   "fields": {
+    "label": {"type": "string", "max": 200, "cut": true},
+    "href": {"type": "string", "min": 1, "max": 2048, "url": true}
+   }
+  }
+ }
+}

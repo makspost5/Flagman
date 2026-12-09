@@ -86,6 +86,7 @@ path instead of `NAME`. Setting both is an error.
 | `/api/v1/info` | Hub and protocol version, limits. No credentials. |
 | `/api/v1/device/code`, `/api/v1/token`, `/api/v1/token/revoke` | Sign-in of `fm` (`POST`), see [protocol](../docs/hub/protocol.md#authentication). |
 | `/api/v1/me` | The signed-in person: id, login, name and role. |
+| `/api/v1/graphs`, `/api/v1/graphs/{id}`, `/api/v1/graphs/{id}/snapshot` | Publish a graph, its metadata and delete, read and replace its snapshot, see [protocol](../docs/hub/protocol.md#snapshots). The hub keeps the last 200 snapshots of each graph. Links to graphs are built from `FLAGMAN_HUB_BASE_URL`; set it behind a proxy, or they use the address and scheme the request came with. |
 
 ## Sign-in
 

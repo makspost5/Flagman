@@ -12,6 +12,7 @@ import (
 
 	"github.com/makspost5/Flagman/hub/internal/api"
 	"github.com/makspost5/Flagman/hub/internal/auth"
+	"github.com/makspost5/Flagman/hub/internal/graphs"
 )
 
 // Pinger reports whether a dependency (the database) is usable.
@@ -26,7 +27,8 @@ type Options struct {
 	Web     fs.FS // static web assets, served at /
 	Version string
 	Auth    *auth.Service
-	BaseURL string // FLAGMAN_HUB_BASE_URL; empty: the URL a request came to
+	BaseURL string          // FLAGMAN_HUB_BASE_URL; empty: the URL a request came to
+	Graphs  *graphs.Service // nil: no graph endpoints (tests of the server alone)
 }
 
 // API is the version of the hub protocol this hub speaks (docs/hub/protocol.md).
@@ -34,7 +36,7 @@ const API = 1
 
 // Limits the hub announces in /api/v1/info.
 const (
-	snapshotBytes  = 1 << 20
+	snapshotBytes  = graphs.SnapshotBody
 	entryBodyBytes = 4096
 	entriesPage    = 500
 )
@@ -71,6 +73,9 @@ func New(o Options) http.Handler {
 	})
 
 	o.Auth.Routes(mux)
+	if o.Graphs != nil {
+		o.Graphs.Routes(mux)
+	}
 
 	mux.HandleFunc("GET /api/v1/info", func(w http.ResponseWriter, r *http.Request) {
 		base := o.BaseURL

@@ -50,8 +50,8 @@ as `{"$ref": "name"}`. A node has a `type` and rules by type:
   string must not contain (see the protocol's Conventions). Go's `url.Parse` accepts every URL of this form but
   also some that are not (a non-ASCII or an empty host), so the hub checks the form itself. Every string
   must be free of the control characters the protocol rejects.
-- **`int`**: a JSON number without a fraction or exponent; `true` and `false` are not
-  numbers. `min`, `max` and `enum` as for strings. `stage: "item"` means
+- **`int`**: a JSON number without a fraction or exponent that fits in a signed 64-bit
+  integer; `true` and `false` are not numbers. `min`, `max` and `enum` as for strings. `stage: "item"` means
   `-1 ≤ value < len(stages)`; `stage: "dep"` means `0 ≤ value < len(stages)`.
 
 `cut: true` on a string marks the text fields: the client replaces local names in them and

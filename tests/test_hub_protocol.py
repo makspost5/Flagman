@@ -73,7 +73,8 @@ def resolve(node: dict) -> dict:
 
 
 def is_int(v) -> bool:
-    return isinstance(v, int) and not isinstance(v, bool)
+    """A JSON integer that fits in 64 bits (fixtures/README.md, int)."""
+    return isinstance(v, int) and not isinstance(v, bool) and -2 ** 63 <= v < 2 ** 63
 
 
 TYPES = {"object": lambda v: isinstance(v, dict), "list": lambda v: isinstance(v, list),
