@@ -154,6 +154,7 @@ their `.tasks/` folders, and `--root`.
 | `session ID [name= dir= note= queue=a,b]` | create or update a session; its state comes from its items |
 | `conflict A B WHY` / `conflict A B -` | mark or clear a conflict between two items |
 | `show [ID...]` | short summary: done, waiting on you, in progress, ready, blocked, sessions; with ids, those items (and their team hub journal entries) |
+| `note ID KIND TEXT` | with a [team hub](docs/hub/protocol.md): a note to the hub journal about item `ID` (`-`: the whole graph); `KIND` is `decision`, `question`, `answer`, `handoff` or `blocker`. With the default `notes=agent-confirm` it is a draft until `note confirm N` (`note drop N` throws it away); `note` alone lists drafts and notes not sent |
 | `log [n=20]` | the last `n` changes, oldest first: rev, time and the `ok:` message of each |
 | `check` | validate the file (`ok` or a list of problems) |
 | `open [--no-browser]` | copy the page next to `taskgraph.js` and open it |
