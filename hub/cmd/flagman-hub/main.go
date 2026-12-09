@@ -118,6 +118,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, onListen fu
 	authCfg := auth.Config{
 		BaseURL:           cfg.BaseURL,
 		TrustedProxies:    cfg.TrustedProxies,
+		ReverseProxies:    cfg.ReverseProxies,
 		Admins:            cfg.Admins,
 		AdminGroups:       cfg.AdminGroups,
 		EmergencyPassword: cfg.EmergencyPassword,

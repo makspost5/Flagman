@@ -267,7 +267,7 @@ happens on the web and is not part of this protocol.
 | `GET /api/v1/info` | anyone | Hub and protocol version, limits. |
 | `POST /api/v1/device/code` | anyone | Start the device flow. |
 | `POST /api/v1/token` | anyone | Device flow poll and refresh. |
-| `POST /api/v1/token/revoke` | anyone with the token | Revoke a refresh token. |
+| `POST /api/v1/token/revoke` | anyone with the token | Revoke a sign-in by its refresh or access token. |
 | `GET /api/v1/me` | signed in | The current user. |
 | `POST /api/v1/graphs` | signed in | Publish a graph with its first snapshot; the caller owns it. |
 | `GET /api/v1/graphs/{id}` | signed in | Graph metadata. |

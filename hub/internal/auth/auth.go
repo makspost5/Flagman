@@ -31,12 +31,13 @@ import (
 
 // Config is what the sign-in needs from the hub settings.
 type Config struct {
-	BaseURL           string      // public URL of the hub; required for any web sign-in
-	OIDC              *OIDCConfig // nil = no OIDC
-	TrustedProxies    []netip.Prefix
-	Admins            []string // IdP user names or e-mails that get the admin role
-	AdminGroups       []string // groups whose members get the admin role
-	EmergencyPassword string   // empty = no emergency admin
+	BaseURL           string         // public URL of the hub; required for any web sign-in
+	OIDC              *OIDCConfig    // nil = no OIDC
+	TrustedProxies    []netip.Prefix // the sign-in proxy: user headers and X-Forwarded-For
+	ReverseProxies    []netip.Prefix // other proxies in front of the hub: X-Forwarded-For only
+	Admins            []string       // IdP user names or e-mails that get the admin role
+	AdminGroups       []string       // groups whose members get the admin role
+	EmergencyPassword string         // empty = no emergency admin
 	SessionTTL        time.Duration
 	Log               *slog.Logger
 	HTTPClient        *http.Client     // for the identity provider; nil = a default with timeouts
@@ -65,6 +66,10 @@ type Identity struct {
 
 // SignedIn reports whether the request comes from a known person.
 func (i Identity) SignedIn() bool { return i.Kind != Anonymous }
+
+// Admin reports whether the request may use admin powers: an admin, from the web. A bearer
+// token acts for its person but never as an admin (protocol "Authentication").
+func (i Identity) Admin() bool { return i.Kind == Web && i.User.Role == Admin }
 
 type ctxKey struct{}
 
@@ -303,8 +308,12 @@ func (s *Service) fromProxy(r *http.Request) bool {
 	if err != nil {
 		return false
 	}
+	return inPrefixes(s.cfg.TrustedProxies, addr)
+}
+
+func inPrefixes(list []netip.Prefix, addr netip.Addr) bool {
 	addr = addr.Unmap().WithZone("")
-	for _, p := range s.cfg.TrustedProxies {
+	for _, p := range list {
 		if p.Contains(addr) {
 			return true
 		}

@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -673,5 +674,68 @@ func TestLimiter(t *testing.T) {
 	}
 	if !l.allow("c", now.Add(time.Minute)) {
 		t.Fatal("old keys are not forgotten")
+	}
+}
+
+func TestClientAddr(t *testing.T) {
+	h := newHub(t, newIdP(t), func(c *Config) {
+		c.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("10.0.0.1/32")}
+		c.ReverseProxies = []netip.Prefix{netip.MustParsePrefix("10.0.1.0/24")}
+	})
+	for _, c := range []struct{ peer, xff, want string }{
+		{"192.0.2.1:1", "203.0.113.5", "192.0.2.1"},                          // not a proxy: XFF ignored
+		{"10.0.1.7:1", "203.0.113.5", "203.0.113.5"},                         // reverse proxy
+		{"10.0.1.7:1", "198.51.100.1, 203.0.113.5", "203.0.113.5"},           // the client's own XFF is not believed
+		{"10.0.0.1:1", "198.51.100.1, 203.0.113.5, 10.0.1.7", "203.0.113.5"}, // sign-in proxy behind nginx
+		{"10.0.1.7:1", "", "10.0.1.7"},                                       // no header
+		{"10.0.1.7:1", "junk", "10.0.1.7"},                                   // garbage stops the walk
+		{"10.0.1.7:1", "[2001:db8::1]:443", "2001:db8::1"},
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = c.peer
+		if c.xff != "" {
+			r.Header.Set("X-Forwarded-For", c.xff)
+		}
+		if got := h.svc.clientAddr(r); got != c.want {
+			t.Errorf("%s %q: %s, want %s", c.peer, c.xff, got, c.want)
+		}
+	}
+	// reverse proxies are not trusted for sign-in
+	if w := h.whoami(from("10.0.1.7:1"), withHeader("X-Forwarded-User", "mallory")); w.Kind != Anonymous {
+		t.Fatalf("a reverse proxy passed a user: %+v", w)
+	}
+}
+
+func TestRateKey(t *testing.T) {
+	for in, want := range map[string]string{
+		"192.0.2.1": "192.0.2.1", "2001:db8:1:2:3:4:5:6": "2001:db8:1:2::/64", "::ffff:192.0.2.1": "::ffff:192.0.2.1",
+	} {
+		if got := rateKey(in); got != want {
+			t.Errorf("%s: %s", in, got)
+		}
+	}
+	// a host walking through its /64 is one key
+	h := newHub(t, newIdP(t), nil)
+	for i := 0; i < maxCodeRequests; i++ {
+		h.apiCall("POST", "/api/v1/device/code", "{}", from("[2001:db8::"+strconv.Itoa(i+1)+"]:1"))
+	}
+	if rec := h.apiCall("POST", "/api/v1/device/code", "{}", from("[2001:db8::ff]:1")); rec.Code != 429 {
+		t.Fatalf("same /64: %d", rec.Code)
+	}
+}
+
+func TestRevokeNotices(t *testing.T) {
+	h := newHub(t, newIdP(t), func(c *Config) { c.Admins = []string{"ivan"} })
+	s := h.mustSignIn(nil)
+	rec := h.do("POST", "/tokens/revoke", "id=t_nothing", withCookies(s), withHeader("Origin", base))
+	if rec.Header().Get("Location") != "/tokens?done=none" {
+		t.Fatalf("unknown id: %q", rec.Header().Get("Location"))
+	}
+	rec = h.do("POST", "/tokens/revoke-user", "user=u_nobody", withCookies(s), withHeader("Origin", base))
+	if rec.Header().Get("Location") != "/tokens?done=none" {
+		t.Fatalf("unknown user: %q", rec.Header().Get("Location"))
+	}
+	if !strings.Contains(h.do("GET", "/tokens?done=none", "", withCookies(s)).Body.String(), "Nothing to revoke") {
+		t.Fatal("notice")
 	}
 }

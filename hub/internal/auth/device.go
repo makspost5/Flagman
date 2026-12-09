@@ -74,7 +74,7 @@ func (s *Service) deviceCodeAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	addr := s.clientAddr(r)
-	if !s.codeRequests.allow(addr, s.now()) {
+	if !s.codeRequests.allow(rateKey(addr), s.now()) {
 		w.Header().Set("Retry-After", strconv.Itoa(int(codeRequestSpan/time.Second)))
 		api.Error(w, http.StatusTooManyRequests, "rate_limited", "too many sign-ins from this address; wait a few minutes")
 		return
@@ -230,26 +230,48 @@ func (s *Service) revokeAPI(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// clientAddr is the address of the client: the TCP peer, or behind the trusted proxy the
-// address the proxy appended to X-Forwarded-For (the last one; earlier ones anyone can send).
+// clientAddr is the address of the client. It starts at the TCP peer and, while that is one
+// of the hub's proxies (FLAGMAN_HUB_TRUSTED_PROXIES or FLAGMAN_HUB_REVERSE_PROXIES), steps
+// back through X-Forwarded-For from its end: each proxy appends the address it got the request
+// from, and whatever comes before the first address no proxy of ours added, anyone can send.
 func (s *Service) clientAddr(r *http.Request) string {
-	addr := peer(r)
-	if !s.fromProxy(r) {
+	host := peer(r)
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return host
+	}
+	addr = addr.Unmap().WithZone("")
+	var hops []string
+	for _, v := range r.Header.Values("X-Forwarded-For") {
+		hops = append(hops, strings.Split(v, ",")...)
+	}
+	for i := len(hops) - 1; i >= 0 && s.isProxy(addr); i-- {
+		h := strings.TrimSpace(hops[i])
+		if hp, _, err := net.SplitHostPort(h); err == nil {
+			h = hp
+		}
+		next, err := netip.ParseAddr(h)
+		if err != nil {
+			break
+		}
+		addr = next.Unmap().WithZone("")
+	}
+	return addr.String()
+}
+
+func (s *Service) isProxy(addr netip.Addr) bool {
+	return inPrefixes(s.cfg.TrustedProxies, addr) || inPrefixes(s.cfg.ReverseProxies, addr)
+}
+
+// rateKey is what per-address limits count by: the address, or for IPv6 its /64, since one
+// host usually holds a whole /64.
+func rateKey(addr string) string {
+	a, err := netip.ParseAddr(addr)
+	if err != nil || !a.Is6() || a.Is4In6() {
 		return addr
 	}
-	values := r.Header.Values("X-Forwarded-For")
-	if len(values) == 0 {
-		return addr
-	}
-	parts := strings.Split(values[len(values)-1], ",")
-	last := strings.TrimSpace(parts[len(parts)-1])
-	if host, _, err := net.SplitHostPort(last); err == nil {
-		last = host
-	}
-	if a, err := netip.ParseAddr(last); err == nil {
-		return a.Unmap().WithZone("").String()
-	}
-	return addr
+	p, _ := a.Prefix(64)
+	return p.String()
 }
 
 // ---- the pages ----
@@ -449,9 +471,9 @@ func (s *Service) deviceForm(w http.ResponseWriter, r *http.Request) {
 		s.renderPage(w, http.StatusForbidden, "device", d)
 		return
 	}
-	now := s.now()
+	// Only people who signed in reach this form, so the limit is per person.
 	addr := s.clientAddr(r)
-	if !s.codeEntries.allow("u:"+user.ID, now) || !s.codeEntries.allow("a:"+addr, now) {
+	if !s.codeEntries.allow(user.ID, s.now()) {
 		d.Error = "Too many codes entered. Wait 15 minutes and try again."
 		s.renderPage(w, http.StatusTooManyRequests, "device", d)
 		return
@@ -521,7 +543,7 @@ func (s *Service) tokensPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	d := tokensPageData{User: user, Admin: user.Role == Admin}
+	d := tokensPageData{User: user, Admin: FromContext(r.Context()).Admin()}
 	switch r.URL.Query().Get("done") {
 	case "one":
 		d.Notice = "Revoked."
@@ -529,6 +551,8 @@ func (s *Service) tokensPage(w http.ResponseWriter, r *http.Request) {
 		d.Notice = "All your sign-ins of fm are revoked."
 	case "user":
 		d.Notice = "All sign-ins of that person are revoked."
+	case "none":
+		d.Notice = "Nothing to revoke: that sign-in has already ended."
 	}
 	var err error
 	if d.Tokens, err = s.tokens.list(r.Context(), user.ID); err == nil && d.Admin {
@@ -553,7 +577,7 @@ func (s *Service) tokensRevoke(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the form could not be read", http.StatusBadRequest)
 		return
 	}
-	done := "one"
+	done := "none"
 	if r.PostForm.Get("all") == "1" {
 		n, err := s.tokens.revokeAll(r.Context(), user.ID)
 		if err != nil {
@@ -573,6 +597,7 @@ func (s *Service) tokensRevoke(w http.ResponseWriter, r *http.Request) {
 		}
 		if ok {
 			s.audit("token_revoked", "user", user.ID, "by", user.ID, "token", id)
+			done = "one"
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -584,7 +609,7 @@ func (s *Service) tokensRevokeUser(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if admin.Role != Admin {
+	if !FromContext(r.Context()).Admin() {
 		http.Error(w, "only an admin may revoke someone else's sign-ins", http.StatusForbidden)
 		return
 	}
@@ -600,7 +625,11 @@ func (s *Service) tokensRevokeUser(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the hub could not revoke the sign-ins", http.StatusInternalServerError)
 		return
 	}
-	s.audit("token_revoked", "user", target, "by", admin.ID, "by_login", admin.Login, "count", n)
+	done := "none"
+	if n > 0 {
+		s.audit("token_revoked", "user", target, "by", admin.ID, "by_login", admin.Login, "count", n)
+		done = "user"
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, "/tokens?done=user", http.StatusSeeOther)
+	http.Redirect(w, r, "/tokens?done="+done, http.StatusSeeOther)
 }

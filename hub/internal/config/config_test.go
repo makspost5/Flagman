@@ -181,6 +181,7 @@ func TestSignInSettings(t *testing.T) {
 		KeyOIDCClientSecret + "_FILE": secret,
 		KeyOIDCScopes:                 "profile, email openid groups",
 		KeyTrustedProxies:             "10.0.0.0/8, 192.168.1.5 ,::1",
+		KeyReverseProxies:             "172.16.0.0/12",
 		KeyAdmins:                     "ivan, maria@example.com",
 		KeyAdminGroups:                "/flagman-admins",
 		KeyEmergencyPass:              "0123456789abcdef",
@@ -192,6 +193,9 @@ func TestSignInSettings(t *testing.T) {
 	if len(c.TrustedProxies) != 3 || c.TrustedProxies[1].String() != "192.168.1.5/32" ||
 		c.TrustedProxies[2].String() != "::1/128" {
 		t.Fatalf("proxies: %v", c.TrustedProxies)
+	}
+	if len(c.ReverseProxies) != 1 || c.ReverseProxies[0].String() != "172.16.0.0/12" {
+		t.Fatalf("reverse proxies: %v", c.ReverseProxies)
 	}
 	if strings.Join(c.Admins, "|") != "ivan|maria@example.com" || c.AdminGroups[0] != "/flagman-admins" {
 		t.Fatalf("admins: %v %v", c.Admins, c.AdminGroups)
@@ -217,6 +221,7 @@ func TestSignInSettings(t *testing.T) {
 	loadErr(t, with(KeyOIDCIssuer, "http://sso.example", KeyOIDCClientID, "x"), "https")
 	loadErr(t, with(KeyOIDCIssuer, "sso.example", KeyOIDCClientID, "x"), KeyOIDCIssuer)
 	loadErr(t, with(KeyTrustedProxies, "proxy.internal"), KeyTrustedProxies)
+	loadErr(t, with(KeyReverseProxies, "nginx"), KeyReverseProxies)
 	loadErr(t, with(KeyEmergencyPass, "short"), "at least 16")
 	loadErr(t, map[string]string{KeyEmergencyPass: "0123456789abcdef"}, KeyBaseURL)
 	loadErr(t, map[string]string{KeyTrustedProxies: "10.0.0.1"}, KeyBaseURL)

@@ -221,8 +221,8 @@ func (s *Service) emergency(w http.ResponseWriter, r *http.Request) {
 	}
 	next := safeNext(r.PostForm.Get("next"))
 	r.URL.RawQuery = url.Values{"next": {next}}.Encode() // the page shown after a failure keeps it
-	remote := peer(r)
-	ok, locked := s.checkEmergency(remote, r.PostForm.Get("password"))
+	remote := s.clientAddr(r)
+	ok, locked := s.checkEmergency(rateKey(remote), r.PostForm.Get("password"))
 	if locked {
 		s.audit("sign_in_failed", "method", "emergency", "reason", "locked", "remote", remote)
 		s.render(w, r, http.StatusTooManyRequests, "Too many wrong passwords. Wait 15 minutes and try again.")
@@ -267,7 +267,7 @@ func (s *Service) startSession(w http.ResponseWriter, r *http.Request, user User
 		SameSite: http.SameSiteLaxMode,
 	})
 	s.audit("sign_in", "method", method, "user", user.ID, "login", user.Login, "role", string(user.Role),
-		"remote", peer(r))
+		"remote", s.clientAddr(r))
 	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }

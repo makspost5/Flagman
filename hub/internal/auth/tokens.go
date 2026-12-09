@@ -73,10 +73,13 @@ func (t *tokens) newDevice(ctx context.Context, addr, client string) (string, st
 		user := randomFrom(userCodeLetters, userCodeLen)
 		var one int
 		err := tx.QueryRowContext(ctx, "SELECT 1 FROM device_codes WHERE user_code = ?", user).Scan(&one)
-		if err == nil && try < 10 {
-			continue // taken; 20^8 codes make this rare
+		if err == nil {
+			if try < 10 {
+				continue // taken; 20^8 codes make this rare
+			}
+			return "", "", errors.New("no free user code")
 		}
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		if !errors.Is(err, sql.ErrNoRows) {
 			return "", "", err
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO device_codes
@@ -150,6 +153,14 @@ const (
 // marks the code used in the same transaction, so a code gives tokens once.
 func (t *tokens) poll(ctx context.Context, device string) (tokenGrant, pollResult, error) {
 	if !strings.HasPrefix(device, prefixDevice) {
+		return tokenGrant{}, pollInvalid, nil
+	}
+	// Look first without a transaction: transactions take the write lock at once
+	// (_txlock=immediate), and anyone may send made-up codes.
+	if ok, err := t.exists(ctx, "SELECT 1 FROM device_codes WHERE code_hash = ?", device); err != nil || !ok {
+		if err != nil {
+			return tokenGrant{}, "", err
+		}
 		return tokenGrant{}, pollInvalid, nil
 	}
 	now := t.now()
@@ -232,6 +243,9 @@ func (t *tokens) refresh(ctx context.Context, refresh string) (tokenGrant, bool,
 	if !strings.HasPrefix(refresh, prefixRefresh) {
 		return tokenGrant{}, false, nil
 	}
+	if ok, err := t.exists(ctx, "SELECT 1 FROM refresh_tokens WHERE token_hash = ?", refresh); err != nil || !ok {
+		return tokenGrant{}, false, err
+	}
 	now := t.now()
 	tx, err := t.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -264,6 +278,16 @@ func (t *tokens) refresh(ctx context.Context, refresh string) (tokenGrant, bool,
 		return tokenGrant{}, false, err
 	}
 	return g, true, tx.Commit()
+}
+
+// exists runs a lookup by the hash of secret outside any transaction.
+func (t *tokens) exists(ctx context.Context, query, secret string) (bool, error) {
+	var one int
+	err := t.db.QueryRowContext(ctx, query, hashToken(secret)).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func (t *tokens) newAccess(ctx context.Context, tx *sql.Tx, refreshID string, now time.Time) (string, error) {

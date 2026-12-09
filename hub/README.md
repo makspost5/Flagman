@@ -64,7 +64,8 @@ path instead of `NAME`. Setting both is an error.
 | `FLAGMAN_HUB_OIDC_CLIENT_SECRET` | empty | Client secret; leave empty for a public client. Prefer `FLAGMAN_HUB_OIDC_CLIENT_SECRET_FILE`. |
 | `FLAGMAN_HUB_OIDC_SCOPES` | `openid profile email` | Scopes to ask for; `openid` is always added. |
 | `FLAGMAN_HUB_OIDC_GROUPS_CLAIM` | `groups` | ID token claim with the person's groups, for `FLAGMAN_HUB_ADMIN_GROUPS`. |
-| `FLAGMAN_HUB_TRUSTED_PROXIES` | empty | Addresses or CIDR ranges of the sign-in proxy (`oauth2-proxy`), comma-separated. Turns on the trusted header mode. |
+| `FLAGMAN_HUB_TRUSTED_PROXIES` | empty | Addresses or CIDR ranges of the sign-in proxy (`oauth2-proxy`), comma-separated. Turns on the trusted header mode. Never list a plain reverse proxy here: the hub would take people from its headers. |
+| `FLAGMAN_HUB_REVERSE_PROXIES` | empty | Addresses or CIDR ranges of other reverse proxies in front of the hub (nginx, Traefik), comma-separated. The hub takes the client's address from the `X-Forwarded-For` they append, for limits, `/device` and the audit; it never takes people from their headers. |
 | `FLAGMAN_HUB_ADMINS` | empty | IdP user names or e-mails, comma-separated, that get the `admin` role. |
 | `FLAGMAN_HUB_ADMIN_GROUPS` | empty | Groups, comma-separated, whose members get the `admin` role. |
 | `FLAGMAN_HUB_EMERGENCY_PASSWORD` | empty | Password of the emergency admin, at least 16 characters. Empty: the emergency admin is off. Prefer `FLAGMAN_HUB_EMERGENCY_PASSWORD_FILE`. |
@@ -113,8 +114,9 @@ request, and nothing else may reach the hub through that address. Sign-out happe
 `FLAGMAN_HUB_EMERGENCY_PASSWORD` and sign in on `/signin`. The hub shows this person as `@admin` (`@admin2` if someone from SSO already has that login) with the `admin` role.
 After five wrong passwords from one address within 15 minutes the hub refuses that address
 until the oldest of them is 15 minutes old; after 100 wrong passwords from all addresses
-together it refuses everyone the same way. Behind a reverse proxy every request comes from
-the proxy's address, so the per-address limit applies to everyone at once. Failed sign-ins
+together it refuses everyone the same way. Behind a reverse proxy, list it in
+`FLAGMAN_HUB_REVERSE_PROXIES`; otherwise every request comes from the proxy's address and the
+per-address limit applies to everyone at once. Failed sign-ins
 are logged with the client's address.
 The hub warns in its log while the emergency admin is on. Unset the setting once SSO works.
 Every start of the hub ends the emergency admin's sessions, so after unsetting or changing the
@@ -143,9 +145,12 @@ address and the client of the request, and confirms. This needs `FLAGMAN_HUB_BAS
 without them `/api/v1/device/code` answers `404`. The emergency admin cannot sign `fm` in.
 The hub then gives `fm` an access token for an hour and a refresh token that ends 90 days after
 the sign-in or after 30 days without use; it stores only their SHA-256. A code expires after 10
-minutes and works once. One address may ask for 10 codes in 10 minutes, and a person (and an
-address) may enter 20 codes in 15 minutes; behind a reverse proxy that is not in
-`FLAGMAN_HUB_TRUSTED_PROXIES` all clients share the proxy's address. On `/tokens` a person sees
+minutes and works once. One address (for IPv6, one /64) may ask for 10 codes in 10 minutes,
+and a person may enter 20 codes in 15 minutes; at most 1000 codes wait at once. Behind a reverse
+proxy, list it in `FLAGMAN_HUB_REVERSE_PROXIES`, so that `/device` shows the real address of the
+request and the limits are per client, not shared by everyone behind the proxy.
+In the trusted header mode `fm` must reach `/api/` without the proxy's sign-in page, which
+answers it with a redirect; the pilot setup (#63) shows the routes. On `/tokens` a person sees
 each computer signed in as them and revokes one or all; an admin revokes every sign-in of a
 person. `fm hub logout` revokes its own. A revoked sign-in stops working at once. A token acts for
 its person but never with admin powers. Approvals, issued and revoked tokens are in the audit log;
