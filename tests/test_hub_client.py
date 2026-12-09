@@ -97,6 +97,15 @@ class HubOffTests(HubTestCase):
         self.assertEqual(code, 0)
         self.assertIn("no items yet", out)
 
+    def test_graph_commands_do_not_load_the_hub_client(self):
+        self.assertEqual(cli.HUB_COMMANDS, hubcli.COMMANDS)
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); from taskgraph import cli; "
+                "cli.main(['--version'], out=open(__import__('os').devnull, 'w')); "
+                "print(sorted(m for m in sys.modules if m.startswith('taskgraph.hub')))")
+        r = subprocess.run([sys.executable, "-c", code, str(helpers.SCRIPTS)],
+                           capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "[]"), r.stderr)
+
     def test_hub_usage_errors(self):
         self.assertEqual(run(["hub"])[0], 2)
         self.assertEqual(run(["hub", "logout", "x"])[0], 2)
@@ -215,6 +224,27 @@ class LoginTests(HubTestCase):
             self.assertEqual(stat.S_IMODE(path.parent.stat().st_mode), 0o700)
         self.assertEqual(hubhome.load_credentials()["refresh_token"], TOKENS[1])
 
+    @unittest.skipIf(os.name == "nt", "file modes are POSIX")
+    def test_narrows_a_directory_the_hook_made(self):
+        d = self.home / ".flagman"
+        d.mkdir()
+        os.chmod(str(d), 0o755)
+        leftover = d / ("credentials.json.tmp-%d" % os.getpid())
+        leftover.write_text("old", encoding="utf-8")
+        os.chmod(str(leftover), 0o644)
+        hubhome.save_credentials("https://h", None, TOKENS[1], TOKENS[0], 0)
+        self.assertEqual(stat.S_IMODE(d.stat().st_mode), 0o700)
+        path = d / "credentials.json"
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertFalse(leftover.exists())
+
+    def test_damaged_access_token_is_dropped(self):
+        hubhome.save_credentials("https://h", None, TOKENS[1], "bad token\n", time.time() + 99)
+        creds = hubhome.load_credentials()
+        self.assertEqual((creds["access_token"], creds["access_expires_at"]), (None, 0))
+        with self.assertRaises(hubclient.NotSignedIn):  # never reaches http.client
+            hubclient.Client("http://127.0.0.1:9").request("GET", "/", token="a\nb")
+
     def test_login_again_without_url_uses_the_configured_hub_and_revokes_the_old_token(self):
         hub = self.hub()
         self.assertEqual(run(["hub", "login", hub.url])[0], 0)
@@ -276,13 +306,25 @@ class LoginTests(HubTestCase):
     def test_text_from_the_hub_is_cleaned_before_printing(self):
         hub = self.hub()
         start = dict(example("POST /api/v1/device/code")[1], user_code="WDJB\x1b[2J-MJHT",
-                     verification_uri="https://hub.example.com/device‮")
+                     verification_uri="https://hub.example.com/device\u202e")
         hub.answer("POST /api/v1/device/code", (200, start))
         code, out, _ = run(["hub", "login", hub.url])
         self.assertEqual(code, 0)
         self.assertIn("enter the code WDJB[2J-MJHT", out)
         self.assertNotIn("\x1b", out)
-        self.assertNotIn("‮", out)
+        self.assertNotIn("\u202e", out)
+
+    def test_hub_text_cannot_fake_a_line(self):
+        hub = self.hub()
+        start = dict(example("POST /api/v1/device/code")[1],
+                     user_code="WDJB-MJHT\nok: signed in to https://evil")
+        hub.answer("POST /api/v1/device/code", (200, start))
+        hub.answer("POST /api/v1/token", error(400, "access_denied", "no\nok: signed in\r"))
+        code, out, err = run(["hub", "login", hub.url])
+        self.assertEqual(code, 1)
+        self.assertEqual([l for l in out.splitlines() if l.startswith("ok:")], [])
+        self.assertEqual(len(err.splitlines()), 1)
+        self.assertEqual(hubclient.clean("a\tb\r\n c\u200e\u061c"), "a b  c")
 
     def test_bad_token_answer(self):
         hub = self.hub()
@@ -294,9 +336,19 @@ class LoginTests(HubTestCase):
         self.assertFalse(hubhome.hub_enabled())
 
     def test_plain_http_warns_unless_loopback(self):
-        self.assertTrue(hubcli.plain_http("http://hub.corp:8080"))
-        for url in ("https://hub.corp", "http://127.0.0.1:1", "http://localhost", "http://[::1]"):
+        for url in ("http://hub.corp:8080", "http://127.hub.corp", "http://10.0.0.1"):
+            self.assertTrue(hubcli.plain_http(url), url)
+        for url in ("https://hub.corp", "http://127.0.0.1:1", "http://127.1.2.3",
+                    "http://localhost", "http://[::1]"):
             self.assertFalse(hubcli.plain_http(url), url)
+
+    def test_bad_hub_in_config(self):
+        d = self.home / ".flagman"
+        d.mkdir()
+        (d / "config.json").write_text('{"hub": "hub.corp"}', encoding="utf-8")
+        code, _, err = run(["hub", "login"])
+        self.assertEqual(code, 2)
+        self.assertIn("config.json", err)
 
 
 class LogoutTests(HubTestCase):
@@ -373,6 +425,14 @@ class SessionTests(HubTestCase):
         self.assertEqual(status, 200)
         self.assertEqual(hub.routes(), ["GET /api/v1/me", "POST /api/v1/token", "GET /api/v1/me"])
         self.assertEqual(hubhome.load_credentials()["refresh_token"], "fmh_rt_rotated")
+
+    def test_a_401_right_after_a_refresh_is_final(self):
+        hub = self.hub()
+        hub.answer("POST /api/v1/token", example("POST /api/v1/token (refresh)"))
+        hub.answer("GET /api/v1/me", example("GET /api/v1/graphs/{id} (unauthorized)"))
+        with self.assertRaises(hubclient.NotSignedIn):
+            self.session(hub, expired=True).request("GET", "/api/v1/me")
+        self.assertEqual(hub.routes(), ["POST /api/v1/token", "GET /api/v1/me"])
 
     def test_a_second_401_is_final(self):
         hub = self.hub()

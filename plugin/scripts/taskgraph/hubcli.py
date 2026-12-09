@@ -1,6 +1,7 @@
 """`fm hub login | logout | config`: signing in to the team hub and its settings."""
 from __future__ import annotations
 
+import ipaddress
 import os
 import time
 import urllib.parse
@@ -51,15 +52,14 @@ def _login(rest: list[str], out, err, user_agent: str) -> int:
     if len(rest) > 1:
         raise HubUsage("login takes one URL")
     config = hubhome.load_config()
-    if rest:
-        try:
-            url = hubclient.normalize_url(rest[0])
-        except ValueError as exc:
-            raise HubUsage(str(exc)) from None
-    elif config and config.get("hub"):
-        url = config["hub"]
-    else:
+    given = rest[0] if rest else (config or {}).get("hub")
+    if not given:
         raise HubUsage("login needs the hub URL: fm hub login https://hub.example.com")
+    try:
+        url = hubclient.normalize_url(str(given))
+    except ValueError as exc:
+        where = "" if rest else " (hub in %s)" % hubhome.config_path()
+        raise HubUsage("%s%s" % (exc, where)) from None
     client = _client(url, config, user_agent)
     _check_hub(client, url)
     if plain_http(url):
@@ -104,9 +104,15 @@ def _login(rest: list[str], out, err, user_agent: str) -> int:
 
 def plain_http(url: str) -> bool:
     """http:// to anything but this machine."""
+    if not url.startswith("http:"):
+        return False
     host = urllib.parse.urlsplit(url).hostname or ""
-    return url.startswith("http:") and host not in ("localhost", "::1") \
-        and not host.startswith("127.")
+    if host == "localhost":
+        return False
+    try:
+        return not ipaddress.ip_address(host).is_loopback
+    except ValueError:  # a name: 127.hub.corp is not this machine
+        return True
 
 
 def _check_hub(client: hubclient.Client, url: str) -> None:

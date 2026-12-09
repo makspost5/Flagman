@@ -26,9 +26,9 @@ from . import hubhome
 
 API = 1
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
-_TOKEN = re.compile(r"^[\x21-\x7e]{1,1024}$")
-# what the protocol forbids in strings, plus C1 and bidi controls: never echo them to a terminal
-_UNSAFE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f‪-‮⁦-⁩]")
+# what the protocol forbids in strings, C1 controls, bidi marks, overrides and isolates:
+_UNSAFE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+_BREAKS = re.compile("[\t\n\r]+")  # one line out, so no fake "ok:" lines
 
 
 class HubFailure(Exception):
@@ -55,7 +55,7 @@ class NotSignedIn(HubFailure):
 
 def clean(text, limit: int = 300) -> str:
     """Text from the hub made safe to print: no control or bidi characters, bounded length."""
-    s = _UNSAFE.sub("", str(text))
+    s = _UNSAFE.sub("", _BREAKS.sub(" ", str(text)))
     return s if len(s) <= limit else s[:limit - 1] + "…"
 
 
@@ -85,13 +85,14 @@ def normalize_url(url: str) -> str:
 
 
 def _ssl_context(ca_file: str | None) -> ssl.SSLContext:
-    cafile = ca_file or os.environ.get("SSL_CERT_FILE") or None
+    """`ca_file` alone when set; otherwise Python's defaults, which load the system store
+    (on Windows, its certificate store) and SSL_CERT_FILE through OpenSSL."""
     try:
-        return ssl.create_default_context(cafile=cafile)
+        return ssl.create_default_context(cafile=ca_file or None)
     except (OSError, ssl.SSLError) as exc:
-        where = "ca_file" if ca_file else "SSL_CERT_FILE"
-        raise HubFailure("cannot load CA certificates from %s (%s): %s"
-                         % (cafile, where, exc)) from None
+        where = "ca_file %s" % ca_file if ca_file else \
+            "SSL_CERT_FILE %s" % os.environ.get("SSL_CERT_FILE", "")
+        raise HubFailure("cannot load CA certificates from %s: %s" % (where, exc)) from None
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -121,6 +122,8 @@ class Client:
             data = json.dumps(body, ensure_ascii=False).encode("utf-8")
             headers["Content-Type"] = "application/json"
         if token is not None:
+            if not hubhome.TOKEN.match(token):  # http.client would put it in a ValueError
+                raise NotSignedIn("the stored token is damaged; run: fm hub login")
             headers["Authorization"] = "Bearer " + token
         req = urllib.request.Request(self.base + path, data=data, headers=headers,
                                      method=method)
@@ -138,6 +141,8 @@ class Client:
             raise HubUnreachable(self._why(host, exc.reason)) from None
         except (OSError, http.client.HTTPException) as exc:
             raise HubUnreachable(self._why(host, exc)) from None
+        except ValueError:  # a malformed URL or header; its text may hold a header value
+            raise HubUnreachable("cannot send a request to %s" % host) from None
         return status, self._body(status, raw, rheaders), rheaders
 
     def _why(self, host: str, reason) -> str:
@@ -176,7 +181,7 @@ class Client:
 
 
 def check_token(value, what: str) -> str:
-    if not isinstance(value, str) or not _TOKEN.match(value):
+    if not isinstance(value, str) or not hubhome.TOKEN.match(value):
         raise HubError(200, "bad_response", "the hub sent no valid %s" % what)
     return value
 
@@ -194,25 +199,20 @@ class Session:
         self.creds = dict(credentials)
 
     def request(self, method: str, path: str, body: dict | None = None):
-        token = self._access_token()
-        try:
-            return self.client.request(method, path, body, token=token)
-        except HubError as exc:
-            if exc.status != 401:
-                raise
-        token = self._refresh()
-        try:
-            return self.client.request(method, path, body, token=token)
-        except HubError as exc:
-            if exc.status == 401:
-                raise NotSignedIn("the hub does not accept your sign-in; run: fm hub login") \
-                    from None
-            raise
-
-    def _access_token(self) -> str:
-        if self.creds.get("access_token") and self.creds["access_expires_at"] > time.time():
-            return self.creds["access_token"]
-        return self._refresh()
+        usable = self.creds.get("access_token") and \
+            self.creds["access_expires_at"] > time.time()
+        refreshed = not usable
+        token = self.creds["access_token"] if usable else self._refresh()
+        while True:
+            try:
+                return self.client.request(method, path, body, token=token)
+            except HubError as exc:
+                if exc.status != 401:
+                    raise
+                if refreshed:  # one refresh per request; a 401 after it is final
+                    raise NotSignedIn("the hub does not accept your sign-in; "
+                                      "run: fm hub login") from None
+            token, refreshed = self._refresh(), True
 
     def _refresh(self) -> str:
         try:
@@ -239,10 +239,11 @@ class Session:
 
 
 def expires_at(expires_in) -> float:
-    """When to stop using an access token: a minute early, for clock skew and slow requests."""
+    """When to stop using an access token: early, for clock skew and slow requests (a minute,
+    or a tenth of a short lifetime)."""
     seconds = expires_in if isinstance(expires_in, int) and not isinstance(expires_in, bool) \
         else 3600
-    return time.time() + max(0, seconds - 60)
+    return time.time() + max(0, seconds - min(60, seconds // 10))
 
 
 def public_user(user: dict) -> dict:

@@ -111,7 +111,7 @@ class FakeHub:
 
 class FakeProxy:
     """A forward proxy: plain requests by absolute URI and CONNECT tunnels. Records what
-    it was asked for. Answers only requests to 127.0.0.1."""
+    it was asked for. For tests only: it connects wherever it is told."""
 
     def __init__(self) -> None:
         self.seen: list = []

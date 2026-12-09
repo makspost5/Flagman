@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -22,6 +23,7 @@ CONFIG_KEYS = ("hub", "notes", "ca_file")
 NOTES_POLICIES = ("manual", "agent", "agent-confirm")
 DEFAULT_NOTES = "agent-confirm"
 CREDENTIALS_VERSION = 1
+TOKEN = re.compile(r"^[\x21-\x7e]{1,1024}$")
 _ENTROPY = b"flagman hub credentials v1"  # DPAPI optional entropy: ties blobs to this use
 
 
@@ -49,7 +51,9 @@ def hub_enabled() -> bool:
 # ---------------------------------------------------------------- files
 
 
-def _ensure_dir() -> Path:
+def _ensure_dir(private: bool = False) -> Path:
+    """Create ~/.flagman with mode 0700. `private`: also narrow a directory that already
+    exists (the hook may have made it with the umask's mode) before tokens go into it."""
     d = flagman_dir()
     if not d.is_dir():
         try:
@@ -58,6 +62,13 @@ def _ensure_dir() -> Path:
             pass
         except OSError as exc:
             raise HomeError("cannot create %s: %s" % (d, exc)) from None
+    if private and os.name != "nt":
+        try:
+            st = d.stat()
+            if st.st_mode & 0o077 and st.st_uid == os.getuid():
+                os.chmod(str(d), 0o700)
+        except OSError as exc:
+            raise HomeError("cannot make %s private: %s" % (d, exc)) from None
     return d
 
 
@@ -67,18 +78,22 @@ def _write_atomic(path: Path, data: bytes, private: bool) -> None:
     `private` creates the temp file with mode 0600 from the start (no window in which another
     account could open it); Windows ignores the mode, DPAPI protects the tokens there.
     """
-    _ensure_dir()
+    _ensure_dir(private)
     tmp = path.with_name("%s.tmp-%d" % (path.name, os.getpid()))
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0)
+    # O_EXCL after removing a leftover: the file is always new, with this mode, not a link
+    flags = (os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+             | getattr(os, "O_NOFOLLOW", 0))
     try:
+        try:
+            tmp.unlink()
+        except FileNotFoundError:
+            pass
         fd = os.open(str(tmp), flags, 0o600 if private else 0o644)
         try:
             with os.fdopen(fd, "wb") as fh:
                 fh.write(data)
                 fh.flush()
                 os.fsync(fh.fileno())
-            if private and os.name != "nt":
-                os.chmod(str(tmp), 0o600)  # a leftover temp file may have had a wider mode
             os.replace(str(tmp), str(path))
         except BaseException:
             try:
@@ -153,12 +168,21 @@ def load_credentials() -> dict | None:
                             "run fm hub login again" % credentials_path()) from None
     else:
         tokens = data.get("tokens")
-    if not isinstance(tokens, dict) or not isinstance(tokens.get("refresh_token"), str):
-        raise HomeError("%s has no refresh token; run fm hub login again" % credentials_path())
+    if not isinstance(tokens, dict) or not _is_token(tokens.get("refresh_token")):
+        raise HomeError("%s has no valid refresh token; run fm hub login again"
+                        % credentials_path())
+    access = tokens.get("access_token")
+    expires = tokens.get("access_expires_at")
+    valid = _is_token(access) and isinstance(expires, (int, float))
     return {"hub": data.get("hub"), "user": data.get("user"),
             "refresh_token": tokens["refresh_token"],
-            "access_token": tokens.get("access_token"),
-            "access_expires_at": tokens.get("access_expires_at") or 0}
+            "access_token": access if valid else None,  # a bad one is simply refreshed
+            "access_expires_at": expires if valid else 0}
+
+
+def _is_token(value) -> bool:
+    """Printable ASCII without spaces: safe in a header and never echoed by an error."""
+    return isinstance(value, str) and TOKEN.match(value) is not None
 
 
 def save_credentials(hub: str, user: dict | None, refresh_token: str,

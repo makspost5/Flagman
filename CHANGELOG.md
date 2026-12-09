@@ -16,6 +16,11 @@ All notable changes to Flagman are listed here. The format follows
   API between `fm`, the web pages and the hub (snapshots with `base_rev`, journal entries,
   device flow, live updates), the snapshot allow-list, and the fixtures in
   `docs/hub/fixtures/` that both sides test against.
+- `fm hub login [URL]`, `fm hub logout` and `fm hub config` (#64): sign in to a team hub
+  with the device flow, settings in `~/.flagman/config.json` (`notes`, `ca_file`) and tokens
+  in `~/.flagman/credentials.json` (DPAPI on Windows, mode 0600 elsewhere). Without
+  `config.json` the hub is off and `fm` behaves as in 1.0. The client uses `ca_file` or the
+  system certificates, `HTTPS_PROXY` and `NO_PROXY`.
 
 ## [1.0.0] - 2026-11-17
 

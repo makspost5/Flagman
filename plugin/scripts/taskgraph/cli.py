@@ -8,7 +8,7 @@ import sys
 import webbrowser
 from pathlib import Path
 
-from . import hubcli, hubclient, hubhome, model, store
+from . import model, store
 from .model import GraphError
 
 USAGE = """\
@@ -33,6 +33,7 @@ usage: fm [--root DIR] TASK COMMAND [ARGS]   (arguments are key=value)
   open [--no-browser]     copy the page next to taskgraph.js and open it
 """
 
+HUB_COMMANDS = ("login", "logout", "config")  # hubcli.COMMANDS, without importing it
 _KEY = re.compile(r"^([a-z]+)=(.*)$", re.DOTALL)
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -471,12 +472,16 @@ def _run(argv: list[str], cwd: str, out, err) -> int:
         out.write(_version() + "\n")
         return 0
     # `fm hub COMMAND`; a task folder named "hub" still works with every graph command
-    if args[:1] == ["hub"] and (len(args) == 1 or args[1] in hubcli.COMMANDS):
+    if args[:1] == ["hub"] and (len(args) == 1 or args[1] in HUB_COMMANDS):
         if len(args) == 1:
-            raise UsageError("hub needs a command: %s" % ", ".join(hubcli.COMMANDS))
+            raise UsageError("hub needs a command: %s" % ", ".join(HUB_COMMANDS))
         if root is not None:
             raise UsageError("--root does not apply to hub %s" % args[1])
-        return hubcli.run(args[1:], out, err, "flagman-fm/%s" % _plugin_version())
+        from . import hubcli  # only here: graph commands stay as fast as in 1.0
+        try:
+            return hubcli.run(args[1:], out, err, "flagman-fm/%s" % _plugin_version())
+        except hubcli.HubUsage as exc:
+            raise UsageError(str(exc), usage=False) from None
     if len(args) < 2:
         raise UsageError("need TASK and COMMAND")
     task, command, rest = args[0], args[1], args[2:]
@@ -520,10 +525,7 @@ def main(argv: list[str], cwd: str | None = None, out=None, err=None) -> int:
     except UsageError as exc:
         err.write("error: %s\n%s" % (exc, USAGE if exc.usage else ""))
         return 2
-    except hubcli.HubUsage as exc:
-        err.write("error: %s\n" % exc)
-        return 2
-    except (GraphError, hubclient.HubFailure, hubhome.HomeError) as exc:
+    except GraphError as exc:
         err.write("error: %s\n" % exc)
         return 1
     except Exception as exc:  # hand-edited file, disk trouble: one line, no traceback
