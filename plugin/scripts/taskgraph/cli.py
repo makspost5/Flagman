@@ -14,6 +14,7 @@ from .model import GraphError
 USAGE = """\
 usage: fm [--root DIR] TASK COMMAND [ARGS]   (arguments are key=value)
        fm --version
+       fm hub login [URL] | hub logout | hub config [notes=POLICY] [ca_file=PATH]
   init TITLE [lang=en|ru] [due=YYYY-MM-DD] [link=LABEL|HREF]...
   import FILE.json
   start ID | done ID | ask ID QUESTION | next ID [status=]   [summary=] on each
@@ -32,6 +33,7 @@ usage: fm [--root DIR] TASK COMMAND [ARGS]   (arguments are key=value)
   open [--no-browser]     copy the page next to taskgraph.js and open it
 """
 
+HUB_COMMANDS = ("login", "logout", "config")  # hubcli.COMMANDS, without importing it
 _KEY = re.compile(r"^([a-z]+)=(.*)$", re.DOTALL)
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -411,13 +413,16 @@ PAGE_TEMPLATE = Path(__file__).resolve().parent.parent.parent / "page" / "taskgr
 PLUGIN_JSON = Path(__file__).resolve().parent.parent.parent / ".claude-plugin" / "plugin.json"
 
 
-def _version() -> str:
+def _plugin_version() -> str:
     """The plugin version from plugin.json, the one place a release sets it."""
     try:
-        version = json.loads(PLUGIN_JSON.read_text(encoding="utf-8"))["version"]
+        return str(json.loads(PLUGIN_JSON.read_text(encoding="utf-8"))["version"])
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise GraphError("cannot read the version from %s: %s" % (PLUGIN_JSON, exc)) from exc
-    return "flagman %s" % version
+
+
+def _version() -> str:
+    return "flagman %s" % _plugin_version()
 
 
 def _cmd_open(folder: Path, args: list[str], out) -> int:
@@ -466,6 +471,17 @@ def _run(argv: list[str], cwd: str, out, err) -> int:
     if args in (["--version"], ["version"]):
         out.write(_version() + "\n")
         return 0
+    # `fm hub COMMAND`; a task folder named "hub" still works with every graph command
+    if args[:1] == ["hub"] and (len(args) == 1 or args[1] in HUB_COMMANDS):
+        if len(args) == 1:
+            raise UsageError("hub needs a command: %s" % ", ".join(HUB_COMMANDS))
+        if root is not None:
+            raise UsageError("--root does not apply to hub %s" % args[1])
+        from . import hubcli  # only here: graph commands stay as fast as in 1.0
+        try:
+            return hubcli.run(args[1:], out, err, "flagman-fm/%s" % _plugin_version())
+        except hubcli.HubUsage as exc:
+            raise UsageError(str(exc), usage=False) from None
     if len(args) < 2:
         raise UsageError("need TASK and COMMAND")
     task, command, rest = args[0], args[1], args[2:]
