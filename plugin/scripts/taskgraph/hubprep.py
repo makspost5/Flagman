@@ -128,36 +128,41 @@ FQDN_WAIT = 2.0  # seconds; some systems (macOS runners, a VPN without DNS) take
 
 def _fqdn(name: str) -> str:
     """socket.getfqdn(), once per process and waiting at most FQDN_WAIT: it asks DNS, which
-    may hang for half a minute. Without an answer only the short names are replaced."""
+    may hang for half a minute. A late answer is still kept for the next call; until then
+    "" (the caller may know the name from an earlier run)."""
     if name not in _FQDN:
         import threading
-        found: list = []
 
         def ask() -> None:
             try:
-                found.append(socket.getfqdn())
+                _FQDN[name] = socket.getfqdn()
             except OSError:
-                pass
-        t = threading.Thread(target=ask, daemon=True)
-        t.start()
+                _FQDN[name] = ""
+        t = _ASKING.get(name)
+        if t is None:
+            t = _ASKING[name] = threading.Thread(target=ask, daemon=True)
+            t.start()
         t.join(FQDN_WAIT)
-        _FQDN[name] = found[0] if found else ""
-    return _FQDN[name]
+    return _FQDN.get(name, "")
 
 
-def local_context() -> dict:
+_ASKING: dict = {}
+
+
+def local_context(known_fqdn: str = "") -> dict:
     """This machine's home directory and host names, for step 3. May ask DNS for the full
     host name: call it from the background sync or a command a person waits for, never
-    from a graph write."""
+    from a graph write. `known_fqdn`: the full name from an earlier run, used when DNS does
+    not answer in time (fqdn() in the result is what to remember)."""
     hosts = set()
     for name in (socket.gethostname(), os.environ.get("COMPUTERNAME") or ""):
         if name:
             hosts.update((name, name.split(".")[0]))
-    full = _fqdn(socket.gethostname())
+    full = _fqdn(socket.gethostname()) or known_fqdn
     if full and not full.startswith("localhost"):
         hosts.update((full, full.split(".")[0]))
     return {"os": "windows" if os.name == "nt" else "posix", "home": str(Path.home()),
-            "hosts": sorted(h for h in hosts if h)}
+            "hosts": sorted(h for h in hosts if h), "fqdn": full or ""}
 
 
 def _home_pattern(home: str, windows: bool):

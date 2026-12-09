@@ -340,7 +340,7 @@ def _sync_marked(lock: hubstate.Lock, user_agent: str) -> bool:
     except HubFailure as exc:
         _pause(str(exc), PAUSE_MAX)
         return False
-    context = hubprep.local_context()
+    context = _context()
     for entry in work:
         lock.touch()
         hubstate.unmark(entry["folder"])  # a write from now on marks it again
@@ -375,6 +375,26 @@ def _note_failure(entry: dict, exc: Exception) -> None:
         hubstate.save_state(entry["id"], state)
     except Exception:
         pass
+
+
+def _context() -> dict:
+    """local_context() with the full host name remembered in ~/.flagman/sync/host.json, so
+    that a slow DNS does not send the company's domain."""
+    path = hubstate.sync_dir() / "host.json"
+    try:
+        known = hubhome._read_json(path) or {}
+    except hubhome.HomeError:
+        known = {}
+    name = hubprep.socket.gethostname()
+    fallback = known.get("fqdn") if known.get("name") == name and \
+        isinstance(known.get("fqdn"), str) else ""
+    context = hubprep.local_context(fallback)
+    if context["fqdn"] and context["fqdn"] != fallback:
+        try:
+            hubstate._write(path, {"name": name, "fqdn": context["fqdn"]})
+        except hubhome.HomeError:
+            pass
+    return context
 
 
 def _pause(message: str, pause: float | None = None, retry_after: float | None = None) -> None:
@@ -458,7 +478,7 @@ def _publish(folder: Path, overwrite: bool, out, err, user_agent: str) -> int:
         if entry is not None:
             hubstate.save_state(entry["id"], state)
     sess = _session(config, user_agent, COMMAND_TIMEOUT)
-    context = hubprep.local_context()
+    context = _context()
     if entry is None:
         try:
             snapshot = hubprep.prepare(store.load(folder), context)

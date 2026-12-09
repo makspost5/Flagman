@@ -754,10 +754,13 @@ class PrepareTests(unittest.TestCase):
             return "late.example.com"
         with mock.patch.object(hubprep.socket, "getfqdn", slow), \
                 mock.patch.object(hubprep, "FQDN_WAIT", 0.2), \
-                mock.patch.dict(hubprep._FQDN, clear=True):
+                mock.patch.dict(hubprep._FQDN, clear=True), \
+                mock.patch.dict(hubprep._ASKING, clear=True):
             start = time.monotonic()
             self.assertEqual(hubprep._fqdn("box"), "")
             self.assertLess(time.monotonic() - start, 2)
+            ctx = hubprep.local_context("box9.corp.example.com")
+            self.assertIn("box9.corp.example.com", ctx["hosts"])
 
     def test_content_hash(self):
         a = {"version": 1, "task": {"key": "K", "due": None}, "stages": ["a", "b"]}
