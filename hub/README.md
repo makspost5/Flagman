@@ -4,8 +4,8 @@ The Flagman team hub (planned for 2.0.0, see [#54](https://github.com/makspost5/
 network so that everyone can open a task graph by link and see its progress. One static Go
 binary holds the API, the web pages and the SQLite database.
 
-This directory is a work in progress. Today the hub starts, creates its database and answers
-health checks; the API and the pages come in the issues under #54. The API they will follow
+This directory is a work in progress. Today the hub starts, creates its database, answers
+health checks and signs people in; the rest of the API and the pages come in the issues under #54. The API they will follow
 is [the hub protocol](../docs/hub/protocol.md).
 
 ## Run
@@ -56,9 +56,18 @@ path instead of `NAME`. Setting both is an error.
 |---|---|---|
 | `FLAGMAN_HUB_ADDR` | `:8080` | Address to listen on. |
 | `FLAGMAN_HUB_DATA_DIR` | `data`, relative to the working directory (`/data` in the image) | Directory with the database `hub.db`. The only place the hub writes to. |
-| `FLAGMAN_HUB_BASE_URL` | empty | Public URL of the hub, for the links it will give out (not used yet). |
+| `FLAGMAN_HUB_BASE_URL` | empty | Public URL of the hub, such as `https://flagman.example.com`. Required for web sign-in: the hub builds the sign-in redirect from it and checks the `Origin` of web requests against it. |
 | `FLAGMAN_HUB_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
 | `FLAGMAN_HUB_TLS_CERT_FILE`, `FLAGMAN_HUB_TLS_KEY_FILE` | empty | Serve HTTPS with this certificate. Leave empty when TLS ends at a reverse proxy. |
+| `FLAGMAN_HUB_OIDC_ISSUER` | empty | Issuer URL of the identity provider, exactly as it names itself (Keycloak: `https://sso.example.com/realms/<realm>`). Turns on sign-in through SSO. |
+| `FLAGMAN_HUB_OIDC_CLIENT_ID` | empty | Client id registered for the hub. |
+| `FLAGMAN_HUB_OIDC_CLIENT_SECRET` | empty | Client secret; leave empty for a public client. Prefer `FLAGMAN_HUB_OIDC_CLIENT_SECRET_FILE`. |
+| `FLAGMAN_HUB_OIDC_SCOPES` | `openid profile email` | Scopes to ask for; `openid` is always added. |
+| `FLAGMAN_HUB_OIDC_GROUPS_CLAIM` | `groups` | ID token claim with the person's groups, for `FLAGMAN_HUB_ADMIN_GROUPS`. |
+| `FLAGMAN_HUB_TRUSTED_PROXIES` | empty | Addresses or CIDR ranges of the sign-in proxy (`oauth2-proxy`), comma-separated. Turns on the trusted header mode. |
+| `FLAGMAN_HUB_ADMINS` | empty | IdP user names or e-mails, comma-separated, that get the `admin` role. |
+| `FLAGMAN_HUB_ADMIN_GROUPS` | empty | Groups, comma-separated, whose members get the `admin` role. |
+| `FLAGMAN_HUB_EMERGENCY_PASSWORD` | empty | Password of the emergency admin, at least 16 characters. Empty: the emergency admin is off. Prefer `FLAGMAN_HUB_EMERGENCY_PASSWORD_FILE`. |
 
 ## Endpoints
 
@@ -67,10 +76,67 @@ path instead of `NAME`. Setting both is an error.
 | `/healthz` | Liveness: the process serves HTTP. Does not touch the database. |
 | `/readyz` | Readiness: the database answers. `503` otherwise. |
 | `/version` | The hub version. |
+| `/signin` | The sign-in page; shows who is signed in and with which role. |
+| `/auth/oidc`, `/auth/callback` | Start and finish the sign-in through SSO. |
+| `/auth/emergency` | Sign in as the emergency admin (`POST`). |
+| `/auth/signout` | End the browser's session (`POST`). |
+| `/api/v1/me` | The signed-in person: id, login, name and role. |
+
+## Sign-in
+
+People sign in to the web pages through the company's identity provider; the hub never
+stores passwords. There are three ways, and they can be combined. All of them need
+`FLAGMAN_HUB_BASE_URL`.
+
+**OIDC (recommended).** Authorization Code with PKCE. Register a confidential client
+(or a public one, without a secret) with the redirect URL `<FLAGMAN_HUB_BASE_URL>/auth/callback`,
+then set `FLAGMAN_HUB_OIDC_ISSUER`, `FLAGMAN_HUB_OIDC_CLIENT_ID` and the secret. Tested with
+Keycloak; any provider that follows OpenID Connect works (ADFS, Entra ID, GitLab, Authentik).
+SAML and LDAP go through the company's broker (Keycloak, Dex), not through the hub. The hub
+reads the provider's metadata and keys when the first person signs in and checks the ID
+token itself: signature (RS, PS or ES algorithms), issuer, audience, expiry and nonce. A
+Keycloak test realm is in `testdata/keycloak`. To give admin by group in Keycloak, add a
+"Group Membership" mapper with the claim name `groups` to the client.
+
+**Trusted header.** Put `oauth2-proxy` in front of the hub and list its address in
+`FLAGMAN_HUB_TRUSTED_PROXIES`. The hub then takes the person from `X-Forwarded-User`,
+`X-Forwarded-Preferred-Username`, `X-Forwarded-Email` and `X-Forwarded-Groups`
+(`--pass-user-headers`, on by default), but only from requests whose TCP peer is in that list;
+from anyone else these headers are ignored. The proxy must overwrite these headers on every
+request, and nothing else may reach the hub through that address. Sign-out happens at the proxy.
+
+**Emergency admin.** For the first setup, or when SSO is down: set
+`FLAGMAN_HUB_EMERGENCY_PASSWORD` and sign in on `/signin`. The hub shows this person as `@admin` (`@admin2` if someone from SSO already has that login) with the `admin` role.
+After five wrong passwords from one address within 15 minutes the hub refuses that address
+until the oldest of them is 15 minutes old; after 100 wrong passwords from all addresses
+together it refuses everyone the same way. Behind a reverse proxy every request comes from
+the proxy's address, so the per-address limit applies to everyone at once. Failed sign-ins
+are logged with the client's address.
+The hub warns in its log while the emergency admin is on. Unset the setting once SSO works.
+Every start of the hub ends the emergency admin's sessions, so after unsetting or changing the
+password nobody stays signed in with the old one.
+
+**Roles.** Everyone who signs in is a `member`: reads every graph, comments, answers and
+publishes their own graphs. People named in `FLAGMAN_HUB_ADMINS` (by IdP user name, or by an e-mail the IdP marks
+verified; groups are the safer choice) or in a group from
+`FLAGMAN_HUB_ADMIN_GROUPS` are `admin`: they also hide entries, delete and hand over graphs,
+revoke tokens and read the audit. The role is set again at every sign-in (with the trusted
+proxy, within a minute), so a person removed from the group is a member from their next
+sign-in. Group names match with or without Keycloak's leading `/`.
+
+**Logins.** A person's `@login` comes from the IdP user name, or the part of the e-mail before
+`@`, in lower case. It is given once and kept; if it is taken, the hub adds a number (`ivan2`).
+People who sign in through OIDC and through the trusted proxy are different people to the hub.
+
+**Sessions.** A browser stays signed in for 12 hours. The session cookie is `HttpOnly`,
+`SameSite=Lax`, and `Secure` with the `__Host-` prefix when the base URL is `https`; the hub
+stores only a hash of its token. Requests that change something from the web must carry the
+hub's own `Origin`. Each sign-in, failed sign-in and sign-out is logged with `"msg":"audit"`.
 
 ## Logs
 
-JSON lines on stdout, one per request: method, path, status, duration. Query strings and
+JSON lines on stdout, one per request: method, path, status, duration; audit events (sign-in,
+sign-out, failed sign-in) as lines with `"msg":"audit"`. Query strings and
 request bodies are never logged; paths are cut at 256 bytes. Health checks are logged at
 `debug` level. The start line gives the schema version and how many migrations were applied.
 
@@ -88,6 +154,13 @@ directory's access list applies; a read-only attribute on a database file is cle
 
 On every system the hub refuses to start when it cannot write a database file, rather than
 run on a read-only database.
+
+## Releases
+
+From 2.0.0 on, each release has signed binaries, a signed multi-arch image on
+`ghcr.io/makspost5/flagman-hub`, CycloneDX SBOMs and an offline bundle for networks without
+internet access. [Hub releases](../docs/hub/releases.md) lists the files and shows how to
+verify them, with cosign or with openssl alone.
 
 ## Tests
 

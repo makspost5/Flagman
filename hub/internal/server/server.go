@@ -7,7 +7,11 @@ import (
 	"log/slog"
 	"net/http"
 	"path"
+	"strings"
 	"time"
+
+	"github.com/makspost5/Flagman/hub/internal/api"
+	"github.com/makspost5/Flagman/hub/internal/auth"
 )
 
 // Pinger reports whether a dependency (the database) is usable.
@@ -21,6 +25,7 @@ type Options struct {
 	DB      Pinger
 	Web     fs.FS // static web assets, served at /
 	Version string
+	Auth    *auth.Service
 }
 
 // csp allows only the hub's own scripts, styles and images: no inline code, no external
@@ -54,9 +59,43 @@ func New(o Options) http.Handler {
 		writeText(w, http.StatusOK, o.Version+"\n")
 	})
 
-	mux.Handle("GET /", http.FileServerFS(noListing{o.Web}))
+	o.Auth.Routes(mux)
 
-	return securityHeaders(logRequests(o.Log, mux))
+	mux.HandleFunc("GET /api/v1/me", func(w http.ResponseWriter, r *http.Request) {
+		id := auth.FromContext(r.Context())
+		if !id.SignedIn() {
+			api.Unauthorized(w)
+			return
+		}
+		api.JSON(w, http.StatusOK, me{
+			ID: id.User.ID, Login: id.User.Login, Name: nullString(id.User.Name), Role: string(id.User.Role),
+		})
+	})
+	static := http.FileServerFS(noListing{o.Web})
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		// Under /api/ a missing endpoint is a JSON 404, not the file server's page.
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			api.Error(w, http.StatusNotFound, "not_found", "no such endpoint")
+			return
+		}
+		static.ServeHTTP(w, r)
+	})
+
+	return securityHeaders(logRequests(o.Log, o.Auth.Middleware(mux)))
+}
+
+type me struct {
+	ID    string  `json:"id"`
+	Login string  `json:"login"`
+	Name  *string `json:"name"`
+	Role  string  `json:"role"`
+}
+
+func nullString(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 func writeText(w http.ResponseWriter, status int, body string) {

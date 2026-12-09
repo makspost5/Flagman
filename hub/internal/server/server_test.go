@@ -11,13 +11,17 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/makspost5/Flagman/hub/internal/auth"
+	"github.com/makspost5/Flagman/hub/internal/store"
 )
 
 type fakeDB struct{ err error }
 
 func (f fakeDB) Ping(context.Context) error { return f.err }
 
-func newServer(db Pinger) (http.Handler, *bytes.Buffer) {
+func newServer(t *testing.T, db Pinger) (http.Handler, *bytes.Buffer) {
+	t.Helper()
 	var logs bytes.Buffer
 	log := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	web := fstest.MapFS{
@@ -25,7 +29,16 @@ func newServer(db Pinger) (http.Handler, *bytes.Buffer) {
 		"assets/app.js":   {Data: []byte("// js")},
 		"docs/index.html": {Data: []byte("<!DOCTYPE html><title>docs</title>")},
 	}
-	return New(Options{Log: log, DB: db, Web: web, Version: "1.2.3"}), &logs
+	st, err := store.Open(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	authn, err := auth.New(context.Background(), st.DB, auth.Config{Log: log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return New(Options{Log: log, DB: db, Web: web, Version: "1.2.3", Auth: authn}), &logs
 }
 
 func get(h http.Handler, path string) *httptest.ResponseRecorder {
@@ -35,7 +48,7 @@ func get(h http.Handler, path string) *httptest.ResponseRecorder {
 }
 
 func TestHealthz(t *testing.T) {
-	h, _ := newServer(fakeDB{err: errors.New("down")})
+	h, _ := newServer(t, fakeDB{err: errors.New("down")})
 	// liveness does not depend on the database
 	if rec := get(h, "/healthz"); rec.Code != http.StatusOK || rec.Body.String() != "ok\n" {
 		t.Fatalf("/healthz: %d %q", rec.Code, rec.Body)
@@ -43,11 +56,11 @@ func TestHealthz(t *testing.T) {
 }
 
 func TestReadyz(t *testing.T) {
-	h, _ := newServer(fakeDB{})
+	h, _ := newServer(t, fakeDB{})
 	if rec := get(h, "/readyz"); rec.Code != http.StatusOK {
 		t.Fatalf("/readyz with a working db: %d", rec.Code)
 	}
-	h, _ = newServer(fakeDB{err: errors.New("disk I/O error")})
+	h, _ = newServer(t, fakeDB{err: errors.New("disk I/O error")})
 	rec := get(h, "/readyz")
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("/readyz with a broken db: %d", rec.Code)
@@ -58,7 +71,7 @@ func TestReadyz(t *testing.T) {
 }
 
 func TestVersionAndStatic(t *testing.T) {
-	h, _ := newServer(fakeDB{})
+	h, _ := newServer(t, fakeDB{})
 	if rec := get(h, "/version"); rec.Body.String() != "1.2.3\n" {
 		t.Fatalf("/version: %q", rec.Body)
 	}
@@ -77,7 +90,7 @@ func TestVersionAndStatic(t *testing.T) {
 }
 
 func TestSecurityHeaders(t *testing.T) {
-	h, _ := newServer(fakeDB{})
+	h, _ := newServer(t, fakeDB{})
 	for _, path := range []string{"/", "/healthz", "/missing"} {
 		hdr := get(h, path).Header()
 		csp := hdr.Get("Content-Security-Policy")
@@ -96,7 +109,7 @@ func TestSecurityHeaders(t *testing.T) {
 }
 
 func TestRequestLog(t *testing.T) {
-	h, logs := newServer(fakeDB{})
+	h, logs := newServer(t, fakeDB{})
 	get(h, "/version?code=SECRET-123")
 	get(h, "/healthz") // debug level: not written at info
 
@@ -117,7 +130,7 @@ func TestRequestLog(t *testing.T) {
 }
 
 func TestNoDirectoryListing(t *testing.T) {
-	h, _ := newServer(fakeDB{})
+	h, _ := newServer(t, fakeDB{})
 	if rec := get(h, "/assets/"); rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "app.js") {
 		t.Fatalf("/assets/: %d %q", rec.Code, rec.Body)
 	}
@@ -130,7 +143,7 @@ func TestNoDirectoryListing(t *testing.T) {
 }
 
 func TestHSTSOnlyOverTLS(t *testing.T) {
-	h, _ := newServer(fakeDB{})
+	h, _ := newServer(t, fakeDB{})
 	if v := get(h, "/healthz").Header().Get("Strict-Transport-Security"); v != "" {
 		t.Fatalf("HSTS over plain HTTP: %q", v)
 	}
@@ -143,12 +156,39 @@ func TestHSTSOnlyOverTLS(t *testing.T) {
 }
 
 func TestLongPathIsCutInLog(t *testing.T) {
-	h, logs := newServer(fakeDB{})
+	h, logs := newServer(t, fakeDB{})
 	get(h, "/"+strings.Repeat("a", 5000))
 	if logs.Len() > 1000 {
 		t.Fatalf("log line is %d bytes", logs.Len())
 	}
 	if !strings.Contains(logs.String(), `"path":"/aaa`) || !strings.Contains(logs.String(), `a..."`) {
 		t.Fatalf("cut path not logged: %s", logs)
+	}
+}
+
+func TestMeAndUnknownAPI(t *testing.T) {
+	h, _ := newServer(t, fakeDB{})
+	rec := get(h, "/api/v1/me")
+	var body struct {
+		Error struct {
+			Code    string  `json:"code"`
+			Message string  `json:"message"`
+			Field   *string `json:"field"`
+		} `json:"error"`
+	}
+	if rec.Code != http.StatusUnauthorized || rec.Header().Get("WWW-Authenticate") != "Bearer" ||
+		json.Unmarshal(rec.Body.Bytes(), &body) != nil || body.Error.Code != "unauthorized" {
+		t.Fatalf("/api/v1/me anonymous: %d %s", rec.Code, rec.Body)
+	}
+	rec = get(h, "/api/v1/nothing")
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"not_found"`) ||
+		!strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") {
+		t.Fatalf("unknown API path: %d %s", rec.Code, rec.Body)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/json; charset=utf-8" {
+		t.Fatalf("Content-Type %q", ct)
+	}
+	if rec := get(h, "/signin"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "not set up") {
+		t.Fatalf("/signin: %d", rec.Code)
 	}
 }

@@ -21,6 +21,15 @@ All notable changes to Flagman are listed here. The format follows
   in `~/.flagman/credentials.json` (DPAPI on Windows, mode 0600 elsewhere). Without
   `config.json` the hub is off and `fm` behaves as in 1.0. The client uses `ca_file`, or else the
   system certificates and `SSL_CERT_FILE`, and `HTTPS_PROXY` and `NO_PROXY`.
+- Hub sign-in for the web (#57): OIDC Authorization Code with PKCE (checked against Keycloak in
+  CI), a trusted header mode behind `oauth2-proxy`, an emergency local admin that is off unless
+  its password is set, the roles `member` and `admin`, and `GET /api/v1/me`. The hub keeps no
+  passwords; sessions are cookies whose tokens are stored only as hashes.
+- Hub release pipeline (#71): a tag from `v2.0.0` on builds the binaries and a multi-arch
+  image on `ghcr.io/makspost5/flagman-hub`, CycloneDX SBOMs, a vulnerability scan, cosign
+  signatures, signed `SHA256SUMS` and an offline bundle that can be checked with openssl
+  alone; see [`docs/hub/releases.md`](docs/hub/releases.md). Every change to it runs as a dry
+  run against a local registry.
 - `fm hub publish`, `link`, `status` and `unpublish` (#65): publish a graph to the hub and
   keep it up to date. Every write to a published graph applies locally, then starts a
   detached `fm hub sync` that sends the snapshot (one sync at a time, a growing pause while
@@ -30,6 +39,11 @@ All notable changes to Flagman are listed here. The format follows
   and refuses a snapshot that looks like it holds a secret, naming the field. When the hub
   holds a version this machine did not send, `fm show` says so and nothing is sent until
   `fm hub publish TASK --overwrite`.
+
+### Changed
+
+- CI actions and the hub's base images are pinned by digest, with Dependabot proposing
+  updates (#71); the hub CI runs `govulncheck` on every change and weekly.
 
 ## [1.0.0] - 2026-11-17
 
