@@ -569,6 +569,8 @@ class SyncTests(SyncTestCase):
 
     def test_the_full_host_name_is_remembered(self):
         path = hubstate.sync_dir() / "host.json"
+        if path.exists():  # publish in setUp stored this machine's own name, if DNS has one
+            path.unlink()
         name = hubprep.socket.gethostname()
         with mock.patch.object(hubprep, "_fqdn", lambda n: "box9.corp.example.com"):
             hubsync._context()
