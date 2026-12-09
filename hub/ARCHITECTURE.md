@@ -27,13 +27,14 @@ net/http server (cmd/flagman-hub)
 | `internal/auth` | feature | Who is calling: web sessions (OIDC, trusted proxy, emergency admin), fm's device flow and tokens, `Identity`. |
 | `internal/graphs` | feature | Graphs and their snapshots. |
 | `internal/api` | base | The protocol's common ground: reading JSON bodies by the protocol's rules, and writing answers and errors. |
-| `internal/store` | base | Opening SQLite, migrations, `InTx`, the time format. |
+| `internal/store` | base | Opening SQLite, migrations, `InTx` (`tx.go`), the time format (`time.go`). |
 | `internal/config` | base | Settings from the environment, checked at start. |
 
 Later features (`journal`, `events`) are new feature packages next to `graphs`.
 
-**Which package may import which.** `internal/archtest` checks these rules on every
-`go test ./...`, and it fails on a package that is not in its table.
+**Which package may import which.** On every `go test ./...`, `internal/archtest` checks
+the first three rules below for the non-test files under `internal/`. It also fails on a
+package that is not in its table. The rule for `cmd` is not checked.
 
 - A base package imports nothing of the hub.
 - A feature imports base packages, and `auth` for `Identity`. Features never import each
@@ -51,7 +52,7 @@ copy.
 | `http.go` | Handlers: decode and check the request in the order the protocol gives ("Errors"), call the service, write the answer. `fail` maps errors to protocol errors. | SQL, transactions, rules |
 | `service.go` | The operations: who may do what, transactions (`store.InTx`), audit records. | `http.Request`, status codes (the answer kept for an `Idempotency-Key` is the one exception) |
 | `store.go` | All the SQL of the package, as functions on a `store.Queryer` (a `*sql.DB` or a `*sql.Tx`). They return domain errors such as `ErrNotFound`, never `sql.ErrNoRows`. | Rules, HTTP |
-| `rules.go` and the like | Pure functions: conflict decisions, validation, canonical JSON. They are tested with tables. | I/O of any kind |
+| `rules.go`, `validate.go` and the like | Pure functions: conflict decisions, validation, canonical JSON. They are tested with tables. | I/O of any kind, randomness |
 
 Handlers are methods of the feature's `Service`, named after what they serve (`Create`,
 `GetSnapshot`). The feature's dependencies come in through `New(db, Config{...})`. The hub
@@ -66,7 +67,8 @@ has no package-level state: tests build as many hubs as they need.
 
 - Store and service return domain errors: `ErrNotFound`, `ErrNotOwner`, or a type that
   carries the details (`*RevConflict{Rev}`).
-- Each feature has one `fail(w, op, err)`. It maps known errors to the protocol's codes.
+- Each feature has one `fail(w, op, err)`. `graphs` works this way; `auth` is older and still
+  answers errors in its handlers. It maps known errors to the protocol's codes.
   Anything else is logged with `op` and answered `500 internal`, without the cause.
 - Request problems (`415`, `413`, `bad_json`, `invalid` with the field) are answered by
   `api.ReadJSON` and the feature's validation before any service call.
@@ -97,8 +99,9 @@ has no package-level state: tests build as many hubs as they need.
 - **The whole hub.** `cmd/flagman-hub` tests start it on a real port through `serve`
   (plain and TLS) and check the commands through `run`. In CI they also run sign-in
   against a real Keycloak.
-- **Routes.** `server/routes_test.go` lists the API surface. A route lost from `routes.go`
-  fails there.
+- **Routes.** `server/routes_test.go` lists the API surface and checks which handler serves
+  each route. A route that is lost from `routes.go`, misspelled, or bound to the wrong
+  handler fails there.
 
 ## Adding an endpoint
 

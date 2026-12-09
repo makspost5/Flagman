@@ -168,11 +168,17 @@ func (t *tokens) poll(ctx context.Context, device string) (g tokenGrant, res pol
 		g, res, err = t.pollTx(ctx, tx, device, now)
 		return err
 	})
+	if errors.Is(err, errUserGone) {
+		return tokenGrant{}, pollInvalid, nil
+	}
 	if err != nil {
 		return tokenGrant{}, "", err
 	}
 	return g, res, nil
 }
+
+// errUserGone: the person who approved a device code no longer exists.
+var errUserGone = errors.New("user gone")
 
 // pollTx is poll inside its transaction.
 func (t *tokens) pollTx(ctx context.Context, tx *sql.Tx, device string, now time.Time) (tokenGrant, pollResult, error) {
@@ -219,7 +225,7 @@ func (t *tokens) pollTx(ctx context.Context, tx *sql.Tx, device string, now time
 		return tokenGrant{}, "", err
 	}
 	if !ok {
-		return tokenGrant{}, pollInvalid, nil
+		return tokenGrant{}, "", errUserGone // rolls back last_poll_at too
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE device_codes SET state = 'used' WHERE code_hash = ?", hashToken(device)); err != nil {
 		return tokenGrant{}, "", err

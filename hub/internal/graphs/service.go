@@ -6,8 +6,11 @@ package graphs
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/makspost5/Flagman/hub/internal/auth"
@@ -24,8 +27,8 @@ func (s *Service) find(ctx context.Context, who auth.Identity, id string) (graph
 	if err != nil {
 		return graph{}, err
 	}
-	if who.Kind == auth.Bearer && who.User.ID == g.meta.Owner.ID && syncedDue(g.meta.OwnerSyncedAt, s.now()) {
-		at := store.Stamp(s.now())
+	if now := s.now(); who.Kind == auth.Bearer && who.User.ID == g.meta.Owner.ID && syncedDue(g.meta.OwnerSyncedAt, now) {
+		at := store.Stamp(now)
 		if err := setOwnerSynced(ctx, s.db, g.meta.ID, at); err != nil {
 			s.log.Error("owner synced", "err", err) // the request itself still works
 		} else {
@@ -125,6 +128,9 @@ func (s *Service) put(ctx context.Context, who auth.Identity, id string, baseRev
 			return ErrNotOwner
 		}
 		stored, err := snapshotBody(ctx, tx, id, cur.meta.Rev)
+		if errors.Is(err, ErrNotFound) { // the graph is there, so its current snapshot must be
+			return fmt.Errorf("graph %s has no snapshot rev %d", id, cur.meta.Rev)
+		}
 		if err != nil {
 			return err
 		}
@@ -150,4 +156,21 @@ func (s *Service) put(ctx context.Context, who auth.Identity, id string, baseRev
 		return nil
 	})
 	return out, err
+}
+
+// newGraphID is a random id of 12 letters and digits.
+func newGraphID() string {
+	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
+	b := make([]byte, 12)
+	for i := 0; i < len(b); {
+		var c [1]byte
+		if _, err := rand.Read(c[:]); err != nil {
+			panic(err)
+		}
+		if int(c[0]) < 256-256%len(alphabet) {
+			b[i] = alphabet[int(c[0])%len(alphabet)]
+			i++
+		}
+	}
+	return string(b)
 }

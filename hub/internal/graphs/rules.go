@@ -3,7 +3,6 @@ package graphs
 // Pure rules of the snapshot channel: no HTTP, no database. Table tests in rules_test.go.
 
 import (
-	"crypto/rand"
 	"regexp"
 	"strconv"
 	"time"
@@ -78,19 +77,3 @@ func syncedDue(last *string, now time.Time) bool {
 }
 
 func etag(rev int64) string { return `"` + strconv.FormatInt(rev, 10) + `"` }
-
-func newGraphID() string {
-	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
-	b := make([]byte, 12)
-	for i := 0; i < len(b); {
-		var c [1]byte
-		if _, err := rand.Read(c[:]); err != nil {
-			panic(err)
-		}
-		if int(c[0]) < 256-256%len(alphabet) {
-			b[i] = alphabet[int(c[0])%len(alphabet)]
-			i++
-		}
-	}
-	return string(b)
-}

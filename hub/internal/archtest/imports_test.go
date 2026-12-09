@@ -74,7 +74,8 @@ func TestImportDirection(t *testing.T) {
 	}
 }
 
-// imports lists the imports of the non-test Go files in dir and below.
+// imports lists the imports of the non-test Go files in dir and below. Tests are left out on
+// purpose: a test may set up whatever it needs.
 func imports(t *testing.T, dir string) []string {
 	seen := map[string]bool{}
 	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
