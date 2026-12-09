@@ -1,0 +1,65 @@
+{
+  "realm": "flagman-test",
+  "enabled": true,
+  "sslRequired": "none",
+  "groups": [
+    {"name": "flagman-admins"},
+    {"name": "staff"}
+  ],
+  "clients": [
+    {
+      "clientId": "flagman-hub",
+      "name": "Flagman hub (test)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "flagman-test+secret:50%/x",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": ["http://127.0.0.1:18081/auth/callback"],
+      "webOrigins": ["http://127.0.0.1:18081"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "protocolMappers": [
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "claim.name": "groups",
+            "full.path": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "alice",
+      "enabled": true,
+      "email": "alice@example.com",
+      "emailVerified": true,
+      "firstName": "Alice",
+      "lastName": "Admin",
+      "credentials": [{"type": "password", "value": "alice-test-pass", "temporary": false}],
+      "groups": ["/flagman-admins", "/staff"]
+    },
+    {
+      "username": "bob",
+      "enabled": true,
+      "email": "bob@example.com",
+      "emailVerified": true,
+      "firstName": "Bob",
+      "lastName": "Member",
+      "credentials": [{"type": "password", "value": "bob-test-pass", "temporary": false}],
+      "groups": ["/staff"]
+    }
+  ]
+}
