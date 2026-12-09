@@ -226,13 +226,17 @@ def _confirm(gid: str, name: str, graph: dict, numbers: list, folder, out) -> in
                                                                  name, d["n"]))
         notes = load_outbox(gid)
         keys = {n["key"] for n in notes}
+        renewed = False
         for d in chosen:
-            key = d.get("key") if isinstance(d.get("key"), str) else None
-            if key in keys:
+            if d.get("key") not in keys and (d.get("problem") or not isinstance(d.get("key"), str)):
+                d.update(key=_new_key(), problem=None)  # refused or forgotten: a new request
+                renewed = True
+        if renewed:
+            _save_drafts(gid, data)  # the new keys first, so a repeat finds them queued
+        for d in chosen:
+            if d["key"] in keys:
                 continue  # queued by a confirm that stopped before removing the draft
-            if d.get("problem") or key is None:
-                key = _new_key()  # refused or forgotten: a new request
-            notes.append(_queued(d.get("item"), d["kind"], d["body"], key))
+            notes.append(_queued(d.get("item"), d["kind"], d["body"], d["key"]))
         _save_outbox(gid, notes)  # first: a crash between the two writes keeps the draft
         data["drafts"] = [d for d in data["drafts"] if d not in chosen]
         _save_drafts(gid, data)

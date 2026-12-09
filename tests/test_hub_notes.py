@@ -386,3 +386,24 @@ class RobustnessTests(NotesTestCase):
         self.sync()
         self.assertEqual(self.posts(), [])
         self.assertEqual(len(self.drafts()), 1)
+
+    def test_a_halfway_confirm_of_a_refused_draft_sends_once(self):
+        self.policy("agent")
+        self.fake.answer("POST /api/v1/graphs/%s/entries" % self.gid, error(400, "invalid"))
+        self.fm("note", "2", "decision", "x")
+        self.sync()
+        [refused] = self.drafts()
+        real = hubnotes._save_drafts
+        calls = []
+
+        def second_fails(gid, data):
+            calls.append(1)
+            if len(calls) == 2:
+                raise hubhome.HomeError("disk")
+            real(gid, data)
+        with mock.patch.object(hubnotes, "_save_drafts", side_effect=second_fails):
+            self.assertEqual(self.fm("note", "confirm", str(refused["n"]))[0], 1)
+        self.assertEqual(self.fm("note", "confirm", str(refused["n"]))[0], 0)
+        [queued] = self.outbox()
+        self.assertNotEqual(queued["key"], refused["key"])
+        self.assertEqual(self.drafts(), [])
