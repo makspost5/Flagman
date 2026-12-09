@@ -42,11 +42,17 @@ class HubError(HubFailure):
     def __init__(self, status: int, code: str, message: str, field=None, details=None):
         self.status, self.code, self.field, self.details = status, code, field, details
         self.text = message
+        self.retry_after = None  # seconds from Retry-After, when the hub sent it
         super().__init__("the hub answered %d %s: %s" % (status, code, message))
 
 
 class HubUnreachable(HubFailure):
-    """No answer: DNS, connection, TLS, proxy or timeout."""
+    """No answer: DNS, connection, TLS, proxy or timeout. `maybe_sent`: the request was sent
+    in full and may have reached the hub (the answer timed out or broke off)."""
+
+    def __init__(self, message: str, maybe_sent: bool = True) -> None:
+        super().__init__(message)
+        self.maybe_sent = maybe_sent
 
 
 class NotSignedIn(HubFailure):
@@ -115,12 +121,17 @@ class Client:
         self._opener = urllib.request.build_opener(*handlers)
 
     def request(self, method: str, path: str, body: dict | None = None,
-                token: str | None = None):
+                token: str | None = None, data: bytes | None = None,
+                headers: dict | None = None):
+        """`body` is encoded here; `data` is a body already encoded, sent as it is (a stored
+        request resent byte for byte). `headers` adds headers such as Idempotency-Key."""
+        extra = headers or {}
         headers = {"User-Agent": self.user_agent, "Accept": "application/json"}
-        data = None
         if body is not None:
-            data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            data = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        if data is not None:
             headers["Content-Type"] = "application/json"
+        headers.update(extra)
         if token is not None:
             if not hubhome.TOKEN.match(token):  # http.client would put it in a ValueError
                 raise NotSignedIn("the stored token is damaged; run: fm hub login")
@@ -137,13 +148,19 @@ class Client:
                 status = resp.status if hasattr(resp, "status") else resp.code
                 raw = resp.read(MAX_RESPONSE_BYTES + 1) if resp.fp is not None else b""
                 rheaders = resp.headers
+        # urllib raises URLError only while connecting and sending (the hub has not seen the
+        # whole request); an error while reading the answer comes after the request was sent
         except urllib.error.URLError as exc:
-            raise HubUnreachable(self._why(host, exc.reason)) from None
+            raise HubUnreachable(self._why(host, exc.reason), False) from None
         except (OSError, http.client.HTTPException) as exc:
-            raise HubUnreachable(self._why(host, exc)) from None
+            raise HubUnreachable(self._why(host, exc), True) from None
         except ValueError:  # a malformed URL or header; its text may hold a header value
-            raise HubUnreachable("cannot send a request to %s" % host) from None
-        return status, self._body(status, raw, rheaders), rheaders
+            raise HubUnreachable("cannot send a request to %s" % host, False) from None
+        try:
+            return status, self._body(status, raw, rheaders), rheaders
+        except HubError as exc:
+            exc.retry_after = _retry_after(rheaders.get("Retry-After"))
+            raise
 
     def _why(self, host: str, reason) -> str:
         if isinstance(reason, ssl.SSLCertVerificationError):
@@ -173,11 +190,21 @@ class Client:
             err = (data or {}).get("error")
             if not isinstance(err, dict) or not isinstance(err.get("code"), str):
                 raise HubError(status, "bad_response", "an error without the hub's error body")
+            field = clean(err["field"], 200) if isinstance(err.get("field"), str) else None
             raise HubError(status, clean(err["code"], 64), clean(err.get("message") or ""),
-                           err.get("field"), err.get("details"))
+                           field, err.get("details"))
         if data is None and status != 204:
             raise HubError(status, "bad_response", "an empty answer")
         return data
+
+
+def _retry_after(value) -> float | None:
+    """Retry-After in seconds; the HTTP-date form counts as unknown."""
+    try:
+        seconds = float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return seconds if 0 <= seconds < 86400 else None
 
 
 def check_token(value, what: str) -> str:
@@ -198,14 +225,16 @@ class Session:
         self.client = client
         self.creds = dict(credentials)
 
-    def request(self, method: str, path: str, body: dict | None = None):
+    def request(self, method: str, path: str, body: dict | None = None,
+                data: bytes | None = None, headers: dict | None = None):
         usable = self.creds.get("access_token") and \
             self.creds["access_expires_at"] > time.time()
         refreshed = not usable
         token = self.creds["access_token"] if usable else self._refresh()
         while True:
             try:
-                return self.client.request(method, path, body, token=token)
+                return self.client.request(method, path, body, token=token, data=data,
+                                           headers=headers)
             except HubError as exc:
                 if exc.status != 401:
                     raise

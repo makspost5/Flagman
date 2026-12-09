@@ -142,6 +142,25 @@ def update(folder: Path, change: Callable[[dict], str],
         task["updated"] = time.strftime("%Y-%m-%dT%H:%M", now)
         model.add_history(graph, task["rev"], time.strftime("%Y-%m-%dT%H:%M:%S", now), msg)
         _write(path, model.dump(graph))
-        return graph, msg
     finally:
         _release(lock)
+    _notify_hub(folder)
+    return graph, msg
+
+
+def hub_on() -> bool:
+    """hubhome.hub_enabled() without importing the hub modules: graph commands load none of
+    them while the hub is off."""
+    return (Path.home() / ".flagman" / "config.json").is_file()
+
+
+def _notify_hub(folder: Path) -> None:
+    """A published graph changed: start a background sync (hubstate.after_write). While the
+    hub is off this is one stat of ~/.flagman/config.json, so writes stay as fast as in 1.0."""
+    try:
+        if not hub_on():
+            return
+        from . import hubstate
+        hubstate.after_write(folder)
+    except Exception:  # the write is done; the hub must never fail it
+        pass

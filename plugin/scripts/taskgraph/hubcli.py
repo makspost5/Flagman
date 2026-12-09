@@ -1,4 +1,4 @@
-"""`fm hub login | logout | config`: signing in to the team hub and its settings."""
+"""`fm hub ...`: signing in to the team hub, its settings, and publishing graphs (hubsync)."""
 from __future__ import annotations
 
 import ipaddress
@@ -10,7 +10,8 @@ from pathlib import Path
 from . import hubclient, hubhome
 from .hubclient import HubError, HubFailure, clean
 
-COMMANDS = ("login", "logout", "config")
+COMMANDS = ("login", "logout", "config", "publish", "link", "status", "unpublish", "sync")
+GRAPH_COMMANDS = ("publish", "link", "status", "unpublish")  # take TASK and --root
 LOGIN_TIMEOUT = 10.0  # seconds per request while a person waits at the terminal
 DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 _sleep = time.sleep  # tests replace these two
@@ -21,8 +22,25 @@ class HubUsage(Exception):
     """Bad `fm hub` command line: one line, exit 2."""
 
 
-def run(args: list[str], out, err, user_agent: str) -> int:
+def run(args: list[str], out, err, user_agent: str, cwd: str = ".",
+        root: str | None = None) -> int:
     command, rest = args[0], args[1:]
+    if command in GRAPH_COMMANDS or command == "sync":
+        from . import hubsync
+        try:
+            if command == "publish":
+                return hubsync.publish(rest, cwd, root, out, err, user_agent)
+            if command == "link":
+                return hubsync.link(rest, cwd, root, out, err)
+            if command == "status":
+                return hubsync.status(rest, cwd, root, out, err)
+            if command == "unpublish":
+                return hubsync.unpublish(rest, cwd, root, out, err, user_agent)
+            if rest:
+                raise HubUsage("sync takes no arguments")
+            return hubsync.run_sync(user_agent, wait=True)
+        except hubsync.HubUsage as exc:
+            raise HubUsage(str(exc)) from None
     if command == "login":
         return _login(rest, out, err, user_agent)
     if command == "logout":
@@ -93,6 +111,13 @@ def _login(rest: list[str], out, err, user_agent: str) -> int:
     config = dict(config or {})
     config["hub"] = url
     hubhome.save_config(config)
+    from . import hubstate
+    hubstate.save_backoff(None)  # a sync paused for a missing sign-in may go now
+    try:
+        if hubstate.marked():
+            hubstate.spawn()
+    except Exception:
+        pass  # signed in all the same; the next write starts the sync
     if old and old.get("refresh_token") != refresh:
         _revoke_quietly(old, config, user_agent)
     who = ""

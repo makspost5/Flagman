@@ -30,6 +30,15 @@ All notable changes to Flagman are listed here. The format follows
   signatures, signed `SHA256SUMS` and an offline bundle that can be checked with openssl
   alone; see [`docs/hub/releases.md`](docs/hub/releases.md). Every change to it runs as a dry
   run against a local registry.
+- `fm hub publish`, `link`, `status` and `unpublish` (#65): publish a graph to the hub and
+  keep it up to date. Every write to a published graph applies locally, then starts a
+  detached `fm hub sync` that sends the snapshot (one sync at a time, a growing pause while
+  the hub is unreachable). What is published and how far its sync got is in
+  `~/.flagman/graphs.json` and `~/.flagman/state/`, nothing new in the task folder. Before
+  sending, `fm` keeps only the allowed fields, replaces the home directory and host name,
+  and refuses a snapshot that looks like it holds a secret, naming the field. When the hub
+  holds a version this machine did not send, `fm show` says so and nothing is sent until
+  `fm hub publish TASK --overwrite`.
 
 ### Changed
 

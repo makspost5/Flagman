@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import select
 import shutil
 import socket
@@ -53,9 +54,15 @@ class _Handler(BaseHTTPRequestHandler):
         route = "%s %s" % (self.command, self.path)
         with hub.lock:
             hub.requests.append({"route": route, "headers": dict(self.headers), "body": body,
-                                 "path": self.path})
+                                 "path": self.path, "raw": raw})
             queue = hub.queued.get(route)
             answer = queue.pop(0) if queue else None
+        if answer is None:
+            for method, pattern, fn in hub.handlers:
+                m = pattern.fullmatch(self.path)
+                if method == self.command and m:
+                    answer = fn(self, body, m)
+                    break
         if answer is None:
             answer = example(DEFAULTS[route]) if route in DEFAULTS else \
                 error(404, "not_found")
@@ -83,6 +90,7 @@ class FakeHub:
     def __init__(self, tls: ssl.SSLContext | None = None) -> None:
         self.requests: list = []
         self.queued: dict = {}
+        self.handlers: list = []
         self.lock = threading.Lock()
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
         self.server.daemon_threads = True
@@ -100,6 +108,11 @@ class FakeHub:
         function (handler, body) -> answer or None when it answered itself."""
         with self.lock:
             self.queued.setdefault(route, []).extend(answers)
+
+    def handle(self, method: str, pattern: str, fn) -> None:
+        """Answer every `method` request whose path matches `pattern` (a regular expression)
+        with fn(handler, body, match), when no queued answer comes first."""
+        self.handlers.append((method, re.compile(pattern), fn))
 
     def routes(self) -> list:
         return [r["route"] for r in self.requests]
