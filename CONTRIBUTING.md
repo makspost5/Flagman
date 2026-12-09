@@ -122,7 +122,7 @@ the test reads: graders as a list under `graders:`, one `pattern:` per line in s
 4. In one pull request: set `version` in `plugin/.claude-plugin/plugin.json`, give the
    entry its heading `[X.Y.Z] - YYYY-MM-DD`, and add the `[X.Y.Z]` link at the bottom.
 5. After it is merged, tag the merge commit and publish the release with that changelog entry
-   as its notes:
+   as its notes. From 2.0.0 on, push the tag but skip `gh release create`: see step 7.
 
    ```
    git tag -a vX.Y.Z -m "Flagman X.Y.Z"
@@ -132,6 +132,11 @@ the test reads: graders as a list under `graders:`, one `pattern:` per line in s
 
 6. Check that `/plugin marketplace update flagman` on an installed copy picks up the new
    version (`fm --version`).
+7. From 2.0.0 on, the tag also starts the hub release, which takes a while and can fail (a
+   new vulnerability, for example). The workflow creates the release as a draft with the
+   hub's signed files. Put the changelog entry in it and publish it once the workflow is
+   green (`gh release edit vX.Y.Z --notes-file <the entry> --draft=false`). See
+   [Hub releases](docs/hub/releases.md#for-maintainers) for the signing key and GHCR.
 
 ## Code style
 

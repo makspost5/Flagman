@@ -1,0 +1,181 @@
+name: hub-release
+
+# The hub's release artifacts (docs/hub/releases.md), built by tools/hub_release.py:
+# binaries, a multi-arch image, CycloneDX SBOMs, a vulnerability scan, cosign signatures,
+# signed SHA256SUMS and the offline bundle.
+#
+# - A tag v2.0.0 or later publishes them: the image to GHCR, the files to the GitHub release
+#   (created as a draft if it does not exist yet). The signing key is a secret of the
+#   "release" environment; nothing else in the repository can read it.
+# - A pull request or a push to main that touches the release runs the same steps as a dry
+#   run: a registry on localhost, a throwaway key, nothing published. Its files are kept as a
+#   workflow artifact for a week.
+on:
+  push:
+    branches: [main]
+    # 1.x tags release the plugin only; the hub ships from 2.0.0. Tag pushes ignore `paths`.
+    tags: ["v[2-9].*", "v[1-9][0-9].*"]
+    paths:
+      - "hub/**"
+      - "tools/hub_release.py"
+      - "docs/hub/**"
+      - "LICENSE"
+      - ".github/workflows/hub-release.yml"
+      - ".github/actions/hub-release-tools/**"
+  pull_request:
+    paths:
+      - "hub/**"
+      - "tools/hub_release.py"
+      - "docs/hub/**"
+      - "LICENSE"
+      - ".github/workflows/hub-release.yml"
+      - ".github/actions/hub-release-tools/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dry-run:
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency:
+      group: hub-release-dry-run-${{ github.ref }}
+      cancel-in-progress: true
+    services:
+      registry:
+        image: registry:3@sha256:29172d09b5bc18e830ee72cb587f969766f6305b479daacab52575e1bbc27469
+        ports: ["5000:5000"]
+    env:
+      IMAGE: localhost:5000/flagman-hub
+      COSIGN_PASSWORD: ""
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/hub-release-tools
+
+      - name: Throwaway key and version
+        run: |
+          cd "$RUNNER_TEMP"
+          cosign generate-key-pair
+          echo "VERSION=0.0.0-dev.${GITHUB_SHA::12}" >> "$GITHUB_ENV"
+          echo "KEY_ARGS=--key $RUNNER_TEMP/cosign.key --public-key $RUNNER_TEMP/cosign.pub" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: python3 tools/hub_release.py build --version "$VERSION" --image "$IMAGE" --registry-http
+
+      - name: Scan
+        run: python3 tools/hub_release.py scan --version "$VERSION" --image "$IMAGE"
+
+      - name: Sign
+        run: python3 tools/hub_release.py sign --version "$VERSION" --image "$IMAGE" $KEY_ARGS --no-tlog --registry-http
+
+      - name: Tag
+        run: python3 tools/hub_release.py tag --version "$VERSION" --image "$IMAGE"
+
+      - name: Verify
+        run: python3 tools/hub_release.py verify --version "$VERSION" --image "$IMAGE" $KEY_ARGS --no-tlog --registry-http
+
+      # The documented offline check, as a user without cosign runs it.
+      - name: Verify the bundle by hand
+        working-directory: dist/hub/release
+        run: |
+          base64 -d "flagman-hub_${VERSION}_offline.tar.gz.sig" > "$RUNNER_TEMP/bundle.sig"
+          openssl dgst -sha256 -verify "$RUNNER_TEMP/cosign.pub" -signature "$RUNNER_TEMP/bundle.sig" "flagman-hub_${VERSION}_offline.tar.gz"
+          mkdir "$RUNNER_TEMP/offline" && tar -xzf "flagman-hub_${VERSION}_offline.tar.gz" -C "$RUNNER_TEMP/offline"
+          cd "$RUNNER_TEMP/offline/flagman-hub_${VERSION}_offline"
+          base64 -d SHA256SUMS.sig > "$RUNNER_TEMP/sums.sig"
+          openssl dgst -sha256 -verify "$RUNNER_TEMP/cosign.pub" -signature "$RUNNER_TEMP/sums.sig" SHA256SUMS
+          sha256sum -c SHA256SUMS
+          docker load -i "flagman-hub_${VERSION}_image_linux_amd64.tar"
+          docker run --rm "$IMAGE:$VERSION" version
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hub-release-dry-run
+          path: dist/hub/release
+          retention-days: 7
+
+  # Only a pushed tag that matches the filter above: a manual run on a 1.x tag must not
+  # publish a hub 1.x. Forks have no GHCR package or key to publish with.
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'makspost5/Flagman'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: write  # upload to the GitHub release
+      packages: write  # push the image to GHCR
+    concurrency:
+      group: hub-release-${{ github.ref }}
+      cancel-in-progress: false
+    env:
+      IMAGE: ghcr.io/makspost5/flagman-hub
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Version and public key
+        run: |
+          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+          if [ ! -s hub/cosign.pub ]; then
+            echo "::error::hub/cosign.pub is missing: see docs/hub/releases.md, Signing key"; exit 1
+          fi
+
+      - uses: ./.github/actions/hub-release-tools
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build
+        run: python3 tools/hub_release.py build --version "$VERSION" --image "$IMAGE"
+
+      - name: Scan
+        run: python3 tools/hub_release.py scan --version "$VERSION" --image "$IMAGE"
+
+      - name: Sign
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: python3 tools/hub_release.py sign --version "$VERSION" --image "$IMAGE"
+
+      - name: Tag
+        run: python3 tools/hub_release.py tag --version "$VERSION" --image "$IMAGE"
+
+      # Against hub/cosign.pub from the repository: a key secret that does not match it fails here.
+      - name: Verify
+        run: python3 tools/hub_release.py verify --version "$VERSION" --image "$IMAGE"
+
+      - name: Upload to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            pre=""
+            case "$VERSION" in *-*) pre="--prerelease" ;; esac
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag $pre \
+              --title "Flagman $VERSION" \
+              --notes "Draft made by the hub release workflow. Put the CHANGELOG entry here, then publish."
+          fi
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber dist/hub/release/*
+
+      - name: Summary
+        run: |
+          digest=$(python3 -c 'import json; print(json.load(open("dist/hub/work/state.json"))["digest"])')
+          {
+            echo "### flagman-hub $VERSION"
+            echo
+            echo "Image: \`$IMAGE@$digest\`"
+            echo
+            echo '```'
+            echo "cosign verify --key hub/cosign.pub $IMAGE@$digest"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -21,6 +21,16 @@ All notable changes to Flagman are listed here. The format follows
   in `~/.flagman/credentials.json` (DPAPI on Windows, mode 0600 elsewhere). Without
   `config.json` the hub is off and `fm` behaves as in 1.0. The client uses `ca_file`, or else the
   system certificates and `SSL_CERT_FILE`, and `HTTPS_PROXY` and `NO_PROXY`.
+- Hub release pipeline (#71): a tag from `v2.0.0` on builds the binaries and a multi-arch
+  image on `ghcr.io/makspost5/flagman-hub`, CycloneDX SBOMs, a vulnerability scan, cosign
+  signatures, signed `SHA256SUMS` and an offline bundle that can be checked with openssl
+  alone; see [`docs/hub/releases.md`](docs/hub/releases.md). Every change to it runs as a dry
+  run against a local registry.
+
+### Changed
+
+- CI actions and the hub's base images are pinned by digest, with Dependabot proposing
+  updates (#71); the hub CI runs `govulncheck` on every change and weekly.
 
 ## [1.0.0] - 2026-11-17
 

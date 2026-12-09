@@ -8,13 +8,16 @@ on:
     paths: ["hub/**", ".github/workflows/hub.yml"]
   pull_request:
     paths: ["hub/**", ".github/workflows/hub.yml"]
+  # New vulnerabilities are published every day: scan main once a week as well.
+  schedule:
+    - cron: "17 4 * * 1"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: hub-${{ github.ref }}
+  group: hub-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -25,6 +28,7 @@ defaults:
 jobs:
   test:
     name: ${{ matrix.os }}
+    if: github.event_name != 'schedule'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -32,13 +36,13 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
 
       # The oldest Go that go.mod allows, so the documented minimum stays true; the image
       # job builds with the newest one.
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: hub/go.mod
           cache-dependency-path: hub/go.sum
@@ -78,12 +82,32 @@ jobs:
           # a fresh data directory: at least one migration ran
           grep -q '"migrations_applied":[1-9]' hub.log
 
-  image:
-    name: image
+  # Known vulnerabilities in the code the hub calls, its modules and the standard library of
+  # the Go toolchain releases are built with: the build stage of the Dockerfile.
+  vulncheck:
+    name: govulncheck
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: govulncheck
+        run: |
+          go_image=$(sed -n 's/^FROM --platform=\$BUILDPLATFORM \(golang:[^ ]*\) AS build$/\1/p' Dockerfile)
+          echo "toolchain: $go_image"
+          test -n "$go_image"
+          docker run --rm -v "$PWD:/src:ro" -w /src -e GOFLAGS=-mod=readonly "$go_image" \
+            go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
+  image:
+    name: image
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
 

@@ -1,0 +1,22 @@
+# Actions and base images are pinned by digest; Dependabot proposes the updates.
+# Not covered, update by hand: the registry service image in hub-release.yml and the
+# buildkit image in .github/actions/hub-release-tools.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories: ["/", "/.github/actions/hub-release-tools"]
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directory: /hub
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: gomod
+    directory: /hub
+    schedule:
+      interval: weekly
