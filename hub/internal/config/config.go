@@ -39,6 +39,7 @@ const (
 	KeyOIDCScopes       = Prefix + "OIDC_SCOPES"
 	KeyOIDCGroupsClaim  = Prefix + "OIDC_GROUPS_CLAIM"
 	KeyTrustedProxies   = Prefix + "TRUSTED_PROXIES"
+	KeyReverseProxies   = Prefix + "REVERSE_PROXIES"
 	KeyAdmins           = Prefix + "ADMINS"
 	KeyAdminGroups      = Prefix + "ADMIN_GROUPS"
 	KeyEmergencyPass    = Prefix + "EMERGENCY_PASSWORD"
@@ -62,6 +63,7 @@ var known = map[string]string{
 	KeyOIDCScopes:       "openid profile email",
 	KeyOIDCGroupsClaim:  "groups",
 	KeyTrustedProxies:   "",
+	KeyReverseProxies:   "",
 	KeyAdmins:           "",
 	KeyAdminGroups:      "",
 	KeyEmergencyPass:    "",
@@ -71,13 +73,14 @@ var known = map[string]string{
 type Config struct {
 	Addr     string     // listen address, host:port
 	DataDir  string     // directory with the database; the only place the hub writes to
-	BaseURL  string     // public URL of the hub for the links it gives out; not used yet
+	BaseURL  string     // public URL of the hub: links, cookies, the Origin check
 	LogLevel slog.Level // debug, info, warn or error
 	TLSCert  string     // certificate file; empty = plain HTTP behind a reverse proxy
 	TLSKey   string     // key file for TLSCert
 
 	OIDC              OIDC           // sign-in through the company's identity provider; off when Issuer is empty
 	TrustedProxies    []netip.Prefix // addresses of the proxy whose user headers are trusted; empty = off
+	ReverseProxies    []netip.Prefix // reverse proxies trusted only for X-Forwarded-For (the client address)
 	Admins            []string       // IdP user names or e-mails that get the admin role
 	AdminGroups       []string       // IdP groups whose members get the admin role
 	EmergencyPassword string         // password of the local emergency admin; empty = off
@@ -202,6 +205,13 @@ func signIn(c *Config, v map[string]string) error {
 			return fmt.Errorf("%s: %q is not an IP address or CIDR range", KeyTrustedProxies, s)
 		}
 		c.TrustedProxies = append(c.TrustedProxies, p)
+	}
+	for _, s := range list(v[KeyReverseProxies]) {
+		p, err := parsePrefix(s)
+		if err != nil {
+			return fmt.Errorf("%s: %q is not an IP address or CIDR range", KeyReverseProxies, s)
+		}
+		c.ReverseProxies = append(c.ReverseProxies, p)
 	}
 	c.Admins = list(v[KeyAdmins])
 	c.AdminGroups = list(v[KeyAdminGroups])

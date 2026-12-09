@@ -203,7 +203,10 @@ which address and client (`User-Agent`), says to confirm only a sign-in the pers
 started in their own terminal, and asks for an explicit confirmation even when the code came
 in the link. A user code is 8 letters from `BCDFGHJKLMNPQRSTVWXZ`, shown as `XXXX-XXXX`,
 accepted in any case and with or without the dash; it works once and expires with its device
-code. The hub limits, per address, how often codes may be requested and entered.
+code. The hub limits, per address, how often codes may be requested and entered; too many
+requests for codes get `429 rate_limited` with `Retry-After`. A hub where nobody can confirm a
+code (no `FLAGMAN_HUB_BASE_URL` or no sign-in through SSO) answers `POST /device/code` with
+`404 not_found`.
 
 **2. Poll.** `POST /api/v1/token` every `interval` seconds:
 
@@ -251,7 +254,8 @@ Access tokens live one hour. A refresh token stops working 90 days after the sig
 ### Revoke
 
 `POST /api/v1/token/revoke`, no credentials, body `{"token": "fmh_rt_..."}`. Revokes the
-refresh token and every access token issued from it. Always `204`, also for an unknown
+refresh token and every access token issued from it. An access token in `token` revokes the
+same way: the refresh token it came from and all its access tokens. Always `204`, also for an unknown
 token ([RFC 7009](https://www.rfc-editor.org/rfc/rfc7009)). `fm hub logout` calls it and then
 deletes its credentials file. Revoking all tokens of a person, or one token of someone else,
 happens on the web and is not part of this protocol.
@@ -263,7 +267,7 @@ happens on the web and is not part of this protocol.
 | `GET /api/v1/info` | anyone | Hub and protocol version, limits. |
 | `POST /api/v1/device/code` | anyone | Start the device flow. |
 | `POST /api/v1/token` | anyone | Device flow poll and refresh. |
-| `POST /api/v1/token/revoke` | anyone with the token | Revoke a refresh token. |
+| `POST /api/v1/token/revoke` | anyone with the token | Revoke a sign-in by its refresh or access token. |
 | `GET /api/v1/me` | signed in | The current user. |
 | `POST /api/v1/graphs` | signed in | Publish a graph with its first snapshot; the caller owns it. |
 | `GET /api/v1/graphs/{id}` | signed in | Graph metadata. |

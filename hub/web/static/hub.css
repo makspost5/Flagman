@@ -55,3 +55,61 @@ button {
   width: 100%;
   max-width: 20rem;
 }
+
+h2 {
+  font-size: 1rem;
+  font-weight: 600;
+  margin-top: 2rem;
+}
+
+.notice {
+  border-left: 3px solid #27ae60;
+  padding: 0.25rem 0.75rem;
+}
+
+.device {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+}
+
+.device dt {
+  opacity: 0.75;
+}
+
+.device dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.actions button + button,
+.code button {
+  margin-left: 0.5rem;
+}
+
+.code input {
+  font: inherit;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  width: 10rem;
+}
+
+.tokens {
+  border-collapse: collapse;
+  width: 100%;
+  margin-bottom: 1rem;
+  font-size: 0.9rem;
+}
+
+.tokens th,
+.tokens td {
+  text-align: left;
+  padding: 0.3rem 0.5rem 0.3rem 0;
+  border-bottom: 1px solid rgba(127, 127, 127, 0.3);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.tokens form {
+  margin: 0;
+}

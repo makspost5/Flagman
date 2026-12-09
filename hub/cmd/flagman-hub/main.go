@@ -118,6 +118,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, onListen fu
 	authCfg := auth.Config{
 		BaseURL:           cfg.BaseURL,
 		TrustedProxies:    cfg.TrustedProxies,
+		ReverseProxies:    cfg.ReverseProxies,
 		Admins:            cfg.Admins,
 		AdminGroups:       cfg.AdminGroups,
 		EmergencyPassword: cfg.EmergencyPassword,
@@ -153,7 +154,8 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, onListen fu
 	}
 
 	srv := &http.Server{
-		Handler: server.New(server.Options{Log: log, DB: st, Web: web.Static(), Version: version, Auth: authn}),
+		Handler: server.New(server.Options{Log: log, DB: st, Web: web.Static(), Version: version, Auth: authn,
+			BaseURL: cfg.BaseURL}),
 		// No WriteTimeout: the event stream (SSE) keeps responses open.
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,

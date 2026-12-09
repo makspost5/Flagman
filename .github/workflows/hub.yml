@@ -82,7 +82,8 @@ jobs:
           # a fresh data directory: at least one migration ran
           grep -q '"migrations_applied":[1-9]' hub.log
 
-  # Sign-in through a real Keycloak: two people from the test realm get their roles.
+  # Sign-in through a real Keycloak: two people from the test realm get their roles, and fm
+  # signs in with the device flow confirmed in that browser and loses access after revoke.
   keycloak:
     name: keycloak
     if: github.event_name != 'schedule'
@@ -116,8 +117,10 @@ jobs:
           FLAGMAN_HUB_TEST_KEYCLOAK: http://127.0.0.1:8180
         # The test skips without the variable; make sure it really ran and passed.
         run: |
-          go test -count=1 -run '^TestKeycloakSignIn$' -v ./cmd/flagman-hub | tee keycloak.log
+          set -o pipefail
+          go test -count=1 -run '^TestKeycloak' -v ./cmd/flagman-hub | tee keycloak.log
           grep -q -- '--- PASS: TestKeycloakSignIn ' keycloak.log
+          grep -q -- '--- PASS: TestKeycloakDeviceFlow ' keycloak.log
 
   # Known vulnerabilities in the code the hub calls, its modules and the standard library of
   # the Go toolchain releases are built with: the build stage of the Dockerfile.

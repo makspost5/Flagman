@@ -18,12 +18,15 @@ import (
 //	GET  /auth/callback   the identity provider sends the browser back here
 //	POST /auth/emergency  sign in as the emergency admin
 //	POST /auth/signout    end the browser's session
+//
+// and fm's sign-in (see tokenRoutes).
 func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /signin", s.signInPage)
 	mux.HandleFunc("GET /auth/oidc", s.startOIDC)
 	mux.HandleFunc("GET /auth/callback", s.finishOIDC)
 	mux.HandleFunc("POST /auth/emergency", s.emergency)
 	mux.HandleFunc("POST /auth/signout", s.signOut)
+	s.tokenRoutes(mux)
 }
 
 type pageData struct {
@@ -55,7 +58,7 @@ var page = template.Must(template.New("signin").Parse(`<!DOCTYPE html>
 {{- end}}
 {{- if .User}}
   <p>Signed in as <strong>@{{.User.Login}}</strong>{{if .User.Name}} ({{.User.Name}}){{end}}, role <strong>{{.User.Role}}</strong>.</p>
-  <p><a href="{{.Next}}">Continue</a></p>
+  <p><a href="{{.Next}}">Continue</a> | <a href="/tokens">Sign-ins of fm</a></p>
   {{- if eq .Via "session"}}
   <form method="post" action="/auth/signout"><button type="submit">Sign out</button></form>
   {{- else if eq .Via "proxy"}}
@@ -218,8 +221,8 @@ func (s *Service) emergency(w http.ResponseWriter, r *http.Request) {
 	}
 	next := safeNext(r.PostForm.Get("next"))
 	r.URL.RawQuery = url.Values{"next": {next}}.Encode() // the page shown after a failure keeps it
-	remote := peer(r)
-	ok, locked := s.checkEmergency(remote, r.PostForm.Get("password"))
+	remote := s.clientAddr(r)
+	ok, locked := s.checkEmergency(rateKey(remote), r.PostForm.Get("password"))
 	if locked {
 		s.audit("sign_in_failed", "method", "emergency", "reason", "locked", "remote", remote)
 		s.render(w, r, http.StatusTooManyRequests, "Too many wrong passwords. Wait 15 minutes and try again.")
@@ -264,7 +267,7 @@ func (s *Service) startSession(w http.ResponseWriter, r *http.Request, user User
 		SameSite: http.SameSiteLaxMode,
 	})
 	s.audit("sign_in", "method", method, "user", user.ID, "login", user.Login, "role", string(user.Role),
-		"remote", peer(r))
+		"remote", s.clientAddr(r))
 	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }

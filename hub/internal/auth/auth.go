@@ -7,7 +7,8 @@
 //   - the emergency admin, a password from the settings, for when SSO is not working yet.
 //
 // A browser that signed in through OIDC or as the emergency admin holds a session cookie.
-// Bearer tokens of fm are issue #58; until then a request with a bearer token is anonymous.
+// fm signs in with the device flow and then sends the hub's own bearer tokens (tokens.go,
+// device.go).
 package auth
 
 import (
@@ -30,12 +31,13 @@ import (
 
 // Config is what the sign-in needs from the hub settings.
 type Config struct {
-	BaseURL           string      // public URL of the hub; required for any web sign-in
-	OIDC              *OIDCConfig // nil = no OIDC
-	TrustedProxies    []netip.Prefix
-	Admins            []string // IdP user names or e-mails that get the admin role
-	AdminGroups       []string // groups whose members get the admin role
-	EmergencyPassword string   // empty = no emergency admin
+	BaseURL           string         // public URL of the hub; required for any web sign-in
+	OIDC              *OIDCConfig    // nil = no OIDC
+	TrustedProxies    []netip.Prefix // the sign-in proxy: user headers and X-Forwarded-For
+	ReverseProxies    []netip.Prefix // other proxies in front of the hub: X-Forwarded-For only
+	Admins            []string       // IdP user names or e-mails that get the admin role
+	AdminGroups       []string       // groups whose members get the admin role
+	EmergencyPassword string         // empty = no emergency admin
 	SessionTTL        time.Duration
 	Log               *slog.Logger
 	HTTPClient        *http.Client     // for the identity provider; nil = a default with timeouts
@@ -65,6 +67,10 @@ type Identity struct {
 // SignedIn reports whether the request comes from a known person.
 func (i Identity) SignedIn() bool { return i.Kind != Anonymous }
 
+// Admin reports whether the request may use admin powers: an admin, from the web. A bearer
+// token acts for its person but never as an admin (protocol "Authentication").
+func (i Identity) Admin() bool { return i.Kind == Web && i.User.Role == Admin }
+
 type ctxKey struct{}
 
 // FromContext returns the identity the middleware found for the request.
@@ -84,10 +90,14 @@ type Service struct {
 	secure      bool   // BaseURL is https: cookies get Secure and the __Host- prefix
 	redirectURI string
 
-	// Bearer checks an fm access token (issue #58). nil: every bearer token is refused.
+	// Bearer checks an fm access token. nil: every bearer token is refused.
 	Bearer func(ctx context.Context, token string) (User, bool, error)
 
 	sealer *sealer // seals the sign-in in progress into a cookie
+	tokens *tokens
+
+	codeRequests *limiter // device codes asked for, by address
+	codeEntries  *limiter // codes entered on /device, by person and by address
 
 	failMu   sync.Mutex
 	failures map[string][]time.Time // failed emergency passwords by client address
@@ -143,6 +153,10 @@ func New(ctx context.Context, db *sql.DB, cfg Config) (*Service, error) {
 		s.cfg.SessionTTL = DefaultSessionTTL
 	}
 	s.users = &users{db: db, now: s.now}
+	s.tokens = &tokens{db: db, now: s.now}
+	s.Bearer = s.tokens.accessUser
+	s.codeRequests = newLimiter(maxCodeRequests, codeRequestSpan)
+	s.codeEntries = newLimiter(maxCodeEntries, codeEntrySpan)
 	if cfg.BaseURL != "" {
 		u, err := url.Parse(cfg.BaseURL)
 		if err != nil || u.Host == "" {
@@ -294,8 +308,12 @@ func (s *Service) fromProxy(r *http.Request) bool {
 	if err != nil {
 		return false
 	}
+	return inPrefixes(s.cfg.TrustedProxies, addr)
+}
+
+func inPrefixes(list []netip.Prefix, addr netip.Addr) bool {
 	addr = addr.Unmap().WithZone("")
-	for _, p := range s.cfg.TrustedProxies {
+	for _, p := range list {
 		if p.Contains(addr) {
 			return true
 		}
