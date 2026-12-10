@@ -228,3 +228,11 @@ func TestSignInSettings(t *testing.T) {
 	loadErr(t, map[string]string{KeyBaseURL: "https://u:p@hub.example"}, KeyBaseURL)
 	loadErr(t, map[string]string{KeyBaseURL: "https://hub.example/?x"}, KeyBaseURL)
 }
+
+func TestMetricsAddress(t *testing.T) {
+	c := load(t, map[string]string{KeyMetrics: ":9090"})
+	if c.Metrics != ":9090" {
+		t.Fatalf("Metrics = %q", c.Metrics)
+	}
+	loadErr(t, map[string]string{KeyMetrics: ":8080"}, "must differ")
+}

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -168,4 +169,124 @@ func syncDir(dir string) error {
 		return err
 	}
 	return nil
+}
+
+// Restored is the result of Restore.
+type Restored struct {
+	Schema int
+	// Previous is where the database that was replaced went; empty if there was none.
+	Previous string
+}
+
+// Restore puts the backup at src in place of the database in dataDir. The hub must be
+// stopped: a database in use has its -wal and -shm files next to it, and Restore refuses
+// then. The backup is checked first (integrity, a schema this hub knows); the database it
+// replaces is kept as hub.db.before-restore-<UTC time>. The hub migrates an older backup when
+// it starts.
+func Restore(ctx context.Context, dataDir, src string, now time.Time) (Restored, error) {
+	if _, err := os.Stat(src); err != nil {
+		return Restored{}, err
+	}
+	if _, err := os.Lstat(src + "-wal"); err == nil {
+		return Restored{}, fmt.Errorf("%s-wal exists: %s is a database in use, not a backup; "+
+			"make a backup with flagman-hub backup", src, src)
+	}
+	dest := filepath.Join(dataDir, FileName)
+	for _, side := range []string{dest + "-wal", dest + "-shm"} {
+		if _, err := os.Lstat(side); err == nil {
+			return Restored{}, fmt.Errorf("%s exists: the hub is running, or it did not stop cleanly. "+
+				"Stop it; if it is stopped, start and stop it once, then restore", side)
+		}
+	}
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return Restored{}, err
+	}
+
+	// Copy first and check the copy: what is checked is exactly what goes in place.
+	tmp := dest + ".restoring"
+	if err := copyNew(src, tmp); err != nil {
+		return Restored{}, err
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			for _, f := range []string{tmp, tmp + "-journal", tmp + "-wal", tmp + "-shm"} {
+				os.Remove(f)
+			}
+		}
+	}()
+	schema, err := checkCopy(ctx, tmp)
+	if err != nil {
+		return Restored{}, err
+	}
+	if schema > Latest() {
+		return Restored{}, fmt.Errorf("the backup has schema %d, newer than this flagman-hub knows (%d); "+
+			"restore it with the hub that made it", schema, Latest())
+	}
+	var previous string
+	if _, err := os.Lstat(dest); err == nil {
+		previous = dest + ".before-restore-" + now.UTC().Format("20060102-150405")
+		if _, err := os.Lstat(previous); err == nil {
+			return Restored{}, fmt.Errorf("%s exists: one restore a second; try again", previous)
+		}
+		if err := os.Rename(dest, previous); err != nil {
+			return Restored{}, err
+		}
+	}
+	if err := os.Rename(tmp, dest); err != nil {
+		if previous != "" {
+			os.Rename(previous, dest)
+		}
+		return Restored{}, err
+	}
+	ok = true
+	return Restored{Schema: schema, Previous: previous}, syncDir(dataDir)
+}
+
+// checkCopy checks a database file without changing it and returns its schema version.
+func checkCopy(ctx context.Context, path string) (int, error) {
+	db, err := sql.Open("sqlite", fileURI(path)+"?mode=ro")
+	if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+	var result string
+	if err := db.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&result); err != nil {
+		return 0, fmt.Errorf("%s is not a hub database: %w", path, err)
+	}
+	if result != "ok" {
+		return 0, fmt.Errorf("%s failed its integrity check: %s", path, result)
+	}
+	var meta int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE name = 'hub_meta'").Scan(&meta); err != nil || meta != 1 {
+		return 0, fmt.Errorf("%s is not a hub database", path)
+	}
+	return Version(ctx, db)
+}
+
+// copyNew copies src to a new file dst with mode 0600 and syncs it.
+func copyNew(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("%s exists: another restore is running, or one was interrupted (then remove the file)", dst)
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		os.Remove(dst)
+		return err
+	}
+	if err := out.Sync(); err != nil {
+		out.Close()
+		os.Remove(dst)
+		return err
+	}
+	return out.Close()
 }

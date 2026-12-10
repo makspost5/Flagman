@@ -31,6 +31,8 @@ type Options struct {
 	BaseURL string           // FLAGMAN_HUB_BASE_URL; empty: the URL a request came to
 	Graphs  *graphs.Service  // nil: no graph endpoints (tests of the server alone)
 	Metrics *metrics.Metrics // nil: New makes its own
+	// MetricsElsewhere: /metrics is served on its own address (MetricsHandler), not here.
+	MetricsElsewhere bool
 }
 
 // API is the version of the hub protocol this hub speaks (docs/hub/protocol.md).
@@ -60,6 +62,13 @@ func New(o Options) http.Handler {
 func newMux(o Options) *http.ServeMux {
 	mux := http.NewServeMux()
 	addRoutes(mux, o)
+	return mux
+}
+
+// MetricsHandler is the handler of FLAGMAN_HUB_METRICS_ADDR: /metrics and nothing else.
+func MetricsHandler(m *metrics.Metrics) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /metrics", handleMetrics(m))
 	return mux
 }
 

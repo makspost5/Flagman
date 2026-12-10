@@ -200,5 +200,27 @@ def _link(name: str, target: str) -> tarfile.TarInfo:
     return info
 
 
+class DeployFilesTest(unittest.TestCase):
+    def test_bundle_carries_the_install_files(self):
+        names = [name for name, _, _ in hub_release.deploy_files()]
+        for want in ("deploy/compose/compose.yaml", "deploy/compose/nginx.conf",
+                     "deploy/systemd/flagman-hub.service", "deploy/k8s/flagman-hub.yaml",
+                     "deploy/k8s/restore-job.yaml"):
+            self.assertIn(want, names)
+        for name in names:
+            self.assertNotIn("/secrets/", name)
+            self.assertFalse(name.endswith(("/hub.env", ".gitignore")), name)
+
+    def test_untracked_files_stay_out(self):
+        leftover = hub_release.ROOT / "hub" / "deploy" / "k8s" / "zz-untracked-test.key"
+        self.assertFalse(leftover.exists())
+        leftover.write_text("not a key", encoding="utf-8")
+        try:
+            names = [name for name, _, _ in hub_release.deploy_files()]
+        finally:
+            leftover.unlink()
+        self.assertNotIn("deploy/k8s/zz-untracked-test.key", names)
+
+
 if __name__ == "__main__":
     unittest.main()

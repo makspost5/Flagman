@@ -1,0 +1,31 @@
+# A pod with a shell on the hub's volume, for chores the hub's image cannot do (it has no
+# shell): removing what a restore leaves (restore.db, hub.db.before-restore-*), looking at the
+# files. Scale the hub to 0 first: the volume is ReadWriteOnce. For a restore itself use
+# restore-job.yaml. Steps: docs/hub/operations.md, "Restore".
+apiVersion: v1
+kind: Pod
+metadata:
+  name: flagman-hub-maintenance
+  labels: {app.kubernetes.io/name: flagman-hub-maintenance}
+spec:
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: shell
+      image: busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+      command: [sleep, "3600"]
+      volumeMounts:
+        - {name: data, mountPath: /data}
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: [ALL]}
+  volumes:
+    - name: data
+      persistentVolumeClaim: {claimName: flagman-hub-data}

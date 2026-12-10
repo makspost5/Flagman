@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"math/big"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -334,5 +335,166 @@ func TestServeRejectsBadCertificate(t *testing.T) {
 	}
 	if _, err := os.Stat(cfg.DataDir); err == nil {
 		t.Fatal("created the data directory before checking the certificate")
+	}
+}
+
+// TestBackupAndRestore is the round trip an operator makes: a backup while the hub serves
+// (to stdout and into a directory), the hub stopped, the backup restored, the hub started on
+// it with the data the backup had and nothing written after it.
+func TestBackupAndRestore(t *testing.T) {
+	dataDir := t.TempDir()
+	env := func(k string) string {
+		if k == config.KeyDataDir {
+			return dataDir
+		}
+		return ""
+	}
+	mark := func(value string) {
+		t.Helper()
+		s, err := store.Open(context.Background(), dataDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		if _, err := s.DB.Exec("INSERT OR REPLACE INTO hub_meta (key, value) VALUES ('mark', ?)", value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readMark := func() string {
+		t.Helper()
+		s, err := store.Open(context.Background(), dataDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		var v string
+		if err := s.DB.QueryRow("SELECT value FROM hub_meta WHERE key = 'mark'").Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+
+	mark("before the backup")
+	stop := startHub(t, dataDir)
+
+	var out, errb bytes.Buffer
+	if code := run(context.Background(), []string{"backup", "-"}, env, nil, &out, &errb); code != 0 ||
+		!strings.Contains(errb.String(), "written to stdout") {
+		t.Fatalf("backup -: %d %q", code, errb.String())
+	}
+	streamed := filepath.Join(t.TempDir(), "streamed.db")
+	if err := os.WriteFile(streamed, out.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(dataDir, "backups")); len(entries) != 0 {
+		t.Fatalf("backup - left %d files in the data directory", len(entries))
+	}
+	dir := t.TempDir()
+	out.Reset()
+	if code := run(context.Background(), []string{"backup", dir}, env, nil, &out, &errb); code != 0 ||
+		!strings.Contains(out.String(), filepath.Join(dir, "hub-")) {
+		t.Fatalf("backup DIR: %d %q %q", code, out.String(), errb.String())
+	}
+
+	// a restore while the hub runs is refused
+	errb.Reset()
+	if code := run(context.Background(), []string{"restore", streamed}, env, nil, &out, &errb); code != 1 ||
+		!strings.Contains(errb.String(), "the hub is running") {
+		t.Fatalf("restore under a running hub: %d %q", code, errb.String())
+	}
+	stop()
+	mark("after the backup")
+
+	out.Reset()
+	if code := run(context.Background(), []string{"restore", streamed}, env, nil, &out, &errb); code != 0 ||
+		!strings.Contains(out.String(), "before-restore-") {
+		t.Fatalf("restore: %d %q %q", code, out.String(), errb.String())
+	}
+	if got := readMark(); got != "before the backup" {
+		t.Fatalf("after restore: %q", got)
+	}
+	startHub(t, dataDir)() // the hub starts on the restored database
+	if code := run(context.Background(), []string{"restore"}, env, nil, &out, &errb); code != 2 {
+		t.Fatalf("restore without a file: exit %d", code)
+	}
+}
+
+// startHub serves a hub on dataDir until the returned func stops it.
+func startHub(t *testing.T, dataDir string) func() {
+	t.Helper()
+	cfg := config.Config{Addr: "127.0.0.1:0", DataDir: dataDir, LogLevel: slog.LevelInfo}
+	ctx, cancel := context.WithCancel(context.Background())
+	addrc := make(chan string, 1)
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, cfg, slog.New(slog.DiscardHandler), func(a string) { addrc <- a }) }()
+	select {
+	case <-addrc:
+	case err := <-done:
+		cancel()
+		t.Fatalf("serve: %v", err)
+	case <-time.After(10 * time.Second):
+		cancel()
+		t.Fatal("hub did not start")
+	}
+	stopped := false
+	stop := func() {
+		if stopped {
+			return
+		}
+		stopped = true
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("shutdown: %v", err)
+		}
+	}
+	t.Cleanup(stop)
+	return stop
+}
+
+// With FLAGMAN_HUB_METRICS_ADDR the metrics leave the public port for their own.
+func TestMetricsOnTheirOwnAddress(t *testing.T) {
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	metricsAddr := free.Addr().String()
+	free.Close()
+
+	cfg := config.Config{Addr: "127.0.0.1:0", Metrics: metricsAddr, DataDir: t.TempDir(), LogLevel: slog.LevelInfo}
+	ctx, cancel := context.WithCancel(context.Background())
+	addrc := make(chan string, 1)
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, cfg, slog.New(slog.DiscardHandler), func(a string) { addrc <- a }) }()
+	var addr string
+	select {
+	case addr = <-addrc:
+	case err := <-done:
+		t.Fatalf("serve: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("hub did not start")
+	}
+	status := func(url string) (int, string) {
+		t.Helper()
+		resp, err := http.Get(url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(body)
+	}
+	if code, _ := status("http://" + addr + "/metrics"); code != http.StatusNotFound {
+		t.Errorf("/metrics on the public port: %d, want 404", code)
+	}
+	if code, body := status("http://" + metricsAddr + "/metrics"); code != http.StatusOK ||
+		!strings.Contains(body, "flagman_hub_database_size_bytes") {
+		t.Errorf("/metrics on its own address: %d %.200s", code, body)
+	}
+	if code, _ := status("http://" + metricsAddr + "/healthz"); code != http.StatusNotFound {
+		t.Errorf("the metrics address serves more than /metrics: %d", code)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("shutdown: %v", err)
 	}
 }

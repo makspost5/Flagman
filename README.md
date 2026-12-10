@@ -175,6 +175,12 @@ is waiting to be sent. Nothing is added to the task folder, so a task folder kep
 not carry it. Deleting `~/.flagman/config.json` turns the hub off again. The API is in
 [docs/hub/protocol.md](docs/hub/protocol.md).
 
+**Running a hub.** Install it with [Docker Compose](docs/hub/install.md),
+[systemd](docs/hub/install-systemd.md) or [Kubernetes](docs/hub/install-kubernetes.md); then
+[Operating the hub](docs/hub/operations.md) and [Security of the hub](docs/hub/security.md).
+Teams without access to GitHub install the plugin from
+[an internal mirror](docs/hub/plugin-mirror.md).
+
 ## Update and uninstall
 
 ```

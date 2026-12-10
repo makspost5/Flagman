@@ -17,7 +17,7 @@ only its own tag), for `linux/amd64` and `linux/arm64`. The GitHub release holds
 | `flagman-hub_X.Y.Z_image_linux_amd64.cdx.json`, `_image_linux_arm64.cdx.json` | CycloneDX SBOM of each image: the binary's Go modules and the base image's packages |
 | `SHA256SUMS` | Checksums of all the files above |
 | `SHA256SUMS.sig`, `SHA256SUMS.sigstore.json` | Its signature: plain base64 for openssl, and a sigstore bundle for cosign |
-| `flagman-hub_X.Y.Z_offline.tar.gz` | The offline bundle: every file above, `cosign.pub`, `LICENSE`, the hub README and the hub docs |
+| `flagman-hub_X.Y.Z_offline.tar.gz` | The offline bundle: every file above, `cosign.pub`, `LICENSE`, the hub README, the hub docs and the install files of `hub/deploy` (compose example, systemd units, Kubernetes manifests) under `deploy/` |
 | `flagman-hub_X.Y.Z_offline.tar.gz.sig`, `.sigstore.json` | The bundle's signature |
 
 The binaries are static (no CGO) and built with `-trimpath`; archives have fixed times and

@@ -206,35 +206,18 @@ Without a path, `flagman-hub backup` writes to `backups/` in the data directory
 
 ## Restore
 
-The hub starts on a backup as on its own database. Stop the hub, put the backup in its
-place, start it:
+Stop the hub, restore, start it:
 
 ```
 docker compose stop hub
-docker run --rm -v flagman_hub-data:/data -v "$PWD/backups:/backups:ro" \
-  busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec \
-  sh -c 'rm -f /data/hub.db-wal /data/hub.db-shm && cp /backups/hub-20261210.db /data/hub.db && chown 65532:65532 /data/hub.db && chmod 600 /data/hub.db'
+docker compose run --rm --no-deps hub restore /backups/hub-20261210.db
 docker compose start hub
 ```
 
-Remove `hub.db-wal` and `hub.db-shm` as above: they belong to the database being replaced,
-and SQLite would apply them to the backup.
-
-A restore takes the hub back to the moment of the backup, for everyone:
-
-- Entries hidden since the backup are visible again: hide them again.
-- Snapshots and entries written since then are gone from the hub.
-- The machine that publishes a graph stops sending it, with "the hub holds another version
-  of this graph". Every machine with the graph keeps the journal entries it pulled, the
-  removed ones too, and never pulls the entries the hub writes under numbers it already had.
-  On each of them, delete `cursor.json` and `inbox.jsonl` in `~/.flagman/state/<graph id>/`
-  (the id is the last part of the graph's link, `/g/<graph id>`; leave the other files, they
-  hold notes not sent yet and what sessions were already told). On the machine that
-  publishes, then run `fm hub publish TASK`, which reports the conflict, and
-  `fm hub publish TASK --overwrite`.
-
-A backup made by an older hub is migrated when the hub starts. The hub refuses a backup made
-by a newer hub: run that version on it.
+`flagman-hub restore` checks the backup first and refuses while the hub runs. It keeps the
+database it replaces next to it as `hub.db.before-restore-<time>`; remove that once the
+restored hub works. A restore takes the hub back in time for everyone, and the machines with
+`fm` need a step too: see [What a restore takes back](operations.md#what-a-restore-takes-back).
 
 ## Upgrade
 

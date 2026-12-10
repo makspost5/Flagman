@@ -3,7 +3,8 @@
 //
 //	flagman-hub [serve]     run the hub (default)
 //	flagman-hub healthcheck check that a hub on this machine answers /healthz (exit 0 or 1)
-//	flagman-hub backup [FILE] copy the database while the hub runs (default: backups/ in the data directory)
+//	flagman-hub backup [FILE | DIR | -] copy the database while the hub runs (default: backups/ in the data directory; -: to stdout)
+//	flagman-hub restore FILE  put a backup in place of the database, with the hub stopped
 //	flagman-hub version     print the version
 //
 // Settings come from FLAGMAN_HUB_* environment variables or the file in FLAGMAN_HUB_CONFIG;
@@ -54,8 +55,15 @@ func run(ctx context.Context, args []string, getenv func(string) string, environ
 		cmd = args[0]
 	}
 	maxArgs := 1
-	if cmd == "backup" {
-		maxArgs = 2 // backup FILE
+	switch cmd {
+	case "backup":
+		maxArgs = 2 // backup [FILE | DIR | -]
+	case "restore":
+		maxArgs = 2 // restore FILE
+		if len(args) < 2 {
+			fmt.Fprintln(stderr, "usage: flagman-hub restore FILE (with the hub stopped)")
+			return 2
+		}
 	}
 	if len(args) > maxArgs {
 		fmt.Fprintf(stderr, "flagman-hub %s: too many arguments; settings come from FLAGMAN_HUB_* variables\n", cmd)
@@ -67,11 +75,11 @@ func run(ctx context.Context, args []string, getenv func(string) string, environ
 		fmt.Fprintln(stdout, "flagman-hub", version)
 		return 0
 	case "help", "--help", "-h":
-		fmt.Fprintln(stdout, "usage: flagman-hub [serve | healthcheck | backup [FILE] | version]")
+		fmt.Fprintln(stdout, "usage: flagman-hub [serve | healthcheck | backup [FILE | DIR | -] | restore FILE | version]")
 		return 0
-	case "serve", "healthcheck", "backup":
+	case "serve", "healthcheck", "backup", "restore":
 	default:
-		fmt.Fprintf(stderr, "flagman-hub: unknown command %q (serve, healthcheck, backup, version)\n", cmd)
+		fmt.Fprintf(stderr, "flagman-hub: unknown command %q (serve, healthcheck, backup, restore, version)\n", cmd)
 		return 2
 	}
 
@@ -88,20 +96,27 @@ func run(ctx context.Context, args []string, getenv func(string) string, environ
 		}
 		return 0
 	}
-	if cmd == "backup" {
-		dest := store.BackupName(cfg.DataDir, time.Now())
+	switch cmd {
+	case "backup":
+		target := ""
 		if len(args) > 1 {
-			dest = args[1]
+			target = args[1]
 		}
-		if abs, err := filepath.Abs(dest); err == nil {
-			dest = abs // the message tells where to copy it from
+		return backup(ctx, cfg.DataDir, target, stdout, stderr)
+	case "restore":
+		dataDir := cfg.DataDir
+		if abs, err := filepath.Abs(dataDir); err == nil {
+			dataDir = abs // the messages name the files
 		}
-		b, err := store.MakeBackup(ctx, cfg.DataDir, dest)
+		r, err := store.Restore(ctx, dataDir, args[1], time.Now())
 		if err != nil {
-			fmt.Fprintln(stderr, "flagman-hub: backup:", err)
+			fmt.Fprintln(stderr, "flagman-hub: restore:", err)
 			return 1
 		}
-		fmt.Fprintf(stdout, "backup %s: %d bytes, schema %d, integrity ok\n", b.Path, b.Bytes, b.Schema)
+		fmt.Fprintf(stdout, "restored %s into %s (schema %d)\n", args[1], dataDir, r.Schema)
+		if r.Previous != "" {
+			fmt.Fprintf(stdout, "the database it replaced is kept as %s\n", r.Previous)
+		}
 		return 0
 	}
 
@@ -187,7 +202,8 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, onListen fu
 	graphSvc := graphs.New(st.DB, graphs.Config{BaseURL: cfg.BaseURL, Log: log, Identify: authn.Identify, Metrics: m})
 	srv := &http.Server{
 		Handler: server.New(server.Options{Log: log, DB: st, Web: web.Static(), Version: version, Auth: authn,
-			BaseURL: cfg.BaseURL, Graphs: graphSvc, Metrics: m}),
+			BaseURL: cfg.BaseURL, Graphs: graphSvc,
+			Metrics: m, MetricsElsewhere: cfg.Metrics != ""}),
 		// No WriteTimeout: the live stream (SSE) keeps responses open.
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
@@ -198,6 +214,28 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, onListen fu
 
 	// Shutdown waits for open responses; the live streams end only when told to.
 	srv.RegisterOnShutdown(graphSvc.Stop)
+
+	// /metrics on its own address, plain HTTP: for Prometheus inside the network, out of
+	// the reach of the public port and its reverse proxy.
+	var metricsSrv *http.Server
+	metricsErr := make(chan error, 1)
+	if cfg.Metrics != "" {
+		mln, err := net.Listen("tcp", cfg.Metrics)
+		if err != nil {
+			ln.Close()
+			return fmt.Errorf("metrics address: %w", err)
+		}
+		metricsSrv = &http.Server{
+			Handler:           server.MetricsHandler(m),
+			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       10 * time.Second,
+			WriteTimeout:      30 * time.Second,
+			IdleTimeout:       120 * time.Second,
+			ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+		}
+		go func() { metricsErr <- metricsSrv.Serve(mln) }()
+		log.Info("metrics served", "addr", mln.Addr().String())
+	}
 
 	errc := make(chan error, 1)
 	go func() {
@@ -223,12 +261,21 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, onListen fu
 
 	select {
 	case err := <-errc:
+		if metricsSrv != nil {
+			metricsSrv.Close()
+		}
 		return err
+	case err := <-metricsErr:
+		srv.Close()
+		return fmt.Errorf("metrics: %w", err)
 	case <-ctx.Done():
 	}
 	log.Info("hub stopping")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	if metricsSrv != nil {
+		metricsSrv.Shutdown(shutdownCtx)
+	}
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		return err
 	}
@@ -289,4 +336,57 @@ func signInMethods(cfg config.Config) []string {
 		m = append(m, "emergency")
 	}
 	return m
+}
+
+// backup runs "flagman-hub backup": to a file, into a directory under a dated name, to the
+// default place in the data directory, or with "-" to stdout (kubectl exec has no other
+// way to take a file out of the image, which has no tar).
+func backup(ctx context.Context, dataDir, target string, stdout, stderr io.Writer) int {
+	now := time.Now()
+	dest := store.BackupName(dataDir, now)
+	toStdout := target == "-"
+	switch {
+	case toStdout:
+		dest += ".stdout"
+	case target != "":
+		dest = target
+		if fi, err := os.Stat(target); err == nil && fi.IsDir() {
+			dest = filepath.Join(target, filepath.Base(store.BackupName(dataDir, now)))
+		}
+	}
+	if abs, err := filepath.Abs(dest); err == nil {
+		dest = abs // the message tells where to copy it from
+	}
+	b, err := store.MakeBackup(ctx, dataDir, dest)
+	if err != nil {
+		fmt.Fprintln(stderr, "flagman-hub: backup:", err)
+		return 1
+	}
+	msg := fmt.Sprintf("backup %s: %d bytes, schema %d, integrity ok\n", b.Path, b.Bytes, b.Schema)
+	if !toStdout {
+		fmt.Fprint(stdout, msg)
+		return 0
+	}
+	f, err := os.Open(b.Path)
+	if err != nil {
+		os.Remove(b.Path)
+		fmt.Fprintln(stderr, "flagman-hub: backup:", err)
+		return 1
+	}
+	defer f.Close()
+	// Remove the name now: if the reader goes away, SIGPIPE ends the process before any
+	// deferred call, and a whole copy of the database would stay behind. Windows cannot
+	// remove an open file, and it has no SIGPIPE: there the name goes when the copy is done.
+	if err := os.Remove(b.Path); err != nil {
+		defer func() {
+			f.Close()
+			os.Remove(b.Path)
+		}()
+	}
+	if _, err := io.Copy(stdout, f); err != nil {
+		fmt.Fprintln(stderr, "flagman-hub: backup: write to stdout:", err)
+		return 1
+	}
+	fmt.Fprintf(stderr, "backup: %d bytes, schema %d, integrity ok, written to stdout\n", b.Bytes, b.Schema)
+	return 0
 }

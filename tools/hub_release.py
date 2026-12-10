@@ -91,6 +91,23 @@ def binaries_sbom(version: str) -> str:
     return f"{prefix(version)}_binaries.cdx.json"
 
 
+def deploy_files() -> list:
+    """hub/deploy/** for the offline bundle, as deploy/<path>: only the files git tracks, so
+    local settings, secrets, certificates and backups made while trying an example never
+    go in."""
+    tracked = subprocess.run(
+        ["git", "ls-files", "-z", "--", "hub/deploy"], cwd=ROOT, check=True,
+        capture_output=True).stdout.decode("utf-8").split("\0")
+    out = []
+    for rel in sorted(t for t in tracked if t):
+        p = ROOT / rel
+        if p.name == ".gitignore" or not p.is_file():
+            continue
+        mode = 0o755 if p.suffix == ".sh" else 0o644
+        out.append(("deploy/" + rel[len("hub/deploy/"):], p, mode))
+    return out
+
+
 def bundle_name(version: str) -> str:
     return f"{prefix(version)}_offline.tar.gz"
 
@@ -388,7 +405,8 @@ class Release:
         (self.rel / SUMS).write_text(checksums(self.rel, names), encoding="ascii")
         self.sign_blob(self.rel / SUMS)
 
-        # The offline bundle: everything above, the public key and the hub docs.
+        # The offline bundle: everything above, the public key, the hub docs and the
+        # install files (systemd units, the compose example, the Kubernetes manifest).
         top = prefix(self.version) + "_offline"
         files = [(p.name, p, 0o644) for p in sorted(self.rel.iterdir())
                  if p.is_file() and not p.name.startswith(bundle_name(self.version))]
@@ -396,6 +414,7 @@ class Release:
         files.append(("LICENSE", ROOT / "LICENSE", 0o644))
         files.append(("README.md", ROOT / "hub" / "README.md", 0o644))
         files += [(f"docs/{p.name}", p, 0o644) for p in sorted((ROOT / "docs" / "hub").glob("*.md"))]
+        files += deploy_files()
         write_archive(self.rel / bundle_name(self.version), top, files, st["epoch"])
         self.sign_blob(self.rel / bundle_name(self.version))
 

@@ -1,0 +1,25 @@
+# Who may reach the hub: the Ingress controller on port 8080, Prometheus on 9090. Without it
+# any pod in the cluster reaches 8080 directly and, from inside FLAGMAN_HUB_REVERSE_PROXIES,
+# can pick the client address the hub logs and limits by. Enforced only if your cluster's
+# network plugin enforces NetworkPolicy. Change the namespace names to yours.
+# Out of the pod the hub needs only DNS and your identity provider; restrict egress too if
+# your rules ask for it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: flagman-hub
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: flagman-hub}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: ingress-nginx}
+      ports:
+        - {port: 8080, protocol: TCP}
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+      ports:
+        - {port: 9090, protocol: TCP}

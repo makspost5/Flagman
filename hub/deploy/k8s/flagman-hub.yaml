@@ -1,0 +1,135 @@
+# The Flagman hub on Kubernetes: one replica on a PersistentVolumeClaim, a Service and an
+# Ingress with TLS. Steps and what to change: docs/hub/install-kubernetes.md.
+#
+#   kubectl create namespace flagman
+#   kubectl -n flagman create secret generic flagman-hub-env --from-env-file=hub.env
+#   kubectl -n flagman create secret generic flagman-hub-oidc --from-file=client-secret=./oidc-client-secret
+#   kubectl -n flagman create secret tls flagman-hub-tls --cert=hub.crt --key=hub.key
+#   kubectl -n flagman apply -f flagman-hub.yaml
+#
+# SQLite allows one writer: never run more than one replica, and replace the pod by stopping
+# the old one first (strategy Recreate).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: flagman-hub-data
+  labels: {app.kubernetes.io/name: flagman-hub}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flagman-hub
+  labels: {app.kubernetes.io/name: flagman-hub}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app.kubernetes.io/name: flagman-hub}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: flagman-hub}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: hub
+          image: ghcr.io/makspost5/flagman-hub:2.0
+          args: [serve]
+          ports:
+            - {name: http, containerPort: 8080}
+            - {name: metrics, containerPort: 9090}
+          env:
+            - {name: FLAGMAN_HUB_DATA_DIR, value: /data}
+            - {name: FLAGMAN_HUB_OIDC_CLIENT_SECRET_FILE, value: /secrets/client-secret}
+            # metrics on their own port, which the Ingress does not route
+            - {name: FLAGMAN_HUB_METRICS_ADDR, value: ":9090"}
+            # The addresses of the Ingress controller's pods: the hub takes the client's
+            # address from the X-Forwarded-For they append (hub/README.md,
+            # FLAGMAN_HUB_REVERSE_PROXIES). The hub does not start until you set it: a range
+            # wider than the controller lets any pod that reaches the hub pick the address it
+            # reports, so keep others away from port 8080 (network-policy.yaml).
+            - {name: FLAGMAN_HUB_REVERSE_PROXIES, value: "SET-THE-INGRESS-CONTROLLER-POD-RANGE"}
+          envFrom:
+            # FLAGMAN_HUB_BASE_URL, FLAGMAN_HUB_OIDC_ISSUER, FLAGMAN_HUB_OIDC_CLIENT_ID, ...
+            - secretRef: {name: flagman-hub-env}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: secrets, mountPath: /secrets, readOnly: true}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          startupProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 30
+            failureThreshold: 3
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 512Mi}
+      terminationGracePeriodSeconds: 20
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: flagman-hub-data}
+        - name: secrets
+          secret:
+            secretName: flagman-hub-oidc
+            defaultMode: 0400
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: flagman-hub
+  labels: {app.kubernetes.io/name: flagman-hub}
+spec:
+  selector: {app.kubernetes.io/name: flagman-hub}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+    # for Prometheus inside the cluster; the Ingress routes only http
+    - {name: metrics, port: 9090, targetPort: metrics}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: flagman-hub
+  labels: {app.kubernetes.io/name: flagman-hub}
+  annotations:
+    # What the controller must do, in ingress-nginx's words: pass event streams (SSE) at
+    # once and keep them open for an hour, accept bodies up to 2 MiB. Other controllers have
+    # their own settings for the same (docs/hub/install-kubernetes.md).
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-body-size: 2m
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [flagman.example.com]
+      secretName: flagman-hub-tls
+  rules:
+    - host: flagman.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: flagman-hub
+                port: {name: http}
