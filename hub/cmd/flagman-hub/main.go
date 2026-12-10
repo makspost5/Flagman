@@ -3,6 +3,7 @@
 //
 //	flagman-hub [serve]     run the hub (default)
 //	flagman-hub healthcheck check that a hub on this machine answers /healthz (exit 0 or 1)
+//	flagman-hub backup [FILE] copy the database while the hub runs (default: backups/ in the data directory)
 //	flagman-hub version     print the version
 //
 // Settings come from FLAGMAN_HUB_* environment variables or the file in FLAGMAN_HUB_CONFIG;
@@ -20,6 +21,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -27,6 +29,7 @@ import (
 	"github.com/makspost5/Flagman/hub/internal/auth"
 	"github.com/makspost5/Flagman/hub/internal/config"
 	"github.com/makspost5/Flagman/hub/internal/graphs"
+	"github.com/makspost5/Flagman/hub/internal/metrics"
 	"github.com/makspost5/Flagman/hub/internal/server"
 	"github.com/makspost5/Flagman/hub/internal/store"
 	"github.com/makspost5/Flagman/hub/web"
@@ -50,8 +53,12 @@ func run(ctx context.Context, args []string, getenv func(string) string, environ
 	if len(args) > 0 {
 		cmd = args[0]
 	}
-	if len(args) > 1 {
-		fmt.Fprintf(stderr, "flagman-hub %s takes no arguments; settings come from FLAGMAN_HUB_* variables\n", cmd)
+	maxArgs := 1
+	if cmd == "backup" {
+		maxArgs = 2 // backup FILE
+	}
+	if len(args) > maxArgs {
+		fmt.Fprintf(stderr, "flagman-hub %s: too many arguments; settings come from FLAGMAN_HUB_* variables\n", cmd)
 		return 2
 	}
 
@@ -60,11 +67,11 @@ func run(ctx context.Context, args []string, getenv func(string) string, environ
 		fmt.Fprintln(stdout, "flagman-hub", version)
 		return 0
 	case "help", "--help", "-h":
-		fmt.Fprintln(stdout, "usage: flagman-hub [serve | healthcheck | version]")
+		fmt.Fprintln(stdout, "usage: flagman-hub [serve | healthcheck | backup [FILE] | version]")
 		return 0
-	case "serve", "healthcheck":
+	case "serve", "healthcheck", "backup":
 	default:
-		fmt.Fprintf(stderr, "flagman-hub: unknown command %q (serve, healthcheck, version)\n", cmd)
+		fmt.Fprintf(stderr, "flagman-hub: unknown command %q (serve, healthcheck, backup, version)\n", cmd)
 		return 2
 	}
 
@@ -79,6 +86,22 @@ func run(ctx context.Context, args []string, getenv func(string) string, environ
 			fmt.Fprintln(stderr, "flagman-hub: unhealthy:", err)
 			return 1
 		}
+		return 0
+	}
+	if cmd == "backup" {
+		dest := store.BackupName(cfg.DataDir, time.Now())
+		if len(args) > 1 {
+			dest = args[1]
+		}
+		if abs, err := filepath.Abs(dest); err == nil {
+			dest = abs // the message tells where to copy it from
+		}
+		b, err := store.MakeBackup(ctx, cfg.DataDir, dest)
+		if err != nil {
+			fmt.Fprintln(stderr, "flagman-hub: backup:", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "backup %s: %d bytes, schema %d, integrity ok\n", b.Path, b.Bytes, b.Schema)
 		return 0
 	}
 
@@ -154,9 +177,17 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, onListen fu
 		return err
 	}
 
+	m := metrics.New(version, time.Now())
+	m.Gauge("flagman_hub_database_size_bytes", "Bytes of the database on disk, with its write-ahead log.",
+		func() (float64, error) {
+			n, err := st.Size()
+			return float64(n), err
+		})
+
 	srv := &http.Server{
 		Handler: server.New(server.Options{Log: log, DB: st, Web: web.Static(), Version: version, Auth: authn,
-			BaseURL: cfg.BaseURL, Graphs: graphs.New(st.DB, graphs.Config{BaseURL: cfg.BaseURL, Log: log})}),
+			BaseURL: cfg.BaseURL, Graphs: graphs.New(st.DB, graphs.Config{BaseURL: cfg.BaseURL, Log: log}),
+			Metrics: m}),
 		// No WriteTimeout: the event stream (SSE) keeps responses open.
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,

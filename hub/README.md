@@ -5,8 +5,10 @@ network so that everyone can open a task graph by link and see its progress. One
 binary holds the API, the web pages and the SQLite database.
 
 This directory is a work in progress. Today the hub starts, creates its database, answers
-health checks, signs people in, and keeps graphs with their snapshots and journals; the rest of the API and the pages come in the issues under #54. The API they will follow
-is [the hub protocol](../docs/hub/protocol.md).
+health checks, signs people in, keeps graphs with their snapshots and journals, serves
+metrics and makes backups; the rest of the API and the pages come in the issues under #54.
+The API they will follow is [the hub protocol](../docs/hub/protocol.md). To run it for a
+team, follow [Install the hub with Docker Compose](../docs/hub/install.md).
 
 ## Run
 
@@ -40,6 +42,7 @@ up, but SQLite allows one writer at a time, so the hub does not scale by adding 
 |---|---|
 | `flagman-hub` or `flagman-hub serve` | Run the hub. Stops cleanly on SIGTERM or Ctrl+C; a second signal stops it at once. |
 | `flagman-hub healthcheck` | Ask the hub on this machine for `/healthz`; exit 0 if it answers. The image uses it as its `HEALTHCHECK`, since it has no shell or curl. |
+| `flagman-hub backup [FILE]` | Copy the database while the hub runs, check the copy and print where it is. Without `FILE`, to `backups/hub-<UTC time>.db` in the data directory. Never overwrites a file. See [Backup](../docs/hub/install.md#backup). |
 | `flagman-hub version` | Print the version. |
 
 ## Configuration
@@ -77,6 +80,7 @@ path instead of `NAME`. Setting both is an error.
 | `/healthz` | Liveness: the process serves HTTP. Does not touch the database. |
 | `/readyz` | Readiness: the database answers. `503` otherwise. |
 | `/version` | The hub version. |
+| `/metrics` | Prometheus metrics, no sign-in. Keep it inside your network: [Metrics](../docs/hub/install.md#metrics). |
 | `/signin` | The sign-in page; shows who is signed in and with which role. |
 | `/auth/oidc`, `/auth/callback` | Start and finish the sign-in through SSO. |
 | `/auth/emergency` | Sign in as the emergency admin (`POST`). |
@@ -154,7 +158,7 @@ and a person may enter 20 codes in 15 minutes; at most 1000 codes wait at once. 
 proxy, list it in `FLAGMAN_HUB_REVERSE_PROXIES`, so that `/device` shows the real address of the
 request and the limits are per client, not shared by everyone behind the proxy.
 In the trusted header mode `fm` must reach `/api/` without the proxy's sign-in page, which
-answers it with a redirect; the pilot setup (#63) shows the routes. On `/tokens` a person sees
+answers it with a redirect; [the install guide](../docs/hub/install.md#sign-in-through-oauth2-proxy-instead) shows the routes. On `/tokens` a person sees
 each computer signed in as them and revokes one or all; an admin revokes every sign-in of a
 person. `fm hub logout` revokes its own. A revoked sign-in stops working at once. A token acts for
 its person but never with admin powers. Approvals, issued and revoked tokens are in the audit log;
@@ -163,9 +167,9 @@ tokens never are.
 ## Logs
 
 JSON lines on stdout, one per request: method, path, status, duration; audit events as lines
-with `"msg":"audit"`. Query strings and
-request bodies are never logged; paths are cut at 256 bytes. Health checks are logged at
-`debug` level. The start line gives the schema version and how many migrations were applied.
+with `"msg":"audit"`. Query strings and request bodies are never logged; paths are cut at 256
+bytes. Health checks and scrapes of `/metrics` are logged at `debug` level. The start line
+gives the schema version and how many migrations were applied.
 
 ## Audit
 
@@ -181,8 +185,9 @@ grow with it.
 When an entry is hidden, its text and the reason are kept in the audit table only (column
 `private`), never on stdout, so that a secret pasted into the journal does not spread into
 the log collector. The hub overwrites deleted content in its database file
-(`secure_delete`); a hidden text may still be in the WAL file until it is overwritten, and
-in backups made before the entry was hidden. For 7 days the `idempotency_keys` table also
+(`secure_delete`); a hidden text may still be in the WAL file until it is overwritten, it is
+in every backup (in the audit table), and in backups made before the entry was hidden it is
+also the entry itself. For 7 days the `idempotency_keys` table also
 keeps a SHA-256 of the request that wrote the entry: not the text, but a short secret could
 be guessed from it by someone who has the database file. Reading the audit and erasing
 hidden text from the web come later; until then an admin of the hub's host reads the table
@@ -192,7 +197,8 @@ with `sqlite3`.
 
 SQLite in WAL mode through a pure Go driver (no CGO). Schema migrations are built into the
 binary and applied at start. A hub refuses to start on a database written by a newer hub;
-run the newer version or restore a backup made for this one.
+run the newer version or restore a backup made for this one. `flagman-hub backup` makes
+backups while the hub runs; [Restore](../docs/hub/install.md#restore) puts one back.
 
 On Linux and macOS the database files are readable by the hub's user only: the hub creates
 them with mode 0600, runs with umask 077, and sets files left by a restore or an older version

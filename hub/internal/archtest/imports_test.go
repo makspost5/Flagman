@@ -16,12 +16,13 @@ const module = "github.com/makspost5/Flagman/hub/"
 // kinds puts every package of internal/ in its place (hub/ARCHITECTURE.md, "Packages").
 // A new package must be added here, and to ARCHITECTURE.md.
 var kinds = map[string]string{
-	"api":    "base",
-	"config": "base",
-	"store":  "base",
-	"auth":   "feature",
-	"graphs": "feature",
-	"server": "server",
+	"api":     "base",
+	"config":  "base",
+	"metrics": "base",
+	"store":   "base",
+	"auth":    "feature",
+	"graphs":  "feature",
+	"server":  "server",
 }
 
 // allowed says which packages one may import: base packages nothing of the hub; a feature
