@@ -1063,7 +1063,8 @@
   // How long to wait before trying again: Retry-After when the hub sent one, else the
   // growing pause; with jitter, so the tabs of a team do not all come back at once.
   function pause(r, delay) {
-    const base = r && r.retryAfter ? r.retryAfter * 1000 : delay;
+    // at most two minutes, whatever a proxy on the way says
+    const base = r && r.retryAfter ? Math.min(r.retryAfter, 120) * 1000 : delay;
     return base * (0.8 + Math.random() * 0.4);
   }
   const retryable = function (r) { return r.status === 429 || r.status >= 500; };
