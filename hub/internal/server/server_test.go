@@ -214,3 +214,40 @@ func TestInfo(t *testing.T) {
 		t.Fatal("no Cache-Control")
 	}
 }
+
+// TestMetrics: requests are counted by the route that served them, never by their path, so
+// ids in paths do not make a label each; a scrape is not logged at info level.
+func TestMetrics(t *testing.T) {
+	h, logs := newServer(t, fakeDB{})
+	for _, p := range []string{"/healthz", "/healthz", "/api/v1/nope-1", "/api/v1/nope-2"} {
+		get(h, p)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/healthz", nil))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("DELETE /healthz: %d", rec.Code)
+	}
+
+	rec = get(h, "/metrics")
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "text/plain; version=0.0.4; charset=utf-8" {
+		t.Fatalf("/metrics: %d %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	for _, want := range []string{
+		`flagman_hub_build_info{version="1.2.3"} 1`,
+		`flagman_hub_http_requests_total{route="GET /healthz",code="200"} 2`,
+		`flagman_hub_http_requests_total{route="GET /",code="404"} 2`,
+		`flagman_hub_http_requests_total{route="none",code="405"} 1`,
+		`flagman_hub_http_request_duration_seconds_count{route="GET /healthz"} 2`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("/metrics lacks %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "nope") {
+		t.Errorf("a path reached the metrics:\n%s", body)
+	}
+	if strings.Contains(logs.String(), `"path":"/metrics"`) {
+		t.Errorf("a scrape was logged at info level:\n%s", logs.String())
+	}
+}

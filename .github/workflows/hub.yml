@@ -122,6 +122,100 @@ jobs:
           grep -q -- '--- PASS: TestKeycloakSignIn ' keycloak.log
           grep -q -- '--- PASS: TestKeycloakDeviceFlow ' keycloak.log
 
+  # The hub connects to nothing but the identity provider. Its tests, the sign-in through a
+  # real Keycloak among them, run in a container whose connections to anything but Keycloak
+  # are dropped and logged by the firewall; the job fails if the hub tried one. (A DNS lookup
+  # is answered by Docker on the host and is not seen; the connection after it is.)
+  egress:
+    name: no outbound connections
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      HUB_IP: 172.31.250.10
+      KEYCLOAK_IP: 172.31.250.20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The toolchain of the image build, and the modules fetched before the network closes.
+      - name: Toolchain and modules
+        run: |
+          go_image=$(sed -n 's/^FROM --platform=\$BUILDPLATFORM \(golang:[^ ]*\) AS build$/\1/p' Dockerfile)
+          test -n "$go_image"
+          echo "GO_IMAGE=$go_image" >> "$GITHUB_ENV"
+          docker volume create gomod
+          docker run --rm -v gomod:/go/pkg/mod -v "$PWD:/src:ro" -w /src -e GOFLAGS=-mod=readonly "$go_image" go mod download
+
+      - name: A network that lets the hub reach only Keycloak
+        run: |
+          docker network create --subnet 172.31.250.0/24 flagman-egress
+          sudo iptables -N FLAGMAN-EGRESS
+          sudo iptables -A FLAGMAN-EGRESS -j LOG --log-prefix "flagman-egress: "
+          sudo iptables -A FLAGMAN-EGRESS -j DROP
+          # out of the network or to another container: anything but Keycloak
+          sudo iptables -I DOCKER-USER -s "$HUB_IP" ! -d "$KEYCLOAK_IP" -j FLAGMAN-EGRESS
+          # to the runner itself
+          sudo iptables -I INPUT -s "$HUB_IP" -j FLAGMAN-EGRESS
+
+      - name: Start Keycloak
+        run: |
+          docker run -d --name keycloak --network flagman-egress --ip "$KEYCLOAK_IP" \
+            -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
+            -v "$PWD/testdata/keycloak:/opt/keycloak/data/import:ro" \
+            quay.io/keycloak/keycloak:26.4@sha256:9409c59bdfb65dbffa20b11e6f18b8abb9281d480c7ca402f51ed3d5977e6007 start-dev --import-realm
+          for i in $(seq 90); do
+            curl -fsS "http://$KEYCLOAK_IP:8080/realms/flagman-test/.well-known/openid-configuration" >/dev/null 2>&1 && exit 0
+            sleep 2
+          done
+          docker logs keycloak
+          exit 1
+
+      # The whole repository is mounted: the hub's tests read docs/hub/fixtures.
+      - name: Hub tests with no way out
+        run: |
+          set -o pipefail
+          docker run --rm --network flagman-egress --ip "$HUB_IP" \
+            -v gomod:/go/pkg/mod -v "$PWD/..:/src:ro" -w /src/hub \
+            -e GOPROXY=off -e GOTOOLCHAIN=local -e GOFLAGS=-mod=readonly \
+            -e FLAGMAN_HUB_TEST_KEYCLOAK=http://keycloak:8080 \
+            "$GO_IMAGE" go test -count=1 -v ./... > egress.log 2>&1 || { tail -n 150 egress.log; exit 1; }
+          grep -E '^(ok|FAIL)' egress.log
+          grep -q -- '--- PASS: TestKeycloakSignIn ' egress.log
+          grep -q -- '--- PASS: TestKeycloakDeviceFlow ' egress.log
+
+      - name: Nothing tried to get out
+        if: always()
+        run: |
+          sudo iptables -L FLAGMAN-EGRESS -v -n -x
+          tried=$(sudo iptables -L FLAGMAN-EGRESS -v -n -x | awk '$3 == "LOG" { print $1 }')
+          if [ "$tried" != 0 ]; then
+            echo "the hub tried $tried packets out:"
+            sudo dmesg | grep 'flagman-egress: ' || true
+            exit 1
+          fi
+
+  # The compose example, set up the way docs/hub/install.md tells: TLS through nginx,
+  # /metrics kept inside, a backup that opens and a restore the hub starts on.
+  compose:
+    name: compose example
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: docker build --build-arg VERSION=ci -t flagman-hub:ci .
+
+      - name: Run the compose example
+        env:
+          FLAGMAN_HUB_IMAGE: flagman-hub:ci
+        run: bash testdata/compose-check.sh
+
   # Known vulnerabilities in the code the hub calls, its modules and the standard library of
   # the Go toolchain releases are built with: the build stage of the Dockerfile.
   vulncheck:

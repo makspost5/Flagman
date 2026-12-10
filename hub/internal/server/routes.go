@@ -11,6 +11,7 @@ func addRoutes(mux *http.ServeMux, o Options) {
 	mux.HandleFunc("GET /healthz", handleHealthz())
 	mux.HandleFunc("GET /readyz", handleReadyz(o.Log, o.DB))
 	mux.HandleFunc("GET /version", handleVersion(o.Version))
+	mux.HandleFunc("GET /metrics", handleMetrics(o.Metrics))
 
 	// web sign-in (auth/handlers.go)
 	mux.HandleFunc("GET /signin", o.Auth.SignInPage)

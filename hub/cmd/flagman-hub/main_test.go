@@ -61,6 +61,44 @@ func TestServeEndToEnd(t *testing.T) {
 		t.Errorf("healthcheck: %v", err)
 	}
 
+	resp, err := http.Get("http://" + addr + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	for _, want := range []string{
+		`flagman_hub_http_requests_total{route="GET /readyz",code="200"} 1`,
+		"flagman_hub_database_size_bytes ",
+		"flagman_hub_event_streams 0",
+	} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("/metrics lacks %q:\n%s", want, body)
+		}
+	}
+
+	// A backup while the hub serves, to a named file and to the default place.
+	env := func(k string) string {
+		if k == config.KeyDataDir {
+			return cfg.DataDir
+		}
+		return ""
+	}
+	dest := filepath.Join(t.TempDir(), "hub-backup.db")
+	var out, errb bytes.Buffer
+	if code := run(ctx, []string{"backup", dest}, env, nil, &out, &errb); code != 0 ||
+		!strings.Contains(out.String(), "integrity ok") {
+		t.Fatalf("backup: %d %q %q", code, out.String(), errb.String())
+	}
+	if _, err := os.Stat(dest); err != nil {
+		t.Fatalf("backup file: %v", err)
+	}
+	out.Reset()
+	if code := run(ctx, []string{"backup"}, env, nil, &out, &errb); code != 0 ||
+		!strings.Contains(out.String(), filepath.Join(cfg.DataDir, "backups", "hub-")) {
+		t.Fatalf("backup to the default place: %d %q %q", code, out.String(), errb.String())
+	}
+
 	cancel()
 	select {
 	case err := <-done:
@@ -92,6 +130,21 @@ func TestRunCommands(t *testing.T) {
 	}
 	if code := run(context.Background(), []string{"frobnicate"}, none, nil, &out, &errb); code != 2 {
 		t.Fatalf("unknown command exit %d", code)
+	}
+	for _, args := range [][]string{{"serve", "x"}, {"backup", "a.db", "b.db"}} {
+		if code := run(context.Background(), args, none, nil, &out, &errb); code != 2 {
+			t.Fatalf("%v: exit %d, want 2", args, code)
+		}
+	}
+	errb.Reset()
+	if code := run(context.Background(), []string{"backup", filepath.Join(t.TempDir(), "x.db")},
+		func(k string) string {
+			if k == config.KeyDataDir {
+				return t.TempDir()
+			}
+			return ""
+		}, nil, &out, &errb); code != 1 || !strings.Contains(errb.String(), "no database at") {
+		t.Fatalf("backup without a database: %d %q", code, errb.String())
 	}
 	bad := func(k string) string {
 		if k == config.KeyLogLevel {
