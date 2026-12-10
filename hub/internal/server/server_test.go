@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -249,5 +250,53 @@ func TestMetrics(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), `"path":"/metrics"`) {
 		t.Errorf("a scrape was logged at info level:\n%s", logs.String())
+	}
+}
+
+// TestGraphPage: /g/{id} is the same page for every graph, for people who are signed in;
+// others go to the sign-in and come back.
+func TestGraphPage(t *testing.T) {
+	log := slog.New(slog.DiscardHandler)
+	st, err := store.Open(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	// httptest requests come from 192.0.2.1: the "proxy" that signs people in
+	authn, err := auth.New(context.Background(), st.DB, auth.Config{Log: log, BaseURL: "http://hub.test",
+		TrustedProxies: []netip.Prefix{netip.MustParsePrefix("192.0.2.1/32")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	web := fstest.MapFS{"graph.html": {Data: []byte("<!DOCTYPE html><title>graph page</title>")}}
+	h := New(Options{Log: log, DB: fakeDB{}, Web: web, Auth: authn})
+	signedIn := func(path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.Header.Set("X-Forwarded-User", "ivan")
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+
+	rec := signedIn("/g/k7q2m9x4p1ab")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "graph page") {
+		t.Fatalf("signed in: %d %q", rec.Code, rec.Body)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+		t.Errorf("Content-Type %q", ct)
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" || !strings.Contains(rec.Header().Get("Content-Security-Policy"), "script-src 'self'") {
+		t.Errorf("headers %v", rec.Header())
+	}
+
+	rec = get(h, "/g/k7q2m9x4p1ab")
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/signin?next=%2Fg%2Fk7q2m9x4p1ab" {
+		t.Fatalf("anonymous: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+
+	for _, path := range []string{"/g/K7Q2", "/g/a-b", "/g/" + strings.Repeat("a", 65), "/g/abc/x"} {
+		if rec := signedIn(path); rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "graph page") {
+			t.Errorf("%s: %d %q", path, rec.Code, rec.Body)
+		}
 	}
 }

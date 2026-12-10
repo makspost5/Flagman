@@ -57,6 +57,9 @@ jobs:
         run: go vet ./...
 
       - name: Test
+        # Linux runners have Chrome: there the graph page's browser test must not be skipped.
+        env:
+          FLAGMAN_HUB_TEST_BROWSER_REQUIRED: ${{ runner.os == 'Linux' && '1' || '' }}
         run: go test -count=1 ./...
 
       # The binary is pure Go: building it with CGO off proves it stays static on every OS.

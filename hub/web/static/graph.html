@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Flagman hub</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/graph.css">
+<script src="/graph.js" defer></script>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <img class="mark" src="/favicon.svg" alt="">
+    <h1 id="title"></h1>
+    <span class="sub" id="sub"></span>
+    <span class="who" id="who"></span>
+  </header>
+  <p class="banner" id="stale" hidden></p>
+  <p class="banner" id="conn" hidden></p>
+  <p class="banner error" id="err" hidden></p>
+  <div class="bar" id="bar"></div>
+  <div class="legend" id="legend"></div>
+  <ul class="hints" id="hints"></ul>
+  <div class="folds">
+    <details id="sessionsBox"><summary data-t="sessions"></summary><div class="sessions" id="sessions"></div></details>
+    <details id="changes" hidden><summary data-t="changes"></summary><ol class="changes" id="changeList"></ol></details>
+  </div>
+  <nav class="tabs">
+    <button type="button" data-tab="graph" data-t="tabGraph"></button>
+    <button type="button" data-tab="list" data-t="tabList"></button>
+    <span class="sep"></span>
+    <button type="button" data-dir="lr" data-t="dirLr" data-tt="dirLrTip"></button>
+    <button type="button" data-dir="tb" data-t="dirTb" data-tt="dirTbTip"></button>
+    <span class="langs"><button type="button" data-lang="ru">RU</button><button type="button" data-lang="en">EN</button></span>
+  </nav>
+  <div class="main">
+    <div class="left">
+      <div class="graphwrap" id="graphwrap">
+        <div class="graphbox" id="graph"></div>
+        <div class="zoomctl">
+          <button type="button" data-zoom="in" data-tt="zoomIn">+</button>
+          <button type="button" data-zoom="out" data-tt="zoomOut">−</button>
+          <button type="button" data-zoom="fit" data-t="fit" data-tt="fitTip"></button>
+        </div>
+        <div class="ghelp" data-t="help"></div>
+      </div>
+      <div class="list" id="list" hidden></div>
+    </div>
+    <aside class="detail" id="detail"></aside>
+  </div>
+</div>
+</body>
+</html>
