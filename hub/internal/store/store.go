@@ -187,6 +187,9 @@ func dsn(path string) string {
 		"foreign_keys(ON)",
 		"synchronous(NORMAL)",
 		"temp_store(MEMORY)",
+		// Deleted and replaced content is overwritten with zeros, so the text of a hidden
+		// entry does not stay in free pages of the file (protocol "Hiding").
+		"secure_delete(ON)",
 	} {
 		q.Add("_pragma", p)
 	}

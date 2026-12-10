@@ -132,8 +132,8 @@ func TestEntryFixtures(t *testing.T) {
 			t.Errorf("%s: %s %v, want %s %v", c.Name, e.Error.Code, deref(e.Error.Field), c.Error.Code, deref(c.Error.Field))
 		}
 	}
-	if n := len(f.Invalid); n < 20 {
-		t.Fatalf("only %d invalid cases", n)
+	if len(f.Invalid) < 20 || len(f.Valid) < 5 {
+		t.Fatalf("only %d invalid and %d valid cases", len(f.Invalid), len(f.Valid))
 	}
 	for _, c := range f.Valid {
 		rec := h.call("POST", "/api/v1/graphs/"+id+"/entries", string(c.Request), h.as(c.Channel, c.Owner))
@@ -389,8 +389,9 @@ func TestHide(t *testing.T) {
 		return e
 	}
 	secret := "the password is hunter2"
-	mine := post(`{"kind":"decision","item":"A1","body":"`+secret+`"}`, bearer(ivan)) // 1
-	theirs := post(`{"kind":"comment","body":"maria's"}`, web("maria"))               // 2
+	secretReq := `{"kind":"decision","item":"A1","body":"` + secret + `"}`
+	mine := post(secretReq, func(r *http.Request) { bearer(ivan)(r); r.Header.Set("Idempotency-Key", "k1") }) // 1
+	theirs := post(`{"kind":"comment","body":"maria's"}`, web("maria"))                                       // 2
 	hide := func(seq int64, b string, o opt) *httptest.ResponseRecorder {
 		return h.call("POST", fmt.Sprintf("%s/%d/hide", path, seq), b, o)
 	}
@@ -476,9 +477,17 @@ func TestHide(t *testing.T) {
 		t.Fatalf("audit private %q", private)
 	}
 	var stored int
-	_ = h.st.DB.QueryRow("SELECT count(*) FROM entries WHERE body LIKE '%hunter2%'").Scan(&stored)
+	_ = h.st.DB.QueryRow(`SELECT (SELECT count(*) FROM entries WHERE body LIKE '%hunter2%') +
+		(SELECT count(*) FROM idempotency_keys WHERE response LIKE '%hunter2%')`).Scan(&stored)
 	if stored != 0 {
-		t.Fatal("the hidden text is still in entries")
+		t.Fatal("the hidden text is still in entries or idempotency_keys")
+	}
+	// a repeat of the first request gets the entry as it is now: a tombstone
+	rec = h.call("POST", path, secretReq, bearer(ivan), header("Idempotency-Key", "k1"))
+	var again entry
+	mustJSON(t, rec, &again)
+	if rec.Code != 201 || again.Seq != mine.Seq || !again.Hidden || again.Body != nil {
+		t.Fatalf("repeat after hide: %d %s", rec.Code, rec.Body)
 	}
 	var details string
 	_ = h.st.DB.QueryRow("SELECT group_concat(details) FROM audit").Scan(&details)

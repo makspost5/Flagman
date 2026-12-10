@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -24,14 +25,30 @@ type entryRequest struct {
 }
 
 // addEntry appends an entry by who to graph id. With an Idempotency-Key a repeat gets the
-// first answer back.
+// entry back as it is now: the key keeps only the entry's seq, so a text hidden later is
+// neither kept with the key nor sent again.
 func (s *Service) addEntry(ctx context.Context, who auth.Identity, id string, req entryRequest, key idemKey) (reply, error) {
 	now := s.now()
 	at := store.Stamp(now)
 	var out reply
 	err := store.InTx(ctx, s.db, func(tx *sql.Tx) error {
-		if r, found, err := s.replayed(ctx, tx, key, now); err != nil || found {
-			out = r
+		kept, found, err := s.replayed(ctx, tx, key, now)
+		if err != nil {
+			return err
+		}
+		if found {
+			var first struct {
+				Seq int64 `json:"seq"`
+			}
+			if err := json.Unmarshal(kept.body, &first); err != nil {
+				return err
+			}
+			e, err := loadEntry(ctx, tx, id, first.Seq)
+			if err != nil {
+				return err
+			}
+			out.status = kept.status
+			out.body, err = json.Marshal(e)
 			return err
 		}
 		// Read again under the write lock: the owner, the snapshot and last_seq are final.
@@ -81,7 +98,7 @@ func (s *Service) addEntry(ctx context.Context, who auth.Identity, id string, re
 		}
 		out = reply{status: http.StatusCreated, body: body}
 		if key.key != "" {
-			return saveReply(ctx, tx, key, out, at)
+			return saveReply(ctx, tx, key, reply{status: out.status, body: []byte(fmt.Sprintf(`{"seq":%d}`, seq))}, at)
 		}
 		return nil
 	})

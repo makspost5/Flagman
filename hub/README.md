@@ -140,7 +140,8 @@ People who sign in through OIDC and through the trusted proxy are different peop
 **Sessions.** A browser stays signed in for 12 hours. The session cookie is `HttpOnly`,
 `SameSite=Lax`, and `Secure` with the `__Host-` prefix when the base URL is `https`; the hub
 stores only a hash of its token. Requests that change something from the web must carry the
-hub's own `Origin`. Each sign-in, failed sign-in and sign-out is in the [audit](#audit).
+hub's own `Origin`. Each sign-in and sign-out is in the [audit](#audit); failed sign-ins are
+on stdout only.
 
 **Sign-in of fm.** `fm hub login URL` uses the device flow: `fm` shows a code, the person opens
 `/device`, signs in through SSO (OIDC or the trusted proxy), checks the code, the time, the
@@ -172,12 +173,16 @@ The hub records these actions in the `audit` table of its database and as `"msg"
 lines on stdout: `sign_in`, `sign_out`, `role_changed`, `device_approved`, `device_denied`,
 `token_issued`, `token_revoked`, `emergency_sessions_ended`, `graph_published`,
 `entry_hidden`, `graph_exported` and `graph_deleted`. A record names the person and the graph
-by id; it stays when they are deleted. `sign_in_failed` goes to stdout only: anyone can cause
-it, and the table must not grow with it.
+by id, and for sign-ins and tokens also the login and the client's address; it stays when they
+are deleted, and the hub never removes records: keep or trim the table by your data-protection
+rules. `sign_in_failed` goes to stdout only: anyone can cause it, and the table must not grow
+with it.
 
 When an entry is hidden, its text and the reason are kept in the audit table only (column
 `private`), never on stdout, so that a secret pasted into the journal does not spread into the
-log collector. Reading the audit and erasing hidden text from the web come later; until then
+log collector. The hub overwrites deleted content in its database file (`secure_delete`); a
+hidden text can still be in the WAL file until the next checkpoint, and in backups made
+before the entry was hidden. Reading the audit and erasing hidden text from the web come later; until then
 an admin of the hub's host reads the table with `sqlite3`.
 
 ## Database

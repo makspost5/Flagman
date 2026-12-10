@@ -56,13 +56,13 @@ func TestReasonRules(t *testing.T) {
 
 func TestPageOf(t *testing.T) {
 	for _, c := range []struct {
-		since          string
-		sinceGiven     bool
-		limit          string
-		limitGiven     bool
-		from           int64
-		n              int
-		bad            string
+		since      string
+		sinceGiven bool
+		limit      string
+		limitGiven bool
+		from       int64
+		n          int
+		bad        string
 	}{
 		{"", false, "", false, 0, 200, ""},
 		{"7", true, "3", true, 7, 3, ""},
