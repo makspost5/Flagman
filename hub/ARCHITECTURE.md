@@ -29,7 +29,7 @@ net/http server (cmd/flagman-hub)
 | `internal/api` | base | The protocol's common ground: reading JSON bodies by the protocol's rules, and writing answers and errors. |
 | `internal/store` | base | Opening SQLite, migrations, `InTx` (`tx.go`), the time format (`time.go`). |
 | `internal/config` | base | Settings from the environment, checked at start. |
-| `internal/metrics` | base | Counters for `/metrics`, written in the Prometheus text format without a library. A nil `*Metrics` counts nothing, so features take one through their `Config` and tests pass none. |
+| `internal/metrics` | base | Counters for `/metrics`, written in the Prometheus text format without a library. A nil `*Metrics` counts nothing: a feature that counts (the event streams, #61) takes one through its `Config`, and its tests pass none. |
 
 Later features (`journal`, `events`) are new feature packages next to `graphs`.
 

@@ -156,3 +156,24 @@ func TestBackupName(t *testing.T) {
 func oneMigration() fstest.MapFS {
 	return fstest.MapFS{"0001_first.sql": {Data: []byte("CREATE TABLE first (id INTEGER) STRICT;")}}
 }
+
+// Two backups to one name: the second stops at the first one's temporary file and leaves it.
+func TestBackupToANameInProgress(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	s, err := Open(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	dest := filepath.Join(t.TempDir(), "x.db")
+	if err := os.WriteFile(dest+".partial", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := MakeBackup(ctx, dir, dest); err == nil || !strings.Contains(err.Error(), "another backup") {
+		t.Fatalf("backup over a running one: %v", err)
+	}
+	if _, err := os.Stat(dest + ".partial"); err != nil {
+		t.Fatal("the other backup's file was removed")
+	}
+}

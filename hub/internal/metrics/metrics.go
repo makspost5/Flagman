@@ -4,7 +4,7 @@
 package metrics
 
 import (
-	"bufio"
+	"bytes"
 	"fmt"
 	"io"
 	"math"
@@ -111,10 +111,12 @@ func (m *Metrics) Gauge(name, help string, value func() (float64, error)) {
 	}
 }
 
-// Write writes every metric in the text format. now is the time of the scrape.
+// Write writes every metric in the text format. now is the time of the scrape. The text is
+// put together in memory first: the lock that every request takes is never held while
+// writing to a client, which may stop reading.
 func (m *Metrics) Write(w io.Writer, now time.Time) error {
-	b := bufio.NewWriter(w)
-	p := func(format string, a ...any) { fmt.Fprintf(b, format, a...) }
+	var b bytes.Buffer
+	p := func(format string, a ...any) { fmt.Fprintf(&b, format, a...) }
 
 	p("# HELP flagman_hub_build_info The version of this hub.\n")
 	p("# TYPE flagman_hub_build_info gauge\n")
@@ -177,7 +179,8 @@ func (m *Metrics) Write(w io.Writer, now time.Time) error {
 		p("# TYPE %s gauge\n", g.name)
 		p("%s %s\n", g.name, num(v))
 	}
-	return b.Flush()
+	_, err := w.Write(b.Bytes())
+	return err
 }
 
 // quote writes a label value: in double quotes, with \, " and newlines escaped.

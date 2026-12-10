@@ -96,3 +96,35 @@ func TestNilMetricsDoNothing(t *testing.T) {
 	m.StreamClosed()
 	m.Gauge("x", "y", func() (float64, error) { return 1, nil })
 }
+
+// blockedWriter is a client that stopped reading.
+type blockedWriter struct{ release chan struct{} }
+
+func (b blockedWriter) Write(p []byte) (int, error) {
+	<-b.release
+	return len(p), nil
+}
+
+// A scrape whose client does not read must not hold up the requests that count themselves.
+func TestScrapeDoesNotBlockRequests(t *testing.T) {
+	m := New("2.0.0", time.Now())
+	for i := 0; i < 100; i++ {
+		m.Request("GET /x"+strings.Repeat("y", i), 200, time.Millisecond)
+	}
+	w := blockedWriter{release: make(chan struct{})}
+	done := make(chan struct{})
+	go func() { m.Write(w, time.Now()); close(done) }()
+	counted := make(chan struct{})
+	go func() {
+		time.Sleep(50 * time.Millisecond) // let the scrape reach the writer
+		m.Request("GET /x", 200, time.Millisecond)
+		close(counted)
+	}()
+	select {
+	case <-counted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a request waited for a scrape that cannot write")
+	}
+	close(w.release)
+	<-done
+}

@@ -77,7 +77,8 @@ All notable changes to Flagman are listed here. The format follows
   handoff note stays a draft, a draft is confirmed after a yes, a comment that gives orders is
   not obeyed).
 - Running the hub for a pilot (#63): `GET /metrics` in the Prometheus text format (requests
-  and answer time by route, open event streams, database size), written without a library.
+  and answer time by route, database size, and open event streams once #61 adds them),
+  written without a library.
   `flagman-hub backup [FILE]` copies the database while the hub serves, checks the copy and
   never overwrites a file. A `docker compose` example in `hub/deploy/compose`: the hub behind
   nginx, TLS from files, read-only containers. [`docs/hub/install.md`](docs/hub/install.md)

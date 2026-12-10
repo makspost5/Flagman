@@ -94,6 +94,9 @@ The directory for backups (see [Backup](#backup)) belongs to the hub's user too:
 mkdir backups && sudo chown 65532:65532 backups && sudo chmod 700 backups
 ```
 
+nginx listens on IPv4 and IPv6. On a server with IPv6 turned off in the kernel it does not
+start: remove the two `listen [::]:...` lines from `nginx.conf`.
+
 The compose network is `172.30.80.0/24`, with nginx at `172.30.80.10`. If that range is
 used in your network, change the subnet and both addresses in `compose.yaml`; the hub's
 `FLAGMAN_HUB_REVERSE_PROXIES` must stay the address of nginx.
@@ -128,9 +131,12 @@ and fails if the hub tries one. Your firewall can allow the hub's container the 
 
 If the IdP is reached through the company's HTTP proxy, set `HTTPS_PROXY` (and `NO_PROXY`)
 in `hub.env`. If the IdP's certificate is issued by your company's CA, give the hub that CA:
-put it in a directory as a PEM file and add to the `hub` service in `compose.yaml`
+put it in a directory `ca/` as a PEM file and create `compose.override.yaml` next to
+`compose.yaml` (Compose merges it in):
 
 ```yaml
+services:
+  hub:
     environment:
       SSL_CERT_DIR: /etc/flagman/ca
     volumes:
@@ -154,9 +160,9 @@ scrape_configs:
 
 | Metric | Type | Meaning |
 |---|---|---|
-| `flagman_hub_http_requests_total{route, code}` | counter | Answered requests by route (such as `GET /api/v1/graphs/{id}`) and status code. Requests no route takes are `route="none"`. |
+| `flagman_hub_http_requests_total{route, code}` | counter | Answered requests by route (such as `GET /api/v1/graphs/{id}`) and status code. Requests answered before a route took them (a method not allowed, a cross-site write refused, the database unreadable at sign-in) are `route="none"`. |
 | `flagman_hub_http_request_duration_seconds{route}` | histogram | Time to answer, by route. |
-| `flagman_hub_event_streams` | gauge | Open event streams of `fm` and web pages. |
+| `flagman_hub_event_streams` | gauge | Open event streams of `fm` and web pages. Always 0 until the hub has live updates (#61). |
 | `flagman_hub_database_size_bytes` | gauge | The database on disk, with its write-ahead log. |
 | `flagman_hub_build_info{version}` | gauge | Always 1; the version is in the label. |
 | `flagman_hub_start_time_seconds`, `flagman_hub_uptime_seconds` | gauge | When the hub started, and for how long it has run. |
@@ -200,7 +206,8 @@ place, start it:
 
 ```
 docker compose stop hub
-docker run --rm -v flagman_hub-data:/data -v "$PWD/backups:/backups:ro" busybox:1.37 \
+docker run --rm -v flagman_hub-data:/data -v "$PWD/backups:/backups:ro" \
+  busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec \
   sh -c 'rm -f /data/hub.db-wal /data/hub.db-shm && cp /backups/hub-20261210.db /data/hub.db && chown 65532:65532 /data/hub.db && chmod 600 /data/hub.db'
 docker compose start hub
 ```
@@ -211,10 +218,11 @@ the hub starts. The hub refuses a backup made by a newer hub: run that version o
 
 ## Upgrade
 
-Make a backup, then take the new image and restart:
+Make a backup, then take the new image and restart. If you pinned a version in `.env`,
+change `FLAGMAN_HUB_IMAGE` there first.
 
 ```
-docker compose exec hub /flagman-hub backup /backups/before-upgrade.db
+docker compose exec hub /flagman-hub backup /backups/before-upgrade-$(date -u +%Y%m%d-%H%M%S).db
 docker compose pull hub && docker compose up -d --wait
 ```
 
@@ -260,6 +268,10 @@ server {
 }
 ```
 
-This is safe because the hub takes people from headers only when the TCP peer is
-oauth2-proxy: nginx's requests come from nginx's address, and a request with a bearer token
-is decided by the token alone. CI runs the OIDC setup above, not this one.
+The hub takes people from headers only when the TCP peer is oauth2-proxy: requests nginx
+sends straight to the hub come from nginx's address, and a request with a bearer token is
+decided by the token alone. That holds only if oauth2-proxy sets or removes
+`X-Forwarded-User`, `X-Forwarded-Preferred-Username`, `X-Forwarded-Email` and
+`X-Forwarded-Groups` on every request it passes on, so a client cannot bring its own: keep
+`--pass-user-headers` on, and do not turn off `--skip-auth-strip-headers` if you use skip-auth
+routes. CI runs the OIDC setup above, not this one.

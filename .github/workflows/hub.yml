@@ -159,6 +159,19 @@ jobs:
           # to the runner itself
           sudo iptables -I INPUT -s "$HUB_IP" -j FLAGMAN-EGRESS
 
+      # Proof that the rules see the hub's address: a probe from it, out of the network and to
+      # the runner, must be dropped and counted. Without this, "0 packets" proves nothing.
+      - name: The rules catch a connection out
+        run: |
+          probe=busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+          docker run --rm --network flagman-egress --ip "$HUB_IP" "$probe" \
+            sh -c 'wget -T 3 -qO- http://1.1.1.1/ ; wget -T 3 -qO- http://172.31.250.1/ ; true'
+          counted() { sudo iptables -L FLAGMAN-EGRESS -v -n -x | awk '$3 == "LOG" { print $1 }'; }
+          sudo iptables -L FLAGMAN-EGRESS -v -n -x
+          test "$(counted)" -gt 0
+          sudo iptables -Z FLAGMAN-EGRESS
+          test "$(counted)" = 0
+
       - name: Start Keycloak
         run: |
           docker run -d --name keycloak --network flagman-egress --ip "$KEYCLOAK_IP" \

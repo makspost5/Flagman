@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 )
 
@@ -47,10 +48,18 @@ func MakeBackup(ctx context.Context, dataDir, dest string) (Backup, error) {
 		return Backup{}, fmt.Errorf("backup directory: %w", err)
 	}
 
+	// The temporary file is created here, empty and only for this run: a second backup to
+	// the same name stops instead of writing into it. VACUUM INTO fills an empty file.
 	tmp := dest + ".partial"
-	if err := os.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return Backup{}, fmt.Errorf("%s exists: another backup to this name is running, or one was "+
+			"interrupted (then remove the file)", tmp)
+	}
+	if err != nil {
 		return Backup{}, err
 	}
+	f.Close()
 	ok := false
 	defer func() {
 		if !ok {
@@ -77,7 +86,7 @@ func MakeBackup(ctx context.Context, dataDir, dest string) (Backup, error) {
 	if err := syncFile(tmp); err != nil {
 		return Backup{}, err
 	}
-	if err := os.Rename(tmp, dest); err != nil {
+	if err := publish(tmp, dest); err != nil {
 		return Backup{}, err
 	}
 	ok = true
@@ -120,4 +129,38 @@ func syncFile(path string) error {
 		return err
 	}
 	return f.Close()
+}
+
+// publish gives the finished copy its name without replacing a file that appeared there in
+// the meantime: a hard link fails if dest exists, where a rename would replace it. Where the
+// file system has no hard links, it checks and renames. Then it syncs the directory, so the
+// name survives a power loss.
+func publish(tmp, dest string) error {
+	err := os.Link(tmp, dest)
+	switch {
+	case err == nil:
+		os.Remove(tmp)
+	case errors.Is(err, fs.ErrExist):
+		return fmt.Errorf("%s already exists; give the backup a new name", dest)
+	default:
+		if _, err := os.Lstat(dest); err == nil {
+			return fmt.Errorf("%s already exists; give the backup a new name", dest)
+		}
+		if err := os.Rename(tmp, dest); err != nil {
+			return err
+		}
+	}
+	return syncDir(filepath.Dir(dest))
+}
+
+func syncDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil // directories cannot be opened for syncing there
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
 }

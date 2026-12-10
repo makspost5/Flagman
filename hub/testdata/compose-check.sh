@@ -51,8 +51,10 @@ base=https://localhost:$FLAGMAN_HTTPS_PORT
 step "the hub answers through nginx"
 test "$(https "$base/healthz")" = ok
 test "$(https "$base/readyz")" = ok
-https "$base/api/v1/info" | grep -q '"base_url":"https://localhost:18443"'
-https -I "$base/healthz" | grep -qi '^strict-transport-security:'
+info=$(https "$base/api/v1/info")
+grep -q '"base_url":"https://localhost:18443"' <<<"$info"
+headers=$(https -I "$base/healthz")
+grep -qi '^strict-transport-security:' <<<"$headers"
 code=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "http://localhost:$FLAGMAN_HTTP_PORT/signin")
 echo "http: $code"
 case $code in "308 https://localhost/signin") ;; *) echo "plain HTTP must redirect to HTTPS"; exit 1 ;; esac
@@ -70,22 +72,32 @@ grep -q '^flagman_hub_database_size_bytes [1-9]' metrics.txt
 
 step "backup while the hub runs"
 docker compose exec -T hub /flagman-hub backup /backups/pilot.db
-# the backup is the hub's (mode 600): read it as root in a container
-docker run --rm -v "$PWD/backups:/backups:ro" "$busybox" cat /backups/pilot.db > pilot-copy.db
-python3 - pilot-copy.db <<'PY'
+# created_at in hub_meta is set when a database is created: it tells this database from a
+# fresh one. The backup is the hub's (mode 600): read it as root in a container.
+created_at() {
+  docker run --rm -v "$PWD/backups:/backups:ro" "$busybox" cat "/backups/$1" > "copy-$1"
+  python3 - "copy-$1" <<'PY'
 import sqlite3, sys
 db = sqlite3.connect(sys.argv[1])
 assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
 version = db.execute("PRAGMA user_version").fetchone()[0]
 tables = [r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")]
 assert version >= 1 and "users" in tables, (version, tables)
-print("backup opens: schema", version, "tables", len(tables))
+print(db.execute("SELECT value FROM hub_meta WHERE key = 'created_at'").fetchone()[0])
 PY
+}
+original=$(created_at pilot.db)
+echo "backup opens; database created at $original"
 
 step "restore onto a new, empty volume"
 docker compose down -v   # the volume goes; ./backups stays
+sleep 1                  # created_at is in seconds: a new database must get another one
 docker compose up -d --wait
-docker compose logs --no-color hub | grep -q '"migrations_applied":[1-9]'  # a fresh database
+logs=$(docker compose logs --no-color hub)
+grep -q '"migrations_applied":[1-9]' <<<"$logs"  # a fresh database
+docker compose exec -T hub /flagman-hub backup /backups/fresh.db
+fresh=$(created_at fresh.db)
+test "$fresh" != "$original"
 docker compose stop hub
 volume=$(docker volume ls -q --filter label=com.docker.compose.project=flagman --filter label=com.docker.compose.volume=hub-data)
 docker run --rm -v "$volume:/data" -v "$PWD/backups:/backups:ro" "$busybox" \
@@ -93,7 +105,10 @@ docker run --rm -v "$volume:/data" -v "$PWD/backups:/backups:ro" "$busybox" \
 docker compose start hub
 docker compose up -d --wait
 test "$(https "$base/readyz")" = ok
-docker compose logs --no-color hub | tail -n 20 | grep '"msg":"hub started"' | tail -n 1 | grep -q '"migrations_applied":0'
-echo "restored: the hub started on the backup without migrations"
+logs=$(docker compose logs --no-color hub)
+grep '"msg":"hub started"' <<<"$logs" | tail -n 1 | grep -q '"migrations_applied":0'
+docker compose exec -T hub /flagman-hub backup /backups/restored.db
+test "$(created_at restored.db)" = "$original"
+echo "restored: the hub runs on the backup (created at $original), not on the fresh database"
 
 step "all checks passed"
