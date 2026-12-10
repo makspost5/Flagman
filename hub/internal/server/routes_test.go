@@ -51,6 +51,7 @@ func TestRoutes(t *testing.T) {
 		{"GET", "/api/v1/graphs/abc/entries?since=4", "GET /api/v1/graphs/{id}/entries", "/internal/graphs.(*Service).Entries-fm"},
 		{"POST", "/api/v1/graphs/abc/entries", "POST /api/v1/graphs/{id}/entries", "/internal/graphs.(*Service).AddEntry-fm"},
 		{"POST", "/api/v1/graphs/abc/entries/4/hide", "POST /api/v1/graphs/{id}/entries/{seq}/hide", "/internal/graphs.(*Service).Hide-fm"},
+		{"GET", "/api/v1/graphs/abc/stream", "GET /api/v1/graphs/{id}/stream", "/internal/graphs.(*Service).Stream-fm"},
 		{"GET", "/index.html", "GET /", "handleStatic"},
 	} {
 		h, got := mux.Handler(httptest.NewRequest(c.method, c.path, nil))

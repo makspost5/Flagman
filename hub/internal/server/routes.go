@@ -47,6 +47,7 @@ func addRoutes(mux *http.ServeMux, o Options) {
 		mux.HandleFunc("GET /api/v1/graphs/{id}/entries", g.Entries)
 		mux.HandleFunc("POST /api/v1/graphs/{id}/entries", g.AddEntry)
 		mux.HandleFunc("POST /api/v1/graphs/{id}/entries/{seq}/hide", g.Hide)
+		mux.HandleFunc("GET /api/v1/graphs/{id}/stream", g.Stream)
 	}
 
 	// the web app's files

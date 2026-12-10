@@ -199,17 +199,21 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, onListen fu
 			return float64(n), err
 		})
 
+	graphSvc := graphs.New(st.DB, graphs.Config{BaseURL: cfg.BaseURL, Log: log, Identify: authn.Identify, Metrics: m})
 	srv := &http.Server{
 		Handler: server.New(server.Options{Log: log, DB: st, Web: web.Static(), Version: version, Auth: authn,
-			BaseURL: cfg.BaseURL, Graphs: graphs.New(st.DB, graphs.Config{BaseURL: cfg.BaseURL, Log: log}),
+			BaseURL: cfg.BaseURL, Graphs: graphSvc,
 			Metrics: m, MetricsElsewhere: cfg.Metrics != ""}),
-		// No WriteTimeout: the event stream (SSE) keeps responses open.
+		// No WriteTimeout: the live stream (SSE) keeps responses open.
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 		TLSConfig:         tlsConfig,
 	}
+
+	// Shutdown waits for open responses; the live streams end only when told to.
+	srv.RegisterOnShutdown(graphSvc.Stop)
 
 	// /metrics on its own address, plain HTTP: for Prometheus inside the network, out of
 	// the reach of the public port and its reverse proxy.

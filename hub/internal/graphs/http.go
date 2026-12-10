@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/makspost5/Flagman/hub/internal/api"
@@ -181,6 +182,11 @@ func (s *Service) fail(w http.ResponseWriter, op string, err error) {
 	case errors.Is(err, ErrNotOwner), errors.Is(err, ErrNoDelete), errors.Is(err, ErrAgentNotOwner),
 		errors.Is(err, ErrWrongChannel), errors.Is(err, ErrNoHide):
 		api.Error(w, http.StatusForbidden, "forbidden", err.Error())
+	case errors.Is(err, ErrTooManyStreams):
+		w.Header().Set("Retry-After", strconv.Itoa(streamRetryAfter))
+		api.Error(w, http.StatusTooManyRequests, "too_many_streams", err.Error())
+	case errors.Is(err, ErrStopping):
+		api.Error(w, http.StatusServiceUnavailable, "unavailable", err.Error())
 	case errors.Is(err, ErrHideRecord):
 		api.Error(w, http.StatusBadRequest, "invalid", err.Error())
 	case errors.As(err, &problem):

@@ -1,24 +1,28 @@
 // Package graphs is the hub's graphs: publishing a graph, its metadata, reading and replacing
 // its snapshot, its journal of entries, exporting and deleting it (docs/hub/protocol.md,
-// "Endpoints", "Snapshots" and "Journal entries"). The journal is here and not in a package
-// of its own because it lives in the graph's row: an entry moves last_seq in the same
-// transaction, refers to items of the current snapshot, and goes with the graph when it is
-// deleted or exported.
+// "Endpoints", "Snapshots", "Journal entries" and "Live updates (SSE)"). The journal is here
+// and not in a package of its own because it lives in the graph's row: an entry moves
+// last_seq in the same transaction, refers to items of the current snapshot, and goes with
+// the graph when it is deleted or exported. The live stream (stream_*.go) is here for the
+// same reason: its events are the graph's own changes, read from the graph's rows.
 //
 // The package follows hub/ARCHITECTURE.md: http.go turns requests into calls and errors into
 // answers, service.go holds the rules that need the database and runs the transactions,
 // store.go holds all the SQL, and rules.go and validate.go are pure functions. The journal's
-// code is split the same way, in the journal_*.go files.
+// code is split the same way, in the journal_*.go files, and so is the stream's.
 package graphs
 
 import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/makspost5/Flagman/hub/internal/auth"
+	"github.com/makspost5/Flagman/hub/internal/metrics"
 	"github.com/makspost5/Flagman/hub/internal/store"
 )
 
@@ -35,6 +39,14 @@ type Config struct {
 	BaseURL string // FLAGMAN_HUB_BASE_URL; empty: the URL a request came to
 	Log     *slog.Logger
 	Now     func() time.Time // nil = time.Now
+
+	// MaxStreams is how many live streams one person may have open; 0 = DefaultMaxStreams.
+	MaxStreams int
+	// Identify checks again who sent a request (auth.Service.Identify), so that a stream ends
+	// when its credentials are revoked. nil: streams are not checked again.
+	Identify func(*http.Request) (auth.Identity, error)
+	// Metrics counts the open streams; nil counts nothing.
+	Metrics *metrics.Metrics
 }
 
 // Service serves the graph endpoints.
@@ -44,11 +56,26 @@ type Service struct {
 	audit   *store.Audit
 	now     func() time.Time
 	baseURL string
+
+	streams         *broker
+	metrics         *metrics.Metrics
+	identify        func(*http.Request) (auth.Identity, error)
+	pingEvery       time.Duration // the stream's pace; tests shorten it
+	recheckEvery    time.Duration
+	graphEvery      time.Duration
+	writeTimeout    time.Duration
+	proxyStreamLife time.Duration
 }
 
 // New prepares the graph endpoints.
 func New(db *sql.DB, cfg Config) *Service {
-	s := &Service{db: db, log: cfg.Log, now: cfg.Now, baseURL: strings.TrimRight(cfg.BaseURL, "/")}
+	s := &Service{db: db, log: cfg.Log, now: cfg.Now, baseURL: strings.TrimRight(cfg.BaseURL, "/"),
+		identify: cfg.Identify, metrics: cfg.Metrics, pingEvery: pingEvery, recheckEvery: recheckEvery, graphEvery: graphEvery,
+		writeTimeout: writeTimeout, proxyStreamLife: proxyStreamLife}
+	if cfg.MaxStreams <= 0 {
+		cfg.MaxStreams = DefaultMaxStreams
+	}
+	s.streams = newBroker(cfg.MaxStreams)
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
 	}
@@ -58,6 +85,10 @@ func New(db *sql.DB, cfg Config) *Service {
 	s.audit = store.NewAudit(db, s.log, s.now)
 	return s
 }
+
+// Stop ends the open live streams and refuses new ones. The server calls it when it shuts
+// down (http.Server.RegisterOnShutdown), since it waits for open responses to end.
+func (s *Service) Stop() { s.streams.stop() }
 
 // Errors of the graph endpoints; http.go turns them into protocol errors. A *Problem is a
 // request that refers to something the graph does not have.
