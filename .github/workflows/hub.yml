@@ -164,13 +164,16 @@ jobs:
       - name: The rules catch a connection out
         run: |
           probe=busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
-          docker run --rm --network flagman-egress --ip "$HUB_IP" "$probe" \
-            sh -c 'wget -T 3 -qO- http://1.1.1.1/ ; wget -T 3 -qO- http://172.31.250.1/ ; true'
           counted() { sudo iptables -L FLAGMAN-EGRESS -v -n -x | awk '$3 == "LOG" { print $1 }'; }
-          sudo iptables -L FLAGMAN-EGRESS -v -n -x
-          test "$(counted)" -gt 0
-          sudo iptables -Z FLAGMAN-EGRESS
-          test "$(counted)" = 0
+          # each rule on its own: out of the network, then to the runner
+          for target in 1.1.1.1 172.31.250.1; do
+            docker run --rm --network flagman-egress --ip "$HUB_IP" "$probe" \
+              sh -c "wget -T 3 -qO- http://$target/ ; true"
+            sudo iptables -L FLAGMAN-EGRESS -v -n -x
+            test "$(counted)" -gt 0
+            sudo iptables -Z FLAGMAN-EGRESS
+            test "$(counted)" = 0
+          done
 
       - name: Start Keycloak
         run: |

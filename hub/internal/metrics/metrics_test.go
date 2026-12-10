@@ -97,10 +97,11 @@ func TestNilMetricsDoNothing(t *testing.T) {
 	m.Gauge("x", "y", func() (float64, error) { return 1, nil })
 }
 
-// blockedWriter is a client that stopped reading.
-type blockedWriter struct{ release chan struct{} }
+// blockedWriter is a client that stopped reading. entered is closed when a write reaches it.
+type blockedWriter struct{ entered, release chan struct{} }
 
 func (b blockedWriter) Write(p []byte) (int, error) {
+	close(b.entered)
 	<-b.release
 	return len(p), nil
 }
@@ -111,12 +112,12 @@ func TestScrapeDoesNotBlockRequests(t *testing.T) {
 	for i := 0; i < 100; i++ {
 		m.Request("GET /x"+strings.Repeat("y", i), 200, time.Millisecond)
 	}
-	w := blockedWriter{release: make(chan struct{})}
+	w := blockedWriter{entered: make(chan struct{}), release: make(chan struct{})}
 	done := make(chan struct{})
 	go func() { m.Write(w, time.Now()); close(done) }()
+	<-w.entered // the scrape is stuck writing to the client
 	counted := make(chan struct{})
 	go func() {
-		time.Sleep(50 * time.Millisecond) // let the scrape reach the writer
 		m.Request("GET /x", 200, time.Millisecond)
 		close(counted)
 	}()
