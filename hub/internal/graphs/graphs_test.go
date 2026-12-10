@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -41,6 +42,8 @@ type hub struct {
 	t      *testing.T
 	st     *store.Store
 	h      http.Handler
+	svc    *Service
+	mu     sync.Mutex           // guards tokens and clock: streams use them from their own goroutines
 	tokens map[string]auth.User // bearer token -> person
 	clock  time.Time
 	logs   *bytes.Buffer // what the hub wrote to stdout
@@ -56,7 +59,11 @@ func newHub(t *testing.T) *hub {
 	}
 	t.Cleanup(func() { st.Close() })
 	h := &hub{t: t, st: st, tokens: map[string]auth.User{}, clock: time.Now(), logs: &bytes.Buffer{}}
-	now := func() time.Time { return h.clock }
+	now := func() time.Time {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return h.clock
+	}
 	log := slog.New(slog.NewJSONHandler(h.logs, nil))
 	authn, err := auth.New(context.Background(), st.DB, auth.Config{
 		BaseURL: base, TrustedProxies: []netip.Prefix{netip.MustParsePrefix("192.0.2.1/32")},
@@ -66,12 +73,16 @@ func newHub(t *testing.T) *hub {
 		t.Fatal(err)
 	}
 	authn.Bearer = func(_ context.Context, tok string) (auth.User, bool, error) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
 		u, ok := h.tokens[tok]
 		return u, ok, nil
 	}
 	mux := http.NewServeMux()
 	// The same routes as internal/server/routes.go; the server's tests check that they are there.
-	svc := New(st.DB, Config{BaseURL: base, Now: now, Log: log})
+	svc := New(st.DB, Config{BaseURL: base, Now: now, Log: log, Identify: authn.Identify})
+	h.svc = svc
+	t.Cleanup(svc.Stop)
 	mux.HandleFunc("POST /api/v1/graphs", svc.Create)
 	mux.HandleFunc("GET /api/v1/graphs/{id}", svc.Get)
 	mux.HandleFunc("DELETE /api/v1/graphs/{id}", svc.Delete)
@@ -81,6 +92,7 @@ func newHub(t *testing.T) *hub {
 	mux.HandleFunc("GET /api/v1/graphs/{id}/entries", svc.Entries)
 	mux.HandleFunc("POST /api/v1/graphs/{id}/entries", svc.AddEntry)
 	mux.HandleFunc("POST /api/v1/graphs/{id}/entries/{seq}/hide", svc.Hide)
+	mux.HandleFunc("GET /api/v1/graphs/{id}/stream", svc.Stream)
 	h.h = authn.Middleware(mux)
 	return h
 }
@@ -101,7 +113,9 @@ func (h *hub) person(login string) string {
 		role = auth.Admin
 	}
 	tok := "tok-" + login
+	h.mu.Lock()
 	h.tokens[tok] = auth.User{ID: id, Login: login, Role: role}
+	h.mu.Unlock()
 	return tok
 }
 

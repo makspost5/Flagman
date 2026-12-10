@@ -257,7 +257,7 @@ func (r *statusRecorder) WriteHeader(code int) {
 	r.ResponseWriter.WriteHeader(code)
 }
 
-// Unwrap lets http.ResponseController reach the underlying writer (Flush for SSE later).
+// Unwrap lets http.ResponseController reach the underlying writer (Flush for the live stream).
 func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 const maxLoggedPath = 256

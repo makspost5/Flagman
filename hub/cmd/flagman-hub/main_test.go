@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"io"
 	"log/slog"
@@ -112,6 +113,97 @@ func TestServeEndToEnd(t *testing.T) {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("log lacks %s:\n%s", want, logs.String())
 		}
+	}
+}
+
+// TestServeStopsWithOpenStream: a live stream (SSE) does not hold the hub up when it stops.
+func TestServeStopsWithOpenStream(t *testing.T) {
+	const pass = "an-emergency-password-of-test"
+	cfg := config.Config{Addr: "127.0.0.1:0", DataDir: t.TempDir(), LogLevel: slog.LevelInfo,
+		BaseURL: "http://hub.test", EmergencyPassword: pass}
+	var logs bytes.Buffer
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addrc := make(chan string, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- serve(ctx, cfg, slog.New(slog.NewJSONHandler(&logs, nil)), func(a string) { addrc <- a })
+	}()
+	var addr string
+	select {
+	case addr = <-addrc:
+	case err := <-done:
+		t.Fatalf("serve exited early: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("hub did not start")
+	}
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	call := func(method, path, ctype, body string, cookie *http.Cookie) *http.Response {
+		t.Helper()
+		req, err := http.NewRequest(method, "http://"+addr+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Origin", cfg.BaseURL)
+		if ctype != "" {
+			req.Header.Set("Content-Type", ctype)
+		}
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	resp := call("POST", "/auth/emergency", "application/x-www-form-urlencoded", "password="+pass, nil)
+	resp.Body.Close()
+	var session *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == "flagman_session" {
+			session = c
+		}
+	}
+	if session == nil {
+		t.Fatalf("sign-in: %d, no session cookie", resp.StatusCode)
+	}
+	resp = call("POST", "/api/v1/graphs", "application/json",
+		`{"snapshot":{"version":1,"lang":"en","stages":["plan","done"]}}`, session)
+	var g struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&g); err != nil || resp.StatusCode != http.StatusCreated {
+		t.Fatalf("publish: %d %v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+
+	stream := call("GET", "/api/v1/graphs/"+g.ID+"/stream", "", "", session)
+	defer stream.Body.Close()
+	if stream.StatusCode != http.StatusOK || stream.Header.Get("Content-Type") != "text/event-stream" {
+		t.Fatalf("stream: %d %s", stream.StatusCode, stream.Header.Get("Content-Type"))
+	}
+	first := make([]byte, 64)
+	if _, err := io.ReadAtLeast(stream.Body, first, 10); err != nil || !strings.HasPrefix(string(first), "retry: 3000") {
+		t.Fatalf("stream starts with %q: %v", first, err)
+	}
+
+	start := time.Now()
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("shutdown: %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("hub did not stop")
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("stopping took %s: the stream held it up", d)
+	}
+	if _, err := io.Copy(io.Discard, stream.Body); err != nil {
+		t.Logf("stream after stop: %v", err)
 	}
 }
 

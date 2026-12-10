@@ -164,7 +164,7 @@ scrape_configs:
 |---|---|---|
 | `flagman_hub_http_requests_total{route, code}` | counter | Answered requests by route (such as `GET /api/v1/graphs/{id}`) and status code. Requests answered before a route took them (a method not allowed, a cross-site write refused, the database unreadable at sign-in) are `route="none"`. |
 | `flagman_hub_http_request_duration_seconds{route}` | histogram | Time to answer, by route. |
-| `flagman_hub_event_streams` | gauge | Open event streams of `fm` and web pages. Always 0 until the hub has live updates (#61). |
+| `flagman_hub_event_streams` | gauge | Open event streams of `fm` and web pages. |
 | `flagman_hub_database_size_bytes` | gauge | The database on disk, with its write-ahead log. |
 | `flagman_hub_build_info{version}` | gauge | Always 1; the version is in the label. |
 | `flagman_hub_start_time_seconds`, `flagman_hub_uptime_seconds` | gauge | When the hub started, and for how long it has run. |

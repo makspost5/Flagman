@@ -105,6 +105,9 @@ func (s *Service) addEntry(ctx context.Context, who auth.Identity, id string, re
 		}
 		return nil
 	})
+	if err == nil {
+		s.streams.notify(id) // a repeat wakes the streams for nothing, and they send nothing
+	}
 	return out, err
 }
 
@@ -181,6 +184,7 @@ func (s *Service) hide(ctx context.Context, who auth.Identity, id string, seq in
 	})
 	if err == nil && record != nil {
 		s.audit.Emit(*record)
+		s.streams.notify(id)
 	}
 	return out, err
 }
