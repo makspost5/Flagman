@@ -154,16 +154,20 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, onListen fu
 		return err
 	}
 
+	graphSvc := graphs.New(st.DB, graphs.Config{BaseURL: cfg.BaseURL, Log: log, Identify: authn.Identify})
 	srv := &http.Server{
 		Handler: server.New(server.Options{Log: log, DB: st, Web: web.Static(), Version: version, Auth: authn,
-			BaseURL: cfg.BaseURL, Graphs: graphs.New(st.DB, graphs.Config{BaseURL: cfg.BaseURL, Log: log})}),
-		// No WriteTimeout: the event stream (SSE) keeps responses open.
+			BaseURL: cfg.BaseURL, Graphs: graphSvc}),
+		// No WriteTimeout: the live stream (SSE) keeps responses open.
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 		TLSConfig:         tlsConfig,
 	}
+
+	// Shutdown waits for open responses; the live streams end only when told to.
+	srv.RegisterOnShutdown(graphSvc.Stop)
 
 	errc := make(chan error, 1)
 	go func() {

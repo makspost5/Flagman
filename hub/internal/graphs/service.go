@@ -33,6 +33,7 @@ func (s *Service) find(ctx context.Context, who auth.Identity, id string) (graph
 			s.log.Error("owner synced", "err", err) // the request itself still works
 		} else {
 			g.meta.OwnerSyncedAt = &at
+			s.streams.notify(g.meta.ID)
 		}
 	}
 	return g, nil
@@ -99,6 +100,7 @@ func (s *Service) remove(ctx context.Context, who auth.Identity, g graph) error 
 	})
 	if err == nil {
 		s.audit.Emit(record)
+		s.streams.notify(g.meta.ID) // open streams get deleted and end
 	}
 	return err
 }
@@ -156,6 +158,9 @@ func (s *Service) put(ctx context.Context, who auth.Identity, id string, baseRev
 		out = putAnswer{Rev: rev, UpdatedAt: now, Changed: true, WaitSince: waitSince(waits)}
 		return nil
 	})
+	if err == nil && out.Changed {
+		s.streams.notify(id)
+	}
 	return out, err
 }
 

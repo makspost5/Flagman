@@ -89,6 +89,14 @@ path instead of `NAME`. Setting both is an error.
 | `/api/v1/graphs`, `/api/v1/graphs/{id}`, `/api/v1/graphs/{id}/snapshot` | Publish a graph, its metadata and delete, read and replace its snapshot, see [protocol](../docs/hub/protocol.md#snapshots). The hub keeps the last 200 snapshots of each graph. Links to graphs are built from `FLAGMAN_HUB_BASE_URL`; set it behind a proxy, or they use the address and scheme the request came with. |
 | `/api/v1/graphs/{id}/entries`, `/api/v1/graphs/{id}/entries/{seq}/hide` | The graph's journal: read and add entries, hide one, see [protocol](../docs/hub/protocol.md#journal-entries). |
 | `/api/v1/graphs/{id}/export` | The graph, its snapshot and its whole journal in one JSON document. Each export is in the [audit](#audit). |
+| `/api/v1/graphs/{id}/stream` | Live updates of the graph for open pages (server-sent events), see [protocol](../docs/hub/protocol.md#live-updates-sse). At most 20 open streams per person. |
+
+**The live stream behind a proxy.** A stream is a response that stays open; the hub sends a
+`: ping` every 20 seconds and `X-Accel-Buffering: no`, so nginx passes events on at once.
+Keep the proxy's read timeout above 20 seconds (nginx `proxy_read_timeout`, 60 seconds by
+default, is enough) and do not let it buffer or compress `text/event-stream`. Over HTTP/1.1
+a browser opens at most 6 connections to one host, and each open graph page holds one of
+them; serve the hub over HTTP/2 when people keep many graphs open.
 
 ## Sign-in
 

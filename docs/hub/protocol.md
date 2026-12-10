@@ -656,13 +656,21 @@ Clients must ignore events with a name they do not know.
 On connect the hub sends `retry: 3000`, then a `graph` and a `snapshot` event with the
 current state, then every entry with `seq` greater than the `Last-Event-ID` header, or than
 the `since` query parameter when there is no such header (default: no replay), then live
-events. When more than 1000 entries would be replayed, the hub sends `reset` instead of the
-entries. Only `entry` events carry an `id`, so the browser's `Last-Event-ID` is always the
-last entry it received.
+events. A `Last-Event-ID` or `since` past the graph's `last_seq` replays nothing, and the
+entries added after it still come. A value that is not a whole number gets `400 invalid`
+(`field` is `since` for the parameter, `null` for the header). When more than 1000 entries
+would be replayed, the hub sends `reset` instead of the entries; it does the same when more
+than 1000 entries come between two reads of a live stream. Only `entry` events carry an
+`id`, so the browser's `Last-Event-ID` is always the last entry it received.
+
+Events of one stream come in the order of the changes; entries in the order of `seq`, none
+left out. A snapshot event may repeat a `rev` the client has already seen.
 
 Every 20 seconds without events the hub sends a comment line `: ping`, so that proxies keep
-the connection open. A person may have a limited number of open streams (issue #61); over
-the limit the request gets `429 too_many_streams`.
+the connection open. A person may have 20 open streams at most, web pages and `fm` together;
+over the limit the request gets `429 too_many_streams` with `Retry-After: 30`. A hub that is
+stopping ends its streams (the browser reconnects to the next one) and answers new ones
+`503 unavailable`.
 
 ```
 retry: 3000

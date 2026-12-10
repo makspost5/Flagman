@@ -43,6 +43,11 @@ All notable changes to Flagman are listed here. The format follows
   only), `GET /api/v1/graphs/{id}/export`, and deleting the graph with its journal. An audit
   log of sign-ins, roles, tokens, publishing, hiding, exports and deletions, in the database
   and on stdout.
+- Live updates from the hub (#61): `GET /api/v1/graphs/{id}/stream` sends server-sent events
+  when the snapshot changes, an entry is added or hidden, the owner's `fm` syncs, or the graph
+  is deleted. Reconnects replay the missed entries after `Last-Event-ID`, a ping every 20
+  seconds keeps proxies from closing the stream, a person may have 20 streams open, and a
+  stream ends within a minute of its sign-in being revoked.
 - Hub release pipeline (#71): a tag from `v2.0.0` on builds the binaries and a multi-arch
   image on `ghcr.io/makspost5/flagman-hub`, CycloneDX SBOMs, a vulnerability scan, cosign
   signatures, signed `SHA256SUMS` and an offline bundle that can be checked with openssl

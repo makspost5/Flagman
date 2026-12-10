@@ -264,6 +264,10 @@ func (s *Service) sameOrigin(r *http.Request) bool {
 	return s.origin != "" && o != "" && strings.EqualFold(o, s.origin)
 }
 
+// Identify finds who sent r, as the middleware does. A long response (the live stream) calls
+// it again to learn whether the credentials it started with are still good.
+func (s *Service) Identify(r *http.Request) (Identity, error) { return s.identify(r) }
+
 // identify finds who sent the request. A bearer token decides alone: if it is not valid the
 // request is anonymous even when it also carries a session cookie.
 func (s *Service) identify(r *http.Request) (Identity, error) {

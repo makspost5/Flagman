@@ -25,16 +25,24 @@ net/http server (cmd/flagman-hub)
 | `cmd/flagman-hub` | program | `main` only calls `run(ctx, args, getenv, ...)`. `run` reads the settings, opens the store, builds the services and serves until a signal, then stops gracefully. |
 | `internal/server` | server | `routes.go`: every route of the hub in one file. `server.go`: the middleware, plus the small handlers of its own (health, `/api/v1/info`, `/api/v1/me`, static files). |
 | `internal/auth` | feature | Who is calling: web sessions (OIDC, trusted proxy, emergency admin), fm's device flow and tokens, `Identity`. |
-| `internal/graphs` | feature | Graphs: their snapshots, their journal of entries (`journal_*.go`), export and deletion. |
+| `internal/graphs` | feature | Graphs: their snapshots, their journal of entries (`journal_*.go`), the live stream (`stream_*.go`), export and deletion. |
 | `internal/api` | base | The protocol's common ground: reading JSON bodies by the protocol's rules, and writing answers and errors. |
 | `internal/store` | base | Opening SQLite, migrations, `InTx` (`tx.go`), the time format (`time.go`), the audit log (`audit.go`). |
 | `internal/config` | base | Settings from the environment, checked at start. |
 
-A later feature (`events`, the live stream) is a new feature package next to `graphs`. The
-journal is not one: an entry moves the graph's `last_seq` in the same transaction, refers to
-items of the current snapshot, and is deleted and exported with the graph. So it lives in
-`graphs`, in files of its own (`journal_http.go`, `journal_service.go`, `journal_store.go`,
-`journal_rules.go`) split the same way as the rest of the package.
+The journal is not a feature of its own: an entry moves the graph's `last_seq` in the same
+transaction, refers to items of the current snapshot, and is deleted and exported with the
+graph. So it lives in `graphs`, in files of its own (`journal_http.go`, `journal_service.go`,
+`journal_store.go`, `journal_rules.go`) split the same way as the rest of the package.
+
+The live stream is in `graphs` too (`stream_*.go`): its events are the graph's own changes.
+After a transaction commits, the service wakes the graph's open streams (`stream_broker.go`);
+the wake-up carries nothing, and each stream reads what changed from the graph's rows
+(`stream_service.go`). So a stream sends entries in `seq` order with none missed, however
+commits and wake-ups interleave. The streams are the hub's only state outside the database,
+and it is per process: the hub runs as one process. `main` registers `graphs.Service.Stop`
+with `http.Server.RegisterOnShutdown`, since the server waits for open responses when it
+stops.
 
 **Which package may import which.** On every `go test ./...`, `internal/archtest` checks
 the first three rules below for the non-test files under `internal/`. It also fails on a
