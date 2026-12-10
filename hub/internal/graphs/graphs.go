@@ -1,10 +1,14 @@
-// Package graphs is the owner's snapshot channel of the hub: publishing a graph, its
-// metadata, and reading and replacing its snapshot (docs/hub/protocol.md, "Endpoints" and
-// "Snapshots").
+// Package graphs is the hub's graphs: publishing a graph, its metadata, reading and replacing
+// its snapshot, its journal of entries, exporting and deleting it (docs/hub/protocol.md,
+// "Endpoints", "Snapshots" and "Journal entries"). The journal is here and not in a package
+// of its own because it lives in the graph's row: an entry moves last_seq in the same
+// transaction, refers to items of the current snapshot, and goes with the graph when it is
+// deleted or exported.
 //
 // The package follows hub/ARCHITECTURE.md: http.go turns requests into calls and errors into
 // answers, service.go holds the rules that need the database and runs the transactions,
-// store.go holds all the SQL, and rules.go and validate.go are pure functions.
+// store.go holds all the SQL, and rules.go and validate.go are pure functions. The journal's
+// code is split the same way, in the journal_*.go files.
 package graphs
 
 import (
@@ -14,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/makspost5/Flagman/hub/internal/store"
 )
 
 // Limits of the snapshot channel.
@@ -24,7 +30,7 @@ const (
 	syncedStep     = 30 * time.Second // owner_synced_at moves at most this often
 )
 
-// Config is what the snapshot channel needs from the hub settings.
+// Config is what the graph endpoints need from the hub settings.
 type Config struct {
 	BaseURL string // FLAGMAN_HUB_BASE_URL; empty: the URL a request came to
 	Log     *slog.Logger
@@ -35,6 +41,7 @@ type Config struct {
 type Service struct {
 	db      *sql.DB
 	log     *slog.Logger
+	audit   *store.Audit
 	now     func() time.Time
 	baseURL string
 }
@@ -48,15 +55,22 @@ func New(db *sql.DB, cfg Config) *Service {
 	if s.now == nil {
 		s.now = time.Now
 	}
+	s.audit = store.NewAudit(db, s.log, s.now)
 	return s
 }
 
-// Errors of the snapshot channel; http.go turns them into protocol errors.
+// Errors of the graph endpoints; http.go turns them into protocol errors. A *Problem is a
+// request that refers to something the graph does not have.
 var (
-	ErrNotFound  = errors.New("no such graph")
-	ErrNotOwner  = errors.New("only the owner writes the snapshot")
-	ErrNoDelete  = errors.New("only the owner, or an admin on the web, may delete the graph")
-	ErrKeyReused = errors.New("this Idempotency-Key came with another request")
+	ErrNotFound      = errors.New("no such graph")
+	ErrNotOwner      = errors.New("only the owner writes the snapshot")
+	ErrNoDelete      = errors.New("only the owner, or an admin on the web, may delete the graph")
+	ErrKeyReused     = errors.New("this Idempotency-Key came with another request")
+	ErrNoEntry       = errors.New("no such entry")
+	ErrAgentNotOwner = errors.New("only the owner of the graph writes entries with fm")
+	ErrWrongChannel  = errors.New("this kind of entry is not written from here")
+	ErrNoHide        = errors.New("only the author of the entry, or an admin on the web, may hide it")
+	ErrHideRecord    = errors.New("a hide record cannot be hidden")
 )
 
 // RevConflict is a PUT based on another revision than the one the hub holds.

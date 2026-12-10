@@ -5,10 +5,10 @@ network so that everyone can open a task graph by link and see its progress. One
 binary holds the API, the web pages and the SQLite database.
 
 This directory is a work in progress. Today the hub starts, creates its database, answers
-health checks, signs people in, keeps graphs and their snapshots, serves metrics and makes
-backups; the rest of the API and the pages come in the issues under #54. The API they will
-follow is [the hub protocol](../docs/hub/protocol.md). To run it for a team, follow
-[Install the hub with Docker Compose](../docs/hub/install.md).
+health checks, signs people in, keeps graphs with their snapshots and journals, serves
+metrics and makes backups; the rest of the API and the pages come in the issues under #54.
+The API they will follow is [the hub protocol](../docs/hub/protocol.md). To run it for a
+team, follow [Install the hub with Docker Compose](../docs/hub/install.md).
 
 ## Run
 
@@ -91,6 +91,8 @@ path instead of `NAME`. Setting both is an error.
 | `/api/v1/device/code`, `/api/v1/token`, `/api/v1/token/revoke` | Sign-in of `fm` (`POST`), see [protocol](../docs/hub/protocol.md#authentication). |
 | `/api/v1/me` | The signed-in person: id, login, name and role. |
 | `/api/v1/graphs`, `/api/v1/graphs/{id}`, `/api/v1/graphs/{id}/snapshot` | Publish a graph, its metadata and delete, read and replace its snapshot, see [protocol](../docs/hub/protocol.md#snapshots). The hub keeps the last 200 snapshots of each graph. Links to graphs are built from `FLAGMAN_HUB_BASE_URL`; set it behind a proxy, or they use the address and scheme the request came with. |
+| `/api/v1/graphs/{id}/entries`, `/api/v1/graphs/{id}/entries/{seq}/hide` | The graph's journal: read and add entries, hide one, see [protocol](../docs/hub/protocol.md#journal-entries). |
+| `/api/v1/graphs/{id}/export` | The graph, its snapshot and its whole journal in one JSON document. Each export is in the [audit](#audit). |
 
 ## Sign-in
 
@@ -142,7 +144,8 @@ People who sign in through OIDC and through the trusted proxy are different peop
 **Sessions.** A browser stays signed in for 12 hours. The session cookie is `HttpOnly`,
 `SameSite=Lax`, and `Secure` with the `__Host-` prefix when the base URL is `https`; the hub
 stores only a hash of its token. Requests that change something from the web must carry the
-hub's own `Origin`. Each sign-in, failed sign-in and sign-out is logged with `"msg":"audit"`.
+hub's own `Origin`. Each sign-in and sign-out is in the [audit](#audit); failed sign-ins are
+on stdout only.
 
 **Sign-in of fm.** `fm hub login URL` uses the device flow: `fm` shows a code, the person opens
 `/device`, signs in through SSO (OIDC or the trusted proxy), checks the code, the time, the
@@ -163,10 +166,31 @@ tokens never are.
 
 ## Logs
 
-JSON lines on stdout, one per request: method, path, status, duration; audit events (sign-in,
-sign-out, failed sign-in) as lines with `"msg":"audit"`. Query strings and
+JSON lines on stdout, one per request: method, path, status, duration; audit events as lines
+with `"msg":"audit"`. Query strings and
 request bodies are never logged; paths are cut at 256 bytes. Health checks and scrapes of
 `/metrics` are logged at `debug` level. The start line gives the schema version and how many migrations were applied.
+
+## Audit
+
+The hub records these actions in the `audit` table of its database and as `"msg":"audit"`
+lines on stdout: `sign_in`, `sign_out`, `role_changed`, `device_approved`, `device_denied`,
+`token_issued`, `token_revoked`, `emergency_sessions_ended`, `graph_published`,
+`entry_hidden`, `graph_exported` and `graph_deleted`. A record names the person and the
+graph by id, and may include the login and the client's address; it stays when they are
+deleted, and the hub never removes records: keep or trim the table by your data-protection
+rules. `sign_in_failed` goes to stdout only: anyone can cause it, and the table must not
+grow with it.
+
+When an entry is hidden, its text and the reason are kept in the audit table only (column
+`private`), never on stdout, so that a secret pasted into the journal does not spread into
+the log collector. The hub overwrites deleted content in its database file
+(`secure_delete`); a hidden text may still be in the WAL file until it is overwritten, and
+in backups made before the entry was hidden. For 7 days the `idempotency_keys` table also
+keeps a SHA-256 of the request that wrote the entry: not the text, but a short secret could
+be guessed from it by someone who has the database file. Reading the audit and erasing
+hidden text from the web come later; until then an admin of the hub's host reads the table
+with `sqlite3`.
 
 ## Database
 

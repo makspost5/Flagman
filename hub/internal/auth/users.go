@@ -52,20 +52,29 @@ type identity struct {
 
 // users stores people and web sessions.
 type users struct {
-	db  *sql.DB
-	now func() time.Time
+	db    *sql.DB
+	now   func() time.Time
+	audit *store.Audit
 }
 
 // upsert finds the person by issuer and subject or adds them. Name and role are updated;
 // the login stays as it was first given.
 func (u *users) upsert(ctx context.Context, id identity) (user User, err error) {
 	now := store.Stamp(u.now())
+	var roleChange *store.AuditRecord
 	err = store.InTx(ctx, u.db, func(tx *sql.Tx) error {
 		var name sql.NullString
 		err := tx.QueryRowContext(ctx, "SELECT id, login, name, role FROM users WHERE issuer = ? AND subject = ?",
 			id.Issuer, id.Subject).Scan(&user.ID, &user.Login, &name, &user.Role)
 		switch {
 		case err == nil:
+			if user.Role != id.Role {
+				roleChange = &store.AuditRecord{Event: "role_changed", Attrs: []any{"user", user.ID,
+					"login", user.Login, "from", string(user.Role), "to", string(id.Role)}}
+				if err := u.audit.Add(ctx, tx, *roleChange); err != nil {
+					return err
+				}
+			}
 			_, err = tx.ExecContext(ctx, "UPDATE users SET name = ?, role = ?, last_seen_at = ? WHERE id = ?",
 				nullable(id.Name), string(id.Role), now, user.ID)
 			return err
@@ -84,6 +93,9 @@ func (u *users) upsert(ctx context.Context, id identity) (user User, err error) 
 	})
 	if err != nil {
 		return User{}, err
+	}
+	if roleChange != nil {
+		u.audit.Emit(*roleChange)
 	}
 	user.Name, user.Role = id.Name, id.Role
 	return user, nil

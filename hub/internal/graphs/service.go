@@ -1,6 +1,6 @@
 package graphs
 
-// The snapshot channel's operations: who may do what, transactions, audit. Requests and
+// The graph's operations: who may do what, transactions, audit. Requests and
 // answers are http.go's business; the one HTTP notion here is the answer an Idempotency-Key
 // keeps for a repeat.
 
@@ -44,17 +44,11 @@ func (s *Service) publish(ctx context.Context, who auth.Identity, snap any, key 
 	now := s.now()
 	at := store.Stamp(now)
 	var out reply
-	var created string
+	var record *store.AuditRecord
 	err := store.InTx(ctx, s.db, func(tx *sql.Tx) error {
-		if key.key != "" {
-			if err := sweepReplies(ctx, tx, store.Stamp(now.Add(-idempotencyTTL))); err != nil {
-				return err
-			}
-			r, found, err := findReply(ctx, tx, key)
-			if err != nil || found {
-				out = r
-				return err
-			}
+		if r, found, err := s.replayed(ctx, tx, key, now); err != nil || found {
+			out = r
+			return err
 		}
 		g := newGraph{id: newGraphID(), ownerID: who.User.ID, at: at, waits: nextWaits(nil, snap, 0)}
 		if who.Kind == auth.Bearer {
@@ -81,11 +75,11 @@ func (s *Service) publish(ctx context.Context, who auth.Identity, snap any, key 
 				return err
 			}
 		}
-		created = g.id
-		return nil
+		record = &store.AuditRecord{Event: "graph_published", Attrs: []any{"graph", g.id, "user", who.User.ID}}
+		return s.audit.Add(ctx, tx, *record)
 	})
-	if err == nil && created != "" {
-		s.log.Info("audit", "event", "graph_published", "graph", created, "user", who.User.ID)
+	if err == nil && record != nil {
+		s.audit.Emit(*record)
 	}
 	return out, err
 }
@@ -95,11 +89,18 @@ func (s *Service) remove(ctx context.Context, who auth.Identity, g graph) error 
 	if who.User.ID != g.meta.Owner.ID && !who.Admin() {
 		return ErrNoDelete
 	}
-	if err := deleteGraph(ctx, s.db, g.meta.ID); err != nil {
-		return err
+	record := store.AuditRecord{Event: "graph_deleted", Attrs: []any{"graph", g.meta.ID, "user", who.User.ID,
+		"owner", g.meta.Owner.ID, "admin", who.Admin()}}
+	err := store.InTx(ctx, s.db, func(tx *sql.Tx) error {
+		if err := deleteGraph(ctx, tx, g.meta.ID); err != nil {
+			return err
+		}
+		return s.audit.Add(ctx, tx, record)
+	})
+	if err == nil {
+		s.audit.Emit(record)
 	}
-	s.log.Info("audit", "event", "graph_deleted", "graph", g.meta.ID, "user", who.User.ID, "owner", g.meta.Owner.ID)
-	return nil
+	return err
 }
 
 func (s *Service) snapshot(ctx context.Context, g graph) (string, error) {

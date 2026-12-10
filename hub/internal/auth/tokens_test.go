@@ -246,6 +246,15 @@ func TestDeviceFlow(t *testing.T) {
 	if w := h.whoami(bearer(g.AccessToken), withCookies(session)); w.Kind != Anonymous {
 		t.Fatal("a revoked token with a session cookie is not anonymous")
 	}
+
+	// the approval, the token and its revocation are in the audit table, without the token
+	var events, details string
+	err := h.svc.users.db.QueryRow("SELECT group_concat(event, ' '), group_concat(details, ' ') FROM audit WHERE user_id = ?",
+		g.User.ID).Scan(&events, &details)
+	if err != nil || events != "sign_in device_approved token_issued token_revoked" ||
+		strings.Contains(details, g.RefreshToken) || strings.Contains(details, g.AccessToken) {
+		t.Fatalf("audit: %q %q %v", events, details, err)
+	}
 }
 
 func TestDeviceRevokeAccessToken(t *testing.T) {

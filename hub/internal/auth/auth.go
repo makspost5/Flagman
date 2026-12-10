@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/makspost5/Flagman/hub/internal/api"
+	"github.com/makspost5/Flagman/hub/internal/store"
 )
 
 // Config is what the sign-in needs from the hub settings.
@@ -83,6 +84,7 @@ func FromContext(ctx context.Context) Identity {
 type Service struct {
 	cfg         Config
 	log         *slog.Logger
+	auditLog    *store.Audit
 	now         func() time.Time
 	users       *users
 	oidc        *provider
@@ -152,7 +154,8 @@ func New(ctx context.Context, db *sql.DB, cfg Config) (*Service, error) {
 	if s.cfg.SessionTTL <= 0 {
 		s.cfg.SessionTTL = DefaultSessionTTL
 	}
-	s.users = &users{db: db, now: s.now}
+	s.auditLog = store.NewAudit(db, s.log, s.now)
+	s.users = &users{db: db, now: s.now, audit: s.auditLog}
 	s.tokens = &tokens{db: db, now: s.now}
 	s.Bearer = s.tokens.accessUser
 	s.codeRequests = newLimiter(maxCodeRequests, codeRequestSpan)
@@ -212,8 +215,15 @@ func (s *Service) cookieName(base string) string {
 	return base
 }
 
+// audit records an action in the audit log (store.Audit). Failed sign-ins go to stdout only:
+// anyone can cause them, and the table must not grow with them.
 func (s *Service) audit(event string, args ...any) {
-	s.log.Info("audit", append([]any{"event", event}, args...)...)
+	r := store.AuditRecord{Event: event, Attrs: args}
+	if event == "sign_in_failed" {
+		s.auditLog.Emit(r)
+		return
+	}
+	s.auditLog.Write(context.Background(), r)
 }
 
 // Middleware puts the request's identity into its context and refuses web requests that
