@@ -229,7 +229,8 @@ A restore takes the hub back to the moment of the backup, for everyone:
   removed ones too, and never pulls the entries the hub writes under numbers it already had.
   On each of them, delete `cursor.json` and `inbox.jsonl` in `~/.flagman/state/<graph id>/`
   (the id is the last part of the graph's link, `/g/<graph id>`; leave the other files, they
-  hold notes not sent yet). On the machine that publishes, then run
+  hold notes not sent yet and what sessions were already told). On the machine that
+  publishes, then run `fm hub publish TASK`, which reports the conflict, and
   `fm hub publish TASK --overwrite`.
 
 A backup made by an older hub is migrated when the hub starts. The hub refuses a backup made
