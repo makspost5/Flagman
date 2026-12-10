@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"log/slog"
@@ -171,14 +172,20 @@ func TestGraphPageInBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries := "/api/v1/graphs/" + g.ID + "/entries"
+	var hideLater int // the seq of the last entry above
 	for _, e := range []struct{ login, kind, body string }{
 		{"ivan", "comment", "Ivan's note " + xss("comment")},
 		{"maria", "comment", "hidden-text-marker"},
 		{"maria", "answer", "Take the first way. " + xss("answer")},
+		{"maria", "comment", "hidden-live-marker"}, // hidden while the page is open
 	} {
-		if code, out := as(e.login, "POST", entries, map[string]any{"kind": e.kind, "item": "A1", "body": e.body}); code != http.StatusCreated {
+		code, out := as(e.login, "POST", entries, map[string]any{"kind": e.kind, "item": "A1", "body": e.body})
+		if code != http.StatusCreated {
 			t.Fatalf("%s: %d %s", e.kind, code, out)
 		}
+		var got struct{ Seq int }
+		json.Unmarshal(out, &got)
+		hideLater = got.Seq
 	}
 	if code, out := as("maria", "POST", entries+"/2/hide", map[string]any{}); code != http.StatusOK {
 		t.Fatalf("hide: %d %s", code, out)
@@ -192,8 +199,9 @@ func TestGraphPageInBrowser(t *testing.T) {
 	rp.ErrorLog = log.New(io.Discard, "", 0) // the first stream is cut on purpose
 	var mu sync.Mutex
 	var hits []string
-	streamOpen := true // the next stream may stay open (once per run of the browser)
-	live := true       // the note that comes while the page is open: on the first run only
+	var changes sync.WaitGroup // the changes made while the page is open
+	streamOpen := true         // the next stream may stay open (once per run of the browser)
+	live := true               // the note that comes while the page is open: on the first run only
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/xss-hit" {
 			mu.Lock()
@@ -214,11 +222,17 @@ func TestGraphPageInBrowser(t *testing.T) {
 				return
 			}
 			if post {
+				changes.Add(1)
 				go func() {
+					defer changes.Done()
 					time.Sleep(500 * time.Millisecond)
 					// not as(): t.Fatal must not be called from this goroutine
 					if code, out, err := send("ivan", "POST", entries, map[string]any{"kind": "comment", "item": "A1", "body": "live-update-marker"}); err != nil || code != http.StatusCreated {
 						t.Errorf("live note: %d %s %v", code, out, err)
+					}
+					// a hide record for an entry the page already shows
+					if code, out, err := send("maria", "POST", fmt.Sprintf("%s/%d/hide", entries, hideLater), map[string]any{}); err != nil || code != http.StatusOK {
+						t.Errorf("live hide: %d %s %v", code, out, err)
 					}
 				}()
 			}
@@ -253,6 +267,7 @@ func TestGraphPageInBrowser(t *testing.T) {
 		return out.String(), errb.String()
 	}
 	html, stderr := runBrowser("--dump-dom")
+	changes.Wait()
 	// FLAGMAN_HUB_TEST_SCREENSHOT=file.png: a picture of the page too, to look at the design.
 	if shot := os.Getenv("FLAGMAN_HUB_TEST_SCREENSHOT"); shot != "" {
 		abs, _ := filepath.Abs(shot)
@@ -287,8 +302,10 @@ func TestGraphPageInBrowser(t *testing.T) {
 	if !regexp.MustCompile(`<g class="node st-wait-me[^"]*\banswered\b[^"]*" data-id="A1"`).MatchString(html) {
 		t.Error("node A1 is not marked answered")
 	}
-	if strings.Contains(html, "hidden-text-marker") {
-		t.Error("the page shows the text of a hidden entry")
+	for _, hidden := range []string{"hidden-text-marker", "hidden-live-marker"} {
+		if strings.Contains(html, hidden) {
+			t.Errorf("the page shows the text of a hidden entry: %s", hidden)
+		}
 	}
 	if n := strings.Count(html, `<g class="node `); n != 4 {
 		t.Errorf("%d nodes in the graph, want 4", n)

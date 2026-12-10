@@ -131,7 +131,7 @@
       Object.keys(attrs).forEach(function (k) {
         const v = attrs[k];
         if (v == null || v === false) return;
-        if (/^on/i.test(k) || k === "style" || k === "href" || k === "src") throw new Error("attribute " + k + " is not set this way");
+        if (/^on/i.test(k) || /^(style|href|src|xlink:href|formaction)$/i.test(k)) throw new Error("attribute " + k + " is not set this way");
         e.setAttribute(k, v === true ? "" : String(v));
       });
     }
@@ -578,10 +578,15 @@
       state.idem = state.idem || newKey();
       const body = { kind: kind, body: text };
       if (it) body.item = it.id;
-      call("POST", api("/entries"), body, { "Idempotency-Key": state.idem }).then(function (r) {
+      // When the answer comes: the selection or the language may have changed meanwhile, and
+      // the box was kept for it; now the card gets the box of what is on screen.
+      const settle = function () {
         state.busy = false; writerBusy = false;
-        if (lang !== langOf()) writeKey = null; // the language changed while it was sending
-        setTimeout(paintSelection, 0); // the item may have changed while the box was sending
+        if (lang !== langOf()) writeKey = null;
+        setTimeout(paintSelection, 0);
+      };
+      call("POST", api("/entries"), body, { "Idempotency-Key": state.idem }).then(function (r) {
+        settle();
         if (r.status === 201) {
           state.idem = null;
           if (ta.value === text) { ta.value = ""; draft(key, ""); }
@@ -596,7 +601,7 @@
         }
         check();
       }, function () {
-        state.busy = false; writerBusy = false;
+        settle();
         msg.classList.add("bad"); msg.textContent = tr.offline;
         check();
       });
@@ -1015,7 +1020,9 @@
     Object.keys(headers || {}).forEach(function (k) { opt.headers[k] = headers[k]; });
     if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
     return fetch(path, opt).then(function (r) {
-      return r.json().then(function (data) { return { status: r.status, data: data }; }, function () { return { status: r.status, data: null }; });
+      const ra = parseInt(r.headers.get("Retry-After"), 10) || 0;
+      return r.json().then(function (data) { return { status: r.status, data: data, retryAfter: ra }; },
+        function () { return { status: r.status, data: null, retryAfter: ra }; });
     });
   }
 
@@ -1053,44 +1060,61 @@
     queueRefresh();
   }
 
-  // The snapshot: one GET at a time, again while the stream announces a newer rev.
+  // How long to wait before trying again: Retry-After when the hub sent one, else the
+  // growing pause; with jitter, so the tabs of a team do not all come back at once.
+  function pause(r, delay) {
+    const base = r && r.retryAfter ? r.retryAfter * 1000 : delay;
+    return base * (0.8 + Math.random() * 0.4);
+  }
+  const retryable = function (r) { return r.status === 429 || r.status >= 500; };
+
+  // The snapshot: one GET at a time, retried with a growing pause while the hub is
+  // unreachable or busy (one chain only: while it waits, new calls do nothing), and again
+  // while the stream announces a newer rev.
   let wantRev = 0, pulling = false;
   function pullSnapshot() {
     if (pulling || gone) return;
     pulling = true;
-    const headers = snap ? { "If-None-Match": '"' + snap.rev + '"' } : {};
-    call("GET", api("/snapshot"), undefined, headers).then(function (r) {
-      pulling = false;
-      if (r.status === 200 && r.data) {
-        snap = r.data;
-        showError("");
-        render();
-      } else if (r.status === 429 || r.status >= 500) {
-        setTimeout(pullSnapshot, retryAfter(r)); return;
-      } else if (r.status !== 304) { failed(r); return; }
-      if (snap && snap.rev < wantRev) pullSnapshot();
-    }, function () { pulling = false; setTimeout(pullSnapshot, 3000); });
+    let delay = 3000;
+    const later = function (r) { setTimeout(attempt, pause(r, delay)); delay = Math.min(delay * 2, 60000); };
+    const attempt = function () {
+      if (gone) { pulling = false; return; }
+      const headers = snap ? { "If-None-Match": '"' + snap.rev + '"' } : {};
+      call("GET", api("/snapshot"), undefined, headers).then(function (r) {
+        if (retryable(r)) { later(r); return; }
+        pulling = false;
+        if (r.status === 200 && r.data) {
+          snap = r.data;
+          showError("");
+          render();
+        } else if (r.status !== 304) { failed(r); return; }
+        if (snap && snap.rev < wantRev) pullSnapshot();
+      }, function () { later(null); });
+    };
+    attempt();
   }
 
   // Entries over REST (after a reset, or while the hub refuses the stream): from the last
-  // one the page had when it started, page by page. The cursor is its own: entries that come
-  // over the stream meanwhile must not make it skip the ones between.
+  // one the page had when it started, page by page. The cursor is its own, retries included:
+  // entries that come over the stream meanwhile must not make it skip the ones between.
   let paging = false;
   function pullEntries() {
     if (paging || gone) return;
     paging = true;
-    let cursor = maxSeq;
+    let cursor = maxSeq, delay = 3000;
+    const later = function (r) { setTimeout(next, pause(r, delay)); delay = Math.min(delay * 2, 60000); };
     const next = function () {
+      if (gone) { paging = false; return; }
       call("GET", api("/entries?since=" + cursor + "&limit=500")).then(function (r) {
-        if (r.status === 429 || r.status >= 500) { paging = false; setTimeout(pullEntries, retryAfter(r)); return; }
+        if (retryable(r)) { later(r); return; }
         if (r.status !== 200 || !r.data) { paging = false; failed(r); return; }
+        delay = 3000;
         r.data.entries.forEach(function (e) { addEntry(e); if (e.seq > cursor) cursor = e.seq; });
         if (r.data.more && r.data.entries.length) next(); else paging = false;
-      }, function () { paging = false; setTimeout(pullEntries, 3000); });
+      }, function () { later(null); });
     };
     next();
   }
-  function retryAfter(r) { return r.status === 429 ? 30000 : 5000; }
 
   // The stream: graph metadata, snapshot revisions and entries as they happen. The browser
   // reconnects by itself after a network error, sending the last entry's seq; when the hub
@@ -1123,9 +1147,9 @@
       pullEntries();
       call("GET", api()).then(function (r) {
         if (r.status === 200) { meta = r.data; paintHeader(); } else if (r.status === 401 || r.status === 404) { failed(r); return; }
-        setTimeout(connect, retry);
+        setTimeout(connect, pause(null, retry));
         retry = Math.min(retry * 2, 60000);
-      }, function () { setTimeout(connect, retry); retry = Math.min(retry * 2, 60000); });
+      }, function () { setTimeout(connect, pause(null, retry)); retry = Math.min(retry * 2, 60000); });
     });
   }
 
