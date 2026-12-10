@@ -37,6 +37,12 @@ All notable changes to Flagman are listed here. The format follows
   owner and only on the current `base_rev` (`409 rev_conflict` otherwise; the same content is
   always accepted). Snapshots are checked against the allow-list in `docs/hub/fixtures/` and
   stored re-encoded; `wait_since` is kept per item; the last 200 snapshots are kept.
+- The graph's journal on the hub (#60): `GET` and `POST /api/v1/graphs/{id}/entries` (kinds by
+  channel, `Idempotency-Key`, paging with `since` and `limit`), hiding an entry by its author
+  or an admin on the web (a tombstone and a `hide` record; the text stays in the audit table
+  only), `GET /api/v1/graphs/{id}/export`, and deleting the graph with its journal. An audit
+  log of sign-ins, roles, tokens, publishing, hiding, exports and deletions, in the database
+  and on stdout.
 - Hub release pipeline (#71): a tag from `v2.0.0` on builds the binaries and a multi-arch
   image on `ghcr.io/makspost5/flagman-hub`, CycloneDX SBOMs, a vulnerability scan, cosign
   signatures, signed `SHA256SUMS` and an offline bundle that can be checked with openssl

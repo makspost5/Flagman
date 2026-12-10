@@ -1,6 +1,6 @@
 package graphs
 
-// HTTP handlers of the snapshot channel. A handler checks the request in the order of the
+// HTTP handlers of graphs and snapshots. A handler checks the request in the order of the
 // protocol ("Errors", order of checks), calls service.go, and writes the answer; fail turns
 // errors into protocol errors. Routes are listed in internal/server/routes.go.
 
@@ -72,6 +72,21 @@ func (s *Service) Delete(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// Export is GET /api/v1/graphs/{id}/export: the graph, its snapshot and journal in one document.
+func (s *Service) Export(w http.ResponseWriter, r *http.Request) {
+	who, g, ok := s.graphOf(w, r)
+	if !ok {
+		return
+	}
+	doc, err := s.export(r.Context(), who, g.meta.ID, s.base(r))
+	if err != nil {
+		s.fail(w, "export graph", err)
+		return
+	}
+	w.Header().Set("Content-Disposition", `attachment; filename="flagman-`+g.meta.ID+`.json"`)
+	api.JSON(w, http.StatusOK, doc)
 }
 
 // GetSnapshot is GET /api/v1/graphs/{id}/snapshot, with ETag and 304.
@@ -159,11 +174,17 @@ func (s *Service) graphOf(w http.ResponseWriter, r *http.Request) (auth.Identity
 // without its cause.
 func (s *Service) fail(w http.ResponseWriter, op string, err error) {
 	var conflict *RevConflict
+	var problem *Problem
 	switch {
-	case errors.Is(err, ErrNotFound):
+	case errors.Is(err, ErrNotFound), errors.Is(err, ErrNoEntry):
 		api.Error(w, http.StatusNotFound, "not_found", err.Error())
-	case errors.Is(err, ErrNotOwner), errors.Is(err, ErrNoDelete):
+	case errors.Is(err, ErrNotOwner), errors.Is(err, ErrNoDelete), errors.Is(err, ErrAgentNotOwner),
+		errors.Is(err, ErrWrongChannel), errors.Is(err, ErrNoHide):
 		api.Error(w, http.StatusForbidden, "forbidden", err.Error())
+	case errors.Is(err, ErrHideRecord):
+		api.Error(w, http.StatusBadRequest, "invalid", err.Error())
+	case errors.As(err, &problem):
+		writeProblem(w, problem)
 	case errors.Is(err, ErrKeyReused):
 		api.Error(w, http.StatusConflict, "idempotency_key_reused", err.Error())
 	case errors.As(err, &conflict):

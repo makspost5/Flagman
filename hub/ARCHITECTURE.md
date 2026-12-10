@@ -25,12 +25,16 @@ net/http server (cmd/flagman-hub)
 | `cmd/flagman-hub` | program | `main` only calls `run(ctx, args, getenv, ...)`. `run` reads the settings, opens the store, builds the services and serves until a signal, then stops gracefully. |
 | `internal/server` | server | `routes.go`: every route of the hub in one file. `server.go`: the middleware, plus the small handlers of its own (health, `/api/v1/info`, `/api/v1/me`, static files). |
 | `internal/auth` | feature | Who is calling: web sessions (OIDC, trusted proxy, emergency admin), fm's device flow and tokens, `Identity`. |
-| `internal/graphs` | feature | Graphs and their snapshots. |
+| `internal/graphs` | feature | Graphs: their snapshots, their journal of entries (`journal_*.go`), export and deletion. |
 | `internal/api` | base | The protocol's common ground: reading JSON bodies by the protocol's rules, and writing answers and errors. |
-| `internal/store` | base | Opening SQLite, migrations, `InTx` (`tx.go`), the time format (`time.go`). |
+| `internal/store` | base | Opening SQLite, migrations, `InTx` (`tx.go`), the time format (`time.go`), the audit log (`audit.go`). |
 | `internal/config` | base | Settings from the environment, checked at start. |
 
-Later features (`journal`, `events`) are new feature packages next to `graphs`.
+A later feature (`events`, the live stream) is a new feature package next to `graphs`. The
+journal is not one: an entry moves the graph's `last_seq` in the same transaction, refers to
+items of the current snapshot, and is deleted and exported with the graph. So it lives in
+`graphs`, in files of its own (`journal_http.go`, `journal_service.go`, `journal_store.go`,
+`journal_rules.go`) split the same way as the rest of the package.
 
 **Which package may import which.** On every `go test ./...`, `internal/archtest` checks
 the first three rules below for the non-test files under `internal/`. It also fails on a
@@ -77,7 +81,10 @@ has no package-level state: tests build as many hubs as they need.
 
 - `slog` writes JSON to stdout.
 - The request log has the method, the path (never the query), the status and the duration.
-- Audit records are `log.Info("audit", "event", ...)`, written after the transaction commits.
+- Audit records go through `store.Audit`: a row of the `audit` table and a `"msg":"audit"`
+  line on stdout. Inside a transaction, `Add` stores the record with the action, and `Emit`
+  writes the line after the commit. An action without a transaction of its own calls `Write`.
+  What must not reach a log (the text of a hidden entry) goes into `Private`: the table only.
 - Never log tokens, codes, cookies, passwords, request bodies or snapshot content. Ids are fine.
 
 ## Database

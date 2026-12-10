@@ -46,6 +46,10 @@ func TestRoutes(t *testing.T) {
 		{"DELETE", "/api/v1/graphs/abc", "DELETE /api/v1/graphs/{id}", "/internal/graphs.(*Service).Delete-fm"},
 		{"GET", "/api/v1/graphs/abc/snapshot", "GET /api/v1/graphs/{id}/snapshot", "/internal/graphs.(*Service).GetSnapshot-fm"},
 		{"PUT", "/api/v1/graphs/abc/snapshot", "PUT /api/v1/graphs/{id}/snapshot", "/internal/graphs.(*Service).PutSnapshot-fm"},
+		{"GET", "/api/v1/graphs/abc/export", "GET /api/v1/graphs/{id}/export", "/internal/graphs.(*Service).Export-fm"},
+		{"GET", "/api/v1/graphs/abc/entries?since=4", "GET /api/v1/graphs/{id}/entries", "/internal/graphs.(*Service).Entries-fm"},
+		{"POST", "/api/v1/graphs/abc/entries", "POST /api/v1/graphs/{id}/entries", "/internal/graphs.(*Service).AddEntry-fm"},
+		{"POST", "/api/v1/graphs/abc/entries/4/hide", "POST /api/v1/graphs/{id}/entries/{seq}/hide", "/internal/graphs.(*Service).Hide-fm"},
 		{"GET", "/index.html", "GET /", "handleStatic"},
 	} {
 		h, got := mux.Handler(httptest.NewRequest(c.method, c.path, nil))

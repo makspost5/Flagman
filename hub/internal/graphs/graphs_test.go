@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -42,6 +43,7 @@ type hub struct {
 	h      http.Handler
 	tokens map[string]auth.User // bearer token -> person
 	clock  time.Time
+	logs   *bytes.Buffer // what the hub wrote to stdout
 }
 
 // newHub runs the graph endpoints behind the real sign-in: people come through the trusted
@@ -53,11 +55,12 @@ func newHub(t *testing.T) *hub {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	h := &hub{t: t, st: st, tokens: map[string]auth.User{}, clock: time.Now()}
+	h := &hub{t: t, st: st, tokens: map[string]auth.User{}, clock: time.Now(), logs: &bytes.Buffer{}}
 	now := func() time.Time { return h.clock }
+	log := slog.New(slog.NewJSONHandler(h.logs, nil))
 	authn, err := auth.New(context.Background(), st.DB, auth.Config{
 		BaseURL: base, TrustedProxies: []netip.Prefix{netip.MustParsePrefix("192.0.2.1/32")},
-		Admins: []string{"alice"}, Now: now,
+		Admins: []string{"alice"}, Now: now, Log: log,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -68,12 +71,16 @@ func newHub(t *testing.T) *hub {
 	}
 	mux := http.NewServeMux()
 	// The same routes as internal/server/routes.go; the server's tests check that they are there.
-	svc := New(st.DB, Config{BaseURL: base, Now: now})
+	svc := New(st.DB, Config{BaseURL: base, Now: now, Log: log})
 	mux.HandleFunc("POST /api/v1/graphs", svc.Create)
 	mux.HandleFunc("GET /api/v1/graphs/{id}", svc.Get)
 	mux.HandleFunc("DELETE /api/v1/graphs/{id}", svc.Delete)
 	mux.HandleFunc("GET /api/v1/graphs/{id}/snapshot", svc.GetSnapshot)
 	mux.HandleFunc("PUT /api/v1/graphs/{id}/snapshot", svc.PutSnapshot)
+	mux.HandleFunc("GET /api/v1/graphs/{id}/export", svc.Export)
+	mux.HandleFunc("GET /api/v1/graphs/{id}/entries", svc.Entries)
+	mux.HandleFunc("POST /api/v1/graphs/{id}/entries", svc.AddEntry)
+	mux.HandleFunc("POST /api/v1/graphs/{id}/entries/{seq}/hide", svc.Hide)
 	h.h = authn.Middleware(mux)
 	return h
 }
@@ -540,7 +547,9 @@ func TestWaitSinceFixture(t *testing.T) {
 			Note      string           `json:"note"`
 			Put       []map[string]any `json:"put"`
 			Seq       int64            `json:"seq"`
+			Entry     map[string]any   `json:"entry"`
 			WaitSince map[string]int64 `json:"wait_since"`
+			Answered  []string         `json:"answered"`
 		} `json:"steps"`
 	}
 	readFixture(t, "wait-since.json", &f)
@@ -558,10 +567,8 @@ func TestWaitSinceFixture(t *testing.T) {
 	rev := int64(1)
 	for _, st := range f.Steps {
 		if st.Put == nil {
-			// a journal entry: the journal (#60) moves last_seq; here the test does
-			if _, err := h.st.DB.Exec("UPDATE graphs SET last_seq = ? WHERE id = ?", st.Seq, g.ID); err != nil {
-				t.Fatal(err)
-			}
+			h.writeEntry(g.ID, st.Entry, st.Seq, ivan)
+			h.checkAnswered(g.ID, st.Note, st.Answered, ivan)
 			continue
 		}
 		rec := h.call("PUT", "/api/v1/graphs/"+g.ID+"/snapshot", fmt.Sprintf(`{"base_rev":%d,"snapshot":%s}`, rev, snap(st.Put)), bearer(ivan))
@@ -579,6 +586,7 @@ func TestWaitSinceFixture(t *testing.T) {
 		if fmt.Sprint(s.WaitSince) != fmt.Sprint(st.WaitSince) {
 			t.Errorf("%s: GET wait_since %v, want %v", st.Note, s.WaitSince, st.WaitSince)
 		}
+		h.checkAnswered(g.ID, st.Note, st.Answered, ivan)
 	}
 }
 
