@@ -380,7 +380,9 @@ The hub records each export in its audit log.
 `Idempotency-Key` header: 1 to 64 characters from `A-Z a-z 0-9 - _`. A key belongs to the
 person, the method and the path. When the same person repeats a request with the same key
 within 7 days and the first one succeeded (`2xx`), the hub creates nothing and answers
-with the status and body of that first answer. A request that failed is not remembered: its
+with the status and body of that first answer. For `POST .../entries` the body is the entry
+as it is now: a tombstone once the entry was hidden (see [Hiding](#hiding)), so a hidden text
+is never sent again. A request that failed is not remembered: its
 repeat runs as a new request. The same key with a different body gets
 `409 idempotency_key_reused`.
 
@@ -594,7 +596,8 @@ that read past this entry learn about it:
 ```
 
 `reply_to` is the hidden entry's `seq`. `200` with this record. Hiding an entry that is
-already hidden returns `200` with the first `hide` record and changes nothing. A `hide`
+already hidden returns `200` with the first `hide` record and changes nothing. A repeat of
+the `POST` that wrote the entry, with the same `Idempotency-Key`, returns the tombstone. A `hide`
 record cannot be hidden (`400 invalid`). A client that has the hidden entry's text stored
 must drop it when it reads the `hide` record.
 

@@ -70,7 +70,7 @@ func setOwnerSynced(ctx context.Context, q store.Queryer, id, at string) error {
 	return err
 }
 
-// deleteGraph removes the graph; its snapshots go with it (ON DELETE CASCADE).
+// deleteGraph removes the graph; its snapshots and its journal go with it (ON DELETE CASCADE).
 func deleteGraph(ctx context.Context, q store.Queryer, id string) error {
 	_, err := q.ExecContext(ctx, "DELETE FROM graphs WHERE id = ?", id)
 	return err
