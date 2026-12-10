@@ -161,6 +161,10 @@ func handleStatic(web fs.FS) http.HandlerFunc {
 			api.Error(w, http.StatusNotFound, "not_found", "no such endpoint")
 			return
 		}
+		if r.URL.Path == "/"+graphPage {
+			http.NotFound(w, r) // only at /g/{id}, behind the sign-in
+			return
+		}
 		static.ServeHTTP(w, r)
 	}
 }

@@ -294,6 +294,9 @@ func TestGraphPage(t *testing.T) {
 		t.Fatalf("anonymous: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 
+	if rec := signedIn("/graph.html"); rec.Code != http.StatusNotFound {
+		t.Errorf("/graph.html is served outside /g/{id}: %d", rec.Code)
+	}
 	for _, path := range []string{"/g/K7Q2", "/g/a-b", "/g/" + strings.Repeat("a", 65), "/g/abc/x"} {
 		if rec := signedIn(path); rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "graph page") {
 			t.Errorf("%s: %d %q", path, rec.Code, rec.Body)

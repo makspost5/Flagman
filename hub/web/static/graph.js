@@ -166,6 +166,9 @@
     get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
     set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) { } }
   };
+  // Tables keyed by ids from the graph: ids are any text, "__proto__" and "constructor" included.
+  const dict = function () { return Object.create(null); };
+  const own = function (o, k) { return o != null && Object.prototype.hasOwnProperty.call(o, k); };
   const oneOf = function (v, allowed) { return allowed.indexOf(v) >= 0 ? v : null; };
   function trunc(x, n) { x = String(x == null ? "" : x); return x.length > n ? x.slice(0, n - 1) + "…" : x; }
   function minutesSince(iso) {
@@ -201,8 +204,8 @@
   let me = null, meta = null, snap = null, gone = false;
   const entries = new Map(); // seq -> entry, hide records included
   let maxSeq = 0;
-  let G = null, STAGES = [], LAST = -1, byId = {}, sessById = {}, groupIdx = {}, dependents = {}, counts = {};
-  let depth = {}, cols = [], answeredBy = {};
+  let G = null, STAGES = [], LAST = -1, byId = dict(), sessById = dict(), groupIdx = dict(), dependents = dict(), counts = dict();
+  let depth = dict(), cols = [], answeredBy = dict();
 
   function langOf() {
     const l = view.lang || (G && G.lang);
@@ -256,22 +259,27 @@
   function buildModel() {
     G.items = G.items || [];
     STAGES = G.stages || []; LAST = STAGES.length - 1;
-    byId = {}; G.items.forEach(function (it, i) { it.idx = i; byId[it.id] = it; });
-    sessById = {}; (G.sessions || []).forEach(function (x) { sessById[x.id] = x; });
-    groupIdx = {}; (G.groups || []).forEach(function (g, i) { groupIdx[g.id] = i; });
+    byId = dict(); G.items.forEach(function (it, i) { it.idx = i; byId[it.id] = it; });
+    sessById = dict(); (G.sessions || []).forEach(function (x) { sessById[x.id] = x; });
+    groupIdx = dict(); (G.groups || []).forEach(function (g, i) { groupIdx[g.id] = i; });
     G.items.forEach(function (it) { it.state = stateOf(it); });
     (G.sessions || []).forEach(function (x) { x.state = sessionStateOf(x); });
-    dependents = {}; G.items.forEach(function (it) { (it.deps || []).forEach(function (d) { (dependents[d.id] = dependents[d.id] || []).push({ id: it.id, dep: d }); }); });
-    counts = {}; ORDER.forEach(function (x) { counts[x] = 0; }); G.items.forEach(function (it) { counts[it.state]++; });
-    depth = {};
+    dependents = dict(); G.items.forEach(function (it) { (it.deps || []).forEach(function (d) { (dependents[d.id] = dependents[d.id] || []).push({ id: it.id, dep: d }); }); });
+    counts = dict(); ORDER.forEach(function (x) { counts[x] = 0; }); G.items.forEach(function (it) { counts[it.state]++; });
+    depth = dict();
     const depthOf = function (id, seen) {
       if (depth[id] != null) return depth[id];
-      seen = seen || {}; if (seen[id]) return 0; seen[id] = true;
+      seen = seen || dict(); if (seen[id]) return 0; seen[id] = true;
       const ds = (byId[id].deps || []).filter(function (d) { return byId[d.id]; });
       depth[id] = ds.length ? 1 + Math.max.apply(null, ds.map(function (d) { return depthOf(d.id, seen); })) : 0;
       return depth[id];
     };
     G.items.forEach(function (it) { depthOf(it.id); });
+    // The hub does not refuse dependency cycles: a cycle can leave a layer empty, so the layers
+    // are renumbered without gaps (an arrow of a cycle then runs backwards).
+    const used = Object.keys(depth).map(function (id) { return depth[id]; })
+      .filter(function (d, i, a) { return a.indexOf(d) === i; }).sort(function (a, b) { return a - b; });
+    Object.keys(depth).forEach(function (id) { depth[id] = used.indexOf(depth[id]); });
     cols = [];
     G.items.forEach(function (it) { (cols[depth[it.id]] = cols[depth[it.id]] || []).push(it); });
     markAnswered();
@@ -280,7 +288,7 @@
   // An entry answers the current question of item X when it is a visible web answer to X
   // newer than wait_since[X] (protocol "Answers and wait-me").
   function markAnswered() {
-    answeredBy = {};
+    answeredBy = dict();
     const since = (snap && snap.wait_since) || {};
     entries.forEach(function (e) {
       if (e.kind === "answer" && !e.hidden && e.via === "web" && e.item != null && since[e.item] != null && e.seq > since[e.item]) {
@@ -400,7 +408,7 @@
   function paintSessions() {
     const rows = [];
     (G.sessions || []).forEach(function (x) {
-      rows.push(h("b", null, x.name), stateMark(x.state, tr.state[x.state] || x.state),
+      rows.push(h("b", null, x.name), stateMark(x.state, tr.state[x.state]),
         h("span", { class: "muted" }, x.note || "", x.queue && x.queue.length ? [x.note ? " · " : "", tr.queue + " ", refs(x.queue, " → ")] : ""));
     });
     const loose = G.items.filter(function (it) { return !it.session && it.state !== "done"; }).map(function (it) { return it.id; });
@@ -414,11 +422,14 @@
   function paintChanges() {
     const rows = (Array.isArray(G.history) ? G.history : []).filter(function (x) { return x && typeof x.msg === "string"; });
     $("changes").hidden = !rows.length;
+    const now = new Date(), pad = function (n) { return (n < 10 ? "0" : "") + n; };
+    const todayKey = now.getFullYear() + "-" + pad(now.getMonth() + 1) + "-" + pad(now.getDate());
     fill($("changeList"), rows.slice(-CHANGES_SHOWN).reverse().map(function (x) {
       const mm = /^(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d)/.exec(x.at || "");
+      const day = mm && mm[1] === todayKey ? "" : mm ? mm[1].slice(5) + " " : "";
       const words = x.msg.split(" ");
-      const msg = words.length > 1 && byId[words[1]] ? [words[0], " ", ref(words[1]), " ", words.slice(2).join(" ")] : x.msg;
-      return h("li", null, h("span", { class: "when" }, mm ? mm[1].slice(5) + " " + mm[2] : ""), msg,
+      const msg = words.length > 1 && own(byId, words[1]) ? [words[0], " ", ref(words[1]), " ", words.slice(2).join(" ")] : x.msg;
+      return h("li", null, h("span", { class: "when" }, mm ? day + mm[2] : ""), msg,
         x.rev != null ? h("span", { class: "muted" }, " rev " + x.rev) : null);
     }));
   }
@@ -448,10 +459,10 @@
   const detail = $("detail");
   const cardInfo = h("div"), cardNotes = h("div"), cardWrite = h("div");
   detail.append(cardInfo, cardNotes, cardWrite);
-  let writeKey = null;
+  let writeKey = null, writerBusy = false;
 
   function paintSelection() {
-    const it = view.sel ? byId[view.sel] : null;
+    const it = view.sel && own(byId, view.sel) ? byId[view.sel] : null;
     if (view.sel && G && !it) { view.sel = null; setHash(null); }
     highlight(view.sel);
     document.querySelectorAll(".row").forEach(function (r) { r.classList.toggle("sel", r.dataset.go === view.sel); });
@@ -459,7 +470,8 @@
     fill(cardInfo, it ? itemInfo(it) : [h("h3", null, tr.graphNotes), h("p", { class: "muted" }, tr.pick)]);
     fill(cardNotes, it ? h("h4", null, tr.notes) : null, notesList(it ? it.id : null));
     const key = (it ? it.id : "") + (it && it.state === "wait-me" ? ":ask" : "");
-    if (key !== writeKey) { writeKey = key; fill(cardWrite, writer(it)); }
+    // a box that is sending stays until its answer comes, so the answer lands where it was sent
+    if (key !== writeKey && !writerBusy) { writeKey = key; fill(cardWrite, writer(it)); }
   }
 
   function itemInfo(it) {
@@ -509,14 +521,14 @@
     const mine = [];
     entries.forEach(function (e) {
       if (e.kind === "hide") return;
-      const own = id == null ? (e.item == null || !byId[e.item]) : e.item === id;
-      if (own) mine.push(e);
+      const mineToo = id == null ? (e.item == null || !own(byId, e.item)) : e.item === id;
+      if (mineToo) mine.push(e);
     });
     mine.sort(function (a, b) { return a.seq - b.seq; });
     if (!mine.length) return h("p", { class: "muted" }, tr.noNotes);
     return h("ol", { class: "journal" }, mine.map(function (e) {
       const head = [h("b", null, person(e.author)), " · ",
-        h("span", { class: "kind k-" + e.kind }, tr.kind[e.kind] || e.kind), " · ",
+        h("span", { class: "kind k-" + e.kind }, own(tr.kind, e.kind) ? tr.kind[e.kind] : e.kind), " · ",
         h("span", { title: e.created_at }, clock(e.created_at))];
       if (e.via === "agent") head.push(" · " + tr.viaAgent);
       if (id == null && e.item != null) head.push(" · " + tr.aboutItem(e.item));
@@ -546,7 +558,7 @@
     const answer = asks ? h("button", { type: "button", class: "primary", "data-kind": "answer" }, tr.answerBtn) : null;
     const comment = h("button", { type: "button", class: asks ? null : "primary", "data-kind": "comment" }, tr.commentBtn);
     const msg = h("span", { class: "msg", role: "status" });
-    const state = { busy: false, idem: null };
+    const state = { busy: false, idem: null, kind: null }, lang = langOf();
     const check = function () {
       const n = new TextEncoder().encode(ta.value).length, empty = !ta.value.trim();
       msg.classList.toggle("bad", n > BODY_MAX);
@@ -558,14 +570,18 @@
     ta.addEventListener("input", function () { draft(key, ta.value); state.idem = null; msg.classList.remove("bad"); msg.textContent = ""; check(); });
     const send = function (kind) {
       const text = ta.value;
-      state.busy = true; check();
+      state.busy = true; writerBusy = true; check();
       msg.classList.remove("bad"); msg.textContent = tr.sending;
       // the same key while the text is the same: a retry after a lost answer adds nothing twice
+      if (state.kind !== kind) state.idem = null;
+      state.kind = kind;
       state.idem = state.idem || newKey();
       const body = { kind: kind, body: text };
       if (it) body.item = it.id;
       call("POST", api("/entries"), body, { "Idempotency-Key": state.idem }).then(function (r) {
-        state.busy = false;
+        state.busy = false; writerBusy = false;
+        if (lang !== langOf()) writeKey = null; // the language changed while it was sending
+        setTimeout(paintSelection, 0); // the item may have changed while the box was sending
         if (r.status === 201) {
           state.idem = null;
           if (ta.value === text) { ta.value = ""; draft(key, ""); }
@@ -580,7 +596,7 @@
         }
         check();
       }, function () {
-        state.busy = false;
+        state.busy = false; writerBusy = false;
         msg.classList.add("bad"); msg.textContent = tr.offline;
         check();
       });
@@ -653,7 +669,7 @@
     const xy = function (u, v) { return TB ? v + "," + u : u + "," + v; };
     // Each layer holds nodes plus one narrow lane per arrow that skips that layer.
     const L = cols.map(function (c) { return c.map(function (it) { return { id: it.id, it: it }; }); });
-    const up = {}, dn = {}, chain = {};
+    const up = dict(), dn = dict(), chain = dict();
     const linkUp = function (a, b) { (dn[a] = dn[a] || []).push(b); (up[b] = up[b] || []).push(a); };
     G.items.forEach(function (it) {
       (it.deps || []).forEach(function (d) {
@@ -674,7 +690,7 @@
     };
     const spanOf = function (layer) { return layer.reduce(function (acc, x) { return acc + sizeOf(x); }, 0) + NG * Math.max(0, layer.length - 1); };
     const maxSpan = Math.max.apply(null, L.map(spanOf));
-    const pos = {}, center = {};
+    const pos = dict(), center = dict();
     const place = function (layer) {
       let c = PV + (maxSpan - spanOf(layer)) / 2;
       layer.forEach(function (x) { const sz = sizeOf(x); pos[x.id] = { v: c, cr: sz }; center[x.id] = c + sz / 2; c += sz + NG; });
@@ -700,7 +716,7 @@
       if (g + 1 < L.length) layer.forEach(function (x) { (dn[x.id] || []).forEach(function (y) { ps.push([x.id, y]); }); });
       return ps;
     });
-    const at = {};
+    const at = dict();
     const index = function (layer) { layer.forEach(function (x, i) { at[x.id] = i; }); };
     const gapCross = function (g) {
       const ps = pairs[g]; let n = 0;
@@ -751,7 +767,7 @@
     }
     bestOrder.forEach(function (layer, l) { L[l] = layer; });
 
-    const edges = [], inc = {}, out = {};
+    const edges = [], inc = dict(), out = dict();
     G.items.forEach(function (it) {
       (it.deps || []).forEach(function (d) {
         if (!byId[d.id]) return;
@@ -841,7 +857,7 @@
       const p = pos[it.id], w = TB ? p.cr : FL, ht = TB ? FL : p.cr, cf = conflictsOf(it.id).length;
       const g = s("g", { class: "node st-" + it.state, "data-id": it.id, transform: "translate(" + xy(p.u, p.v) + ")" },
         s("title", { class: "ntip" }),
-        s("rect", { class: "box", width: w, height: ht, rx: 6 }), s("rect", { class: "tint", width: w, height: ht, rx: 6 }),
+        s("rect", { class: "box", width: w, height: ht, rx: 8 }), s("rect", { class: "tint", width: w, height: ht, rx: 8 }),
         s("text", { class: "nid", x: 10, y: 16 }, it.id, cf ? s("tspan", { class: "cfmark", dx: 5 }, "⚠" + (cf > 1 ? cf : "")) : null),
         s("text", { class: "nmeta", x: w - 8, y: 15, "text-anchor": "end" }, [it.group, it.session].filter(Boolean).join(" · ")),
         s("text", { class: "ntitle", x: 10, y: 31 }, trunc(it.title, TB ? 23 : 25)));
@@ -860,7 +876,8 @@
   // The state label of each node: it changes with entries (answered) without a new layout.
   function paintNodeStates() {
     box.querySelectorAll(".node").forEach(function (n) {
-      const it = byId[n.dataset.id]; if (!it) return;
+      if (!own(byId, n.dataset.id)) return;
+      const it = byId[n.dataset.id];
       n.classList.toggle("answered", !!it.answered);
       n.querySelector(".nstate").textContent = stateLabel(it);
       n.querySelector(".ntip").textContent = it.id + " · " + it.title + " — " + stateLabel(it);
@@ -920,7 +937,7 @@
     try { history.replaceState(null, "", id ? "#" + encodeURIComponent(id) : location.pathname + location.search); } catch (e) { }
   }
   function select(id) {
-    if (!byId[id]) return;
+    if (!own(byId, id)) return;
     view.sel = id;
     setHash(id);
     paintSelection();
@@ -932,7 +949,7 @@
   }
   // The links of one item stay bright and its conflict lines show; everything else is dimmed.
   function highlight(id) {
-    const it = id ? byId[id] : null, near = {};
+    const it = id && own(byId, id) ? byId[id] : null, near = dict();
     if (it) {
       near[id] = true;
       (it.deps || []).forEach(function (d) { near[d.id] = true; });
@@ -985,7 +1002,7 @@
     b.addEventListener("click", function () {
       view.lang = b.dataset.lang;
       store.set("fm-lang", view.lang);
-      writeKey = null; // the writing box has words in it too; its text is kept as a draft
+      if (!writerBusy) writeKey = null; // the writing box has words in it too; its text is kept as a draft
       if (G) render(); else { applyStatic(); paintHeader(); }
     });
   });
@@ -1048,25 +1065,32 @@
         snap = r.data;
         showError("");
         render();
+      } else if (r.status === 429 || r.status >= 500) {
+        setTimeout(pullSnapshot, retryAfter(r)); return;
       } else if (r.status !== 304) { failed(r); return; }
       if (snap && snap.rev < wantRev) pullSnapshot();
     }, function () { pulling = false; setTimeout(pullSnapshot, 3000); });
   }
 
-  // Entries over REST, after a reset: from the last one the page has, page by page.
+  // Entries over REST (after a reset, or while the hub refuses the stream): from the last
+  // one the page had when it started, page by page. The cursor is its own: entries that come
+  // over the stream meanwhile must not make it skip the ones between.
   let paging = false;
   function pullEntries() {
     if (paging || gone) return;
     paging = true;
+    let cursor = maxSeq;
     const next = function () {
-      call("GET", api("/entries?since=" + maxSeq + "&limit=500")).then(function (r) {
+      call("GET", api("/entries?since=" + cursor + "&limit=500")).then(function (r) {
+        if (r.status === 429 || r.status >= 500) { paging = false; setTimeout(pullEntries, retryAfter(r)); return; }
         if (r.status !== 200 || !r.data) { paging = false; failed(r); return; }
-        r.data.entries.forEach(addEntry);
+        r.data.entries.forEach(function (e) { addEntry(e); if (e.seq > cursor) cursor = e.seq; });
         if (r.data.more && r.data.entries.length) next(); else paging = false;
       }, function () { paging = false; setTimeout(pullEntries, 3000); });
     };
     next();
   }
+  function retryAfter(r) { return r.status === 429 ? 30000 : 5000; }
 
   // The stream: graph metadata, snapshot revisions and entries as they happen. The browser
   // reconnects by itself after a network error, sending the last entry's seq; when the hub
@@ -1094,6 +1118,9 @@
       $("conn").hidden = false;
       if (es.readyState !== EventSource.CLOSED) return;
       stream = null;
+      // refused (too many streams, the hub restarting): the page still loads what it can
+      pullSnapshot();
+      pullEntries();
       call("GET", api()).then(function (r) {
         if (r.status === 200) { meta = r.data; paintHeader(); } else if (r.status === 401 || r.status === 404) { failed(r); return; }
         setTimeout(connect, retry);
@@ -1114,6 +1141,7 @@
     if (r.status === 401) { signIn(); return; }
     if (r.status === 200) { me = r.data; paintHeader(); }
     try { sessionStorage.removeItem("fm-signin"); } catch (e) { }
+    pullSnapshot();
     connect();
-  }, function () { connect(); });
+  }, function () { pullSnapshot(); connect(); });
 })();

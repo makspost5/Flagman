@@ -60,7 +60,9 @@ var forbiddenInScripts = []struct {
 	re   *regexp.Regexp
 	what string
 }{
-	{regexp.MustCompile(`\.(?:inner|outer)HTML\b`), "innerHTML or outerHTML"},
+	{regexp.MustCompile(`\b(?:inner|outer)HTML\b`), "innerHTML or outerHTML"},
+	{regexp.MustCompile(`\b(?:set|parse)HTMLUnsafe\b`), "setHTMLUnsafe or parseHTMLUnsafe"},
+	{regexp.MustCompile(`(?i)setAttribute(?:NS)?\s*\([^,]*["'` + "`" + `](?:on[a-z]*|href|src|style|xlink:href)["'` + "`" + `]`), "setAttribute of a handler, a URL or a style"},
 	{regexp.MustCompile(`\binsertAdjacentHTML\b`), "insertAdjacentHTML"},
 	{regexp.MustCompile(`\bcreateContextualFragment\b`), "createContextualFragment"},
 	{regexp.MustCompile(`\bDOMParser\b`), "DOMParser"},
@@ -90,11 +92,8 @@ func TestScriptsBuildNoMarkup(t *testing.T) {
 		}
 		for i, line := range strings.Split(string(body), "\n") {
 			code := line
-			if c := strings.Index(code, "// "); c >= 0 && !strings.Contains(code[:c], `"`) {
-				code = code[:c] // a comment may name what the code must not use
-			}
 			if strings.HasPrefix(strings.TrimSpace(code), "//") {
-				continue
+				continue // a comment line may name what the code must not use
 			}
 			for _, f := range forbiddenInScripts {
 				if f.re.MatchString(code) {

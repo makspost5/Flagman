@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log"
 	"log/slog"
 	"net"
 	"net/http"
@@ -106,8 +107,7 @@ func TestGraphPageInBrowser(t *testing.T) {
 	hub := "http://" + hubAddr
 
 	// as(login) sends a request to the hub as that person, from the hub's own pages.
-	as := func(login, method, path string, body any) (int, []byte) {
-		t.Helper()
+	send := func(login, method, path string, body any) (int, []byte, error) {
 		var rd io.Reader
 		if body != nil {
 			b, _ := json.Marshal(body)
@@ -122,11 +122,19 @@ func TestGraphPageInBrowser(t *testing.T) {
 		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
-			t.Fatal(err)
+			return 0, nil, err
 		}
 		defer resp.Body.Close()
 		out, _ := io.ReadAll(resp.Body)
-		return resp.StatusCode, out
+		return resp.StatusCode, out, nil
+	}
+	as := func(login, method, path string, body any) (int, []byte) {
+		t.Helper()
+		code, out, err := send(login, method, path, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return code, out
 	}
 
 	// Ivan publishes a graph with markup in every text a person writes, ids included.
@@ -140,9 +148,16 @@ func TestGraphPageInBrowser(t *testing.T) {
 		"items": []any{
 			map[string]any{"id": "A1", "title": "First " + xss("title"), "group": "G", "session": "S1", "stage": 0, "status": "wait-me",
 				"wait": "Which way? " + xss("wait"), "summary": xss("summary"), "details": []any{xss("details")},
+				// with this, every item is in a cycle: no item has the depth 0 the layout starts from
+				"deps":  []any{map[string]any{"id": odd, "kind": "part"}},
 				"links": []any{map[string]any{"label": xss("link"), "href": "https://git.example.com/pr/1"}}},
 			map[string]any{"id": odd, "title": "Second", "stage": -1, "status": "todo",
 				"deps": []any{map[string]any{"id": "A1", "note": xss("dep")}}},
+			// another cycle, which the hub accepts too, and ids that are names of Object's own properties
+			map[string]any{"id": "constructor", "title": "Cycle one", "stage": -1, "status": "todo",
+				"deps": []any{map[string]any{"id": "__proto__"}}},
+			map[string]any{"id": "__proto__", "title": "Cycle two", "stage": -1, "status": "todo",
+				"deps": []any{map[string]any{"id": "constructor"}}},
 		},
 		"conflicts": []any{map[string]any{"a": "A1", "b": odd, "why": xss("why")}},
 		"history":   []any{map[string]any{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add " + xss("history")}},
@@ -158,11 +173,15 @@ func TestGraphPageInBrowser(t *testing.T) {
 	entries := "/api/v1/graphs/" + g.ID + "/entries"
 	for _, e := range []struct{ login, kind, body string }{
 		{"ivan", "comment", "Ivan's note " + xss("comment")},
+		{"maria", "comment", "hidden-text-marker"},
 		{"maria", "answer", "Take the first way. " + xss("answer")},
 	} {
 		if code, out := as(e.login, "POST", entries, map[string]any{"kind": e.kind, "item": "A1", "body": e.body}); code != http.StatusCreated {
 			t.Fatalf("%s: %d %s", e.kind, code, out)
 		}
+	}
+	if code, out := as("maria", "POST", entries+"/2/hide", map[string]any{}); code != http.StatusOK {
+		t.Fatalf("hide: %d %s", code, out)
 	}
 
 	// The proxy: user headers on every request, /xss-hit counted, and once the page has
@@ -170,6 +189,7 @@ func TestGraphPageInBrowser(t *testing.T) {
 	target, _ := url.Parse(hub)
 	rp := httputil.NewSingleHostReverseProxy(target)
 	rp.FlushInterval = -1
+	rp.ErrorLog = log.New(io.Discard, "", 0) // the first stream is cut on purpose
 	var mu sync.Mutex
 	var hits []string
 	streamOpen := true // the next stream may stay open (once per run of the browser)
@@ -196,7 +216,10 @@ func TestGraphPageInBrowser(t *testing.T) {
 			if post {
 				go func() {
 					time.Sleep(500 * time.Millisecond)
-					as("ivan", "POST", entries, map[string]any{"kind": "comment", "item": "A1", "body": "live-update-marker"})
+					// not as(): t.Fatal must not be called from this goroutine
+					if code, out, err := send("ivan", "POST", entries, map[string]any{"kind": "comment", "item": "A1", "body": "live-update-marker"}); err != nil || code != http.StatusCreated {
+						t.Errorf("live note: %d %s %v", code, out, err)
+					}
 				}()
 			}
 			sctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
@@ -254,6 +277,8 @@ func TestGraphPageInBrowser(t *testing.T) {
 		"First &lt;img src=/xss-hit?title",
 		"live-update-marker", // came over the stream after the page loaded
 		"@ivan",
+		"This entry was hidden.",
+		"Cycle one",
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("the page lacks %q", want)
@@ -262,8 +287,11 @@ func TestGraphPageInBrowser(t *testing.T) {
 	if !regexp.MustCompile(`<g class="node st-wait-me[^"]*\banswered\b[^"]*" data-id="A1"`).MatchString(html) {
 		t.Error("node A1 is not marked answered")
 	}
-	if n := strings.Count(html, `<g class="node `); n != 2 {
-		t.Errorf("%d nodes in the graph, want 2", n)
+	if strings.Contains(html, "hidden-text-marker") {
+		t.Error("the page shows the text of a hidden entry")
+	}
+	if n := strings.Count(html, `<g class="node `); n != 4 {
+		t.Errorf("%d nodes in the graph, want 4", n)
 	}
 	if t.Failed() {
 		t.Logf("page:\n%s\nbrowser:\n%s", html, stderr)

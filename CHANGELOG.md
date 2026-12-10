@@ -53,8 +53,8 @@ All notable changes to Flagman are listed here. The format follows
   does, the owner, the tracker link, when the graph last changed, and a warning when the
   owner's `fm` has not synced for 30 minutes. An item's card has its status, stages, question,
   summary and its notes in time order; a teammate answers a `wait-me` question or comments
-  there, and the item shows "answered, waiting for the agent" until the owner's next
-  snapshot. The page follows the live stream. It builds every element in its script and puts
+  there, and the item shows "answered, waiting for the agent" while it waits on the same
+  question. The page follows the live stream. It builds every element in its script and puts
   people's text in as text; a test opens a graph full of markup in a real browser and checks
   that none of it runs.
 - Hub release pipeline (#71): a tag from `v2.0.0` on builds the binaries and a multi-arch
