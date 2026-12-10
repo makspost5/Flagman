@@ -1,0 +1,153 @@
+name: e2e
+
+# fm against a real hub: tests/test_hub_e2e.py starts flagman-hub with the Keycloak test
+# realm and runs fm through sign-in, publish, a snapshot conflict, a confirmed note and an
+# answer from the web. Runs when either half changes.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "hub/**"
+      - "plugin/scripts/**"
+      - "docs/hub/fixtures/**"
+      - "tests/test_hub_e2e.py"
+      - "tests/helpers.py"
+      - ".github/workflows/e2e.yml"
+  pull_request:
+    paths:
+      - "hub/**"
+      - "plugin/scripts/**"
+      - "docs/hub/fixtures/**"
+      - "tests/test_hub_e2e.py"
+      - "tests/helpers.py"
+      - ".github/workflows/e2e.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  linux:
+    name: fm and the hub on Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: hub/go.mod
+          cache-dependency-path: hub/go.sum
+
+      # the oldest Python fm supports
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.9"
+
+      - name: Build the hub
+        working-directory: hub
+        env:
+          CGO_ENABLED: "0"
+        run: go build -trimpath -ldflags "-X main.version=e2e" -o flagman-hub ./cmd/flagman-hub
+
+      - name: Start Keycloak
+        run: |
+          docker run -d --name keycloak -p 127.0.0.1:8180:8080 \
+            -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
+            -v "$PWD/hub/testdata/keycloak:/opt/keycloak/data/import:ro" \
+            quay.io/keycloak/keycloak:26.4@sha256:9409c59bdfb65dbffa20b11e6f18b8abb9281d480c7ca402f51ed3d5977e6007 start-dev --import-realm
+          for i in $(seq 90); do
+            curl -fsS http://127.0.0.1:8180/realms/flagman-test/.well-known/openid-configuration >/dev/null 2>&1 && exit 0
+            sleep 2
+          done
+          docker logs keycloak
+          exit 1
+
+      - name: End-to-end
+        env:
+          FLAGMAN_E2E_HUB: ${{ github.workspace }}/hub/flagman-hub
+          FLAGMAN_E2E_KEYCLOAK: http://127.0.0.1:8180
+        # The test skips without the variables; make sure it really ran and passed.
+        run: |
+          set -o pipefail
+          python -m unittest -v tests.test_hub_e2e 2>&1 | tee e2e.log
+          grep -q -- '^test_scenario .* \.\.\. ok$' e2e.log
+
+  # GitHub's Windows runners run no Linux containers and no WSL 2, so the hub runs as a
+  # Windows binary here and Keycloak from its release archive: what this job proves is fm
+  # on Windows (DPAPI credentials, the detached background sync, the prompt hook).
+  windows:
+    name: fm and the hub on Windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      KEYCLOAK_VERSION: 26.4.7
+      KEYCLOAK_SHA256: dd9834c023460be856f731423d86228c23b5d002194a2064642bec0cc6573eaa
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: hub/go.mod
+          cache-dependency-path: hub/go.sum
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Build the hub
+        working-directory: hub
+        env:
+          CGO_ENABLED: "0"
+        run: go build -trimpath -ldflags "-X main.version=e2e" -o flagman-hub.exe ./cmd/flagman-hub
+
+      - name: Get Keycloak
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o keycloak.zip \
+            "https://github.com/keycloak/keycloak/releases/download/$KEYCLOAK_VERSION/keycloak-$KEYCLOAK_VERSION.zip"
+          echo "$KEYCLOAK_SHA256  keycloak.zip" | sha256sum -c -
+          unzip -q keycloak.zip
+          mkdir -p "keycloak-$KEYCLOAK_VERSION/data/import"
+          cp "$GITHUB_WORKSPACE/hub/testdata/keycloak/flagman-test-realm.json" "keycloak-$KEYCLOAK_VERSION/data/import/"
+
+      # Keycloak runs in the same step as the test: a process a step leaves behind is not
+      # something to rely on.
+      - name: End-to-end
+        env:
+          FLAGMAN_E2E_HUB: ${{ github.workspace }}\hub\flagman-hub.exe
+          FLAGMAN_E2E_KEYCLOAK: http://127.0.0.1:8180
+          KC_BOOTSTRAP_ADMIN_USERNAME: admin
+          KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+        run: |
+          set -o pipefail
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          kc="$RUNNER_TEMP/keycloak-$KEYCLOAK_VERSION"
+          "$kc/bin/kc.bat" start-dev --import-realm --http-port=8180 > "$RUNNER_TEMP/keycloak.log" 2>&1 &
+          up=0
+          for i in $(seq 120); do
+            if curl -fsS "$FLAGMAN_E2E_KEYCLOAK/realms/flagman-test/.well-known/openid-configuration" >/dev/null 2>&1; then
+              up=1; break
+            fi
+            sleep 2
+          done
+          if [ "$up" != 1 ]; then cat "$RUNNER_TEMP/keycloak.log"; exit 1; fi
+          status=0
+          python -m unittest -v tests.test_hub_e2e 2>&1 | tee e2e.log || status=$?
+          taskkill //F //T //IM java.exe > /dev/null 2>&1 || true
+          [ "$status" = 0 ] || { tail -n 50 "$RUNNER_TEMP/keycloak.log"; exit "$status"; }
+          grep -q -- '^test_scenario .* \.\.\. ok' e2e.log
