@@ -187,7 +187,8 @@ made before the upgrade.
 - **A person leaves.** Remove them from the IdP or its group: they cannot sign in to the web
   again, and an admin role ends at their next sign-in. What they already hold stays valid
   until it expires: a web session for up to 12 hours, and `fm`'s sign-in for up to 90 days.
-  So an admin also opens `/tokens` and revokes every sign-in of that person; it stops at once.
+  So an admin also opens `/tokens` and revokes every sign-in of that person; it stops at once, except a live stream
+  already open in a browser, which ends within 10 minutes.
 - **A computer is lost.** The person, or an admin, revokes that computer's sign-in on
   `/tokens`. On a computer that is still there, `fm hub logout` does the same.
 - **The emergency admin.** Unset `FLAGMAN_HUB_EMERGENCY_PASSWORD` once sign-in through SSO
