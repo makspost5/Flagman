@@ -52,6 +52,9 @@ func TestOpenCreatesAndMigrates(t *testing.T) {
 	if got := pragma(t, s.DB, "foreign_keys"); got != "1" {
 		t.Fatalf("foreign_keys = %s", got)
 	}
+	if got := pragma(t, s.DB, "secure_delete"); got != "1" {
+		t.Fatalf("secure_delete = %s", got)
+	}
 	var created string
 	if err := s.DB.QueryRow("SELECT value FROM hub_meta WHERE key = 'created_at'").Scan(&created); err != nil || created == "" {
 		t.Fatalf("hub_meta.created_at: %q %v", created, err)

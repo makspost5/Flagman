@@ -43,6 +43,9 @@ func (s *Service) addEntry(ctx context.Context, who auth.Identity, id string, re
 			if err := json.Unmarshal(kept.body, &first); err != nil {
 				return err
 			}
+			if _, err := loadGraph(ctx, tx, id); err != nil { // deleted meanwhile
+				return err
+			}
 			e, err := loadEntry(ctx, tx, id, first.Seq)
 			if err != nil {
 				return err

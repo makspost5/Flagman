@@ -477,9 +477,9 @@ func TestHide(t *testing.T) {
 		t.Fatalf("audit private %q", private)
 	}
 	var stored int
-	_ = h.st.DB.QueryRow(`SELECT (SELECT count(*) FROM entries WHERE body LIKE '%hunter2%') +
+	err = h.st.DB.QueryRow(`SELECT (SELECT count(*) FROM entries WHERE body LIKE '%hunter2%') +
 		(SELECT count(*) FROM idempotency_keys WHERE response LIKE '%hunter2%')`).Scan(&stored)
-	if stored != 0 {
+	if err != nil || stored != 0 {
 		t.Fatal("the hidden text is still in entries or idempotency_keys")
 	}
 	// a repeat of the first request gets the entry as it is now: a tombstone

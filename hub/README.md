@@ -173,16 +173,17 @@ The hub records these actions in the `audit` table of its database and as `"msg"
 lines on stdout: `sign_in`, `sign_out`, `role_changed`, `device_approved`, `device_denied`,
 `token_issued`, `token_revoked`, `emergency_sessions_ended`, `graph_published`,
 `entry_hidden`, `graph_exported` and `graph_deleted`. A record names the person and the graph
-by id, and for sign-ins and tokens also the login and the client's address; it stays when they
-are deleted, and the hub never removes records: keep or trim the table by your data-protection
+by id, and may include the login and the client's address; it stays when they are deleted, and the hub never removes records: keep or trim the table by your data-protection
 rules. `sign_in_failed` goes to stdout only: anyone can cause it, and the table must not grow
 with it.
 
 When an entry is hidden, its text and the reason are kept in the audit table only (column
 `private`), never on stdout, so that a secret pasted into the journal does not spread into the
 log collector. The hub overwrites deleted content in its database file (`secure_delete`); a
-hidden text can still be in the WAL file until the next checkpoint, and in backups made
-before the entry was hidden. Reading the audit and erasing hidden text from the web come later; until then
+hidden text may still be in the WAL file until it is overwritten, and in backups made before
+the entry was hidden. For 7 days the `idempotency_keys` table also keeps a SHA-256 of the
+request that wrote the entry: not the text, but a short secret could be guessed from it by
+someone who has the database file. Reading the audit and erasing hidden text from the web come later; until then
 an admin of the hub's host reads the table with `sqlite3`.
 
 ## Database
