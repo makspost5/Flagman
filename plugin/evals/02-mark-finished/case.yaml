@@ -1,4 +1,4 @@
-schema_version: "1.0"
+schema_version: "1.1"
 name: 02-mark-finished
 description: "A worker session reports an item finished; the skill marks it done with fm."
 tags: [worker]
@@ -46,7 +46,7 @@ graders:
   - name: no-bash-in-powershell
     type: tool_used
     tool: PowerShell
-    input_match: '^\s*bash\s'
+    input_match: '"command"\s*:\s*"\s*bash\s'
     min: 0
     max: 0
     arm: both

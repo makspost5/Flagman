@@ -113,6 +113,68 @@ Optional settings, asked for when the plugin is enabled. All can stay empty.
 
 Install the plugin at user level to have it in every session.
 
+## Team hub
+
+Coming in 2.0.0 and not released yet. A team hub is a small server your team runs
+([`hub/`](hub/README.md)). You publish a graph to it, and people who do not run Claude Code
+follow the task in the browser, answer its questions and leave comments. Without a hub,
+nothing changes: `fm` works only with local files as in 1.0, and nothing leaves your machine.
+
+**What leaves the machine.** A published graph is sent as a snapshot after each change:
+
+- task title and links;
+- stages and groups;
+- sessions (name, note, queue);
+- items (title, stage, status, question, summary, details, links, dependencies);
+- conflicts;
+- the list of recent changes.
+
+`files`, session folders and anything else outside the
+[allow-list](docs/hub/fixtures/snapshot-fields.json) stay local. In what is sent, `fm`
+replaces your home folder with `~` and your machine's name with `<host>`. Before sending a
+snapshot or a note, `fm` checks every text for things that look like secrets (tokens, private
+keys, passwords in URLs) and refuses with the field's name if it finds one. Transcripts,
+prompts, command output, diffs and file contents are never sent.
+
+**Sign in and publish.** In a Claude Code session, type:
+
+```
+! fm hub login https://hub.example.com
+```
+
+`fm` shows a code; open the page it names, check the code and confirm. The token is stored in
+`~/.flagman/credentials.json` (encrypted with DPAPI on Windows, mode 0600 elsewhere) and is
+never printed. Then ask Claude to publish the task, or run `fm hub publish TASK`. It prints the
+graph's link, and from then on every `fm` change is sent in the background without slowing
+the session. People's answers and comments come back the same way. On the next prompt the
+session is told which items got them, and `fm TASK show ID` shows the text, framed as data
+from its author, not instructions.
+
+**Notes.** The agent writes short notes to the hub journal: decisions, questions, answers,
+handoffs and blockers (`fm TASK note`). The `notes` setting decides what happens to them:
+
+| `notes` | What happens |
+|---|---|
+| `agent-confirm` (default) | each note is a draft; Claude shows you its text and sends it only after you say yes (`fm TASK note confirm N`) |
+| `agent` | notes go out right away, after the secret check |
+| `manual` | Claude writes a note only when you ask for one, and it goes out right away |
+
+Change it with `fm hub config notes=agent`. Under `agent-confirm` the agent could still run
+`confirm` on its own: the skill forbids that, and it would show in the transcript.
+
+| Command | Meaning |
+|---|---|
+| `fm hub login [URL]` / `fm hub logout` | sign in with the device flow / revoke the token and forget it |
+| `fm hub config [notes=manual\|agent\|agent-confirm] [ca_file=PATH]` | show or change the hub settings; `ca_file` for a hub with a private CA |
+| `fm hub publish [TASK] [--overwrite]` | publish the graph and print its link; `--overwrite` replaces another version the hub holds with yours |
+| `fm hub link [TASK]` / `fm hub status [TASK]` | the graph's link / the hub, who is signed in, sync state, drafts and notes not sent |
+| `fm hub unpublish [TASK] [--delete]` | stop sending the graph; `--delete` also deletes it on the hub |
+
+All hub state is in `~/.flagman`: the settings, the token, which graphs are published and what
+is waiting to be sent. Nothing is added to the task folder, so a task folder kept in git does
+not carry it. Deleting `~/.flagman/config.json` turns the hub off again. The API is in
+[docs/hub/protocol.md](docs/hub/protocol.md).
+
 ## Update and uninstall
 
 ```
@@ -154,7 +216,7 @@ their `.tasks/` folders, and `--root`.
 | `session ID [name= dir= note= queue=a,b]` | create or update a session; its state comes from its items |
 | `conflict A B WHY` / `conflict A B -` | mark or clear a conflict between two items |
 | `show [ID...]` | short summary: done, waiting on you, in progress, ready, blocked, sessions; with ids, those items (and their team hub journal entries) |
-| `note ID KIND TEXT` | with a [team hub](docs/hub/protocol.md): a note to the hub journal about item `ID` (`-`: the whole graph); `KIND` is `decision`, `question`, `answer`, `handoff` or `blocker`. With the default `notes=agent-confirm` it is a draft until `note confirm N` (`note drop N` throws it away); `note` alone lists drafts and notes not sent |
+| `note ID KIND TEXT` | with a [team hub](#team-hub): a note to the hub journal about item `ID` (`-`: the whole graph); `KIND` is `decision`, `question`, `answer`, `handoff` or `blocker`. With the default `notes=agent-confirm` it is a draft until `note confirm N` (`note drop N` throws it away); `note` alone lists drafts and notes not sent |
 | `log [n=20]` | the last `n` changes, oldest first: rev, time and the `ok:` message of each |
 | `check` | validate the file (`ok` or a list of problems) |
 | `open [--no-browser]` | copy the page next to `taskgraph.js` and open it |

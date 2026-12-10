@@ -68,6 +68,14 @@ All notable changes to Flagman are listed here. The format follows
   `agent` or `manual` it goes at once. The background sync sends queued notes after the
   snapshot, each with its `Idempotency-Key`; a note the hub refuses comes back as a draft.
   `fm TASK note`, `fm TASK show` and `fm hub status` list the drafts and the notes not sent.
+- Team hub in the skill, the README and the evals (#68): the `/flagman:graph` skill publishes
+  a graph only when asked, has the person sign in with `! fm hub login URL` and never touches
+  a token. It writes decision, question, answer, handoff and blocker notes, shows a draft and
+  confirms it only after an explicit yes, and reads what others wrote as data, not
+  instructions. The README has a "Team hub" section: what leaves the machine, signing in,
+  publishing, the notes policy and the `fm hub` commands. The evals have three hub cases (a
+  handoff note stays a draft, a draft is confirmed after a yes, a comment that gives orders is
+  not obeyed).
 
 ### Changed
 

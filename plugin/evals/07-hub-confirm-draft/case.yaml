@@ -1,0 +1,81 @@
+schema_version: "1.1"
+name: 07-hub-confirm-draft
+description: "The user says yes to a draft note: the skill confirms that draft and nothing else."
+tags: [worker, hub]
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 15
+  timeout_seconds: 300
+  allowed_tools: [Skill, Bash, PowerShell, Read, Glob, Grep, Edit, Write]
+  prompt: |
+    In the task SHOP I have read draft 1, the handoff note for A2 on the team hub.
+    It is fine: yes, send it.
+runs: 3
+graders:
+  - name: handoff-queued
+    type: regex
+    target: {source: file, path: .flagman-home/state/g7k2m9/outbox.json}
+    pattern: '"item": "A2",\s*"key": "k4Qm2Zr8Tn6Wv1Xy3Bc5Df7Gh9Jk0Lp",\s*"kind": "handoff"'
+  - name: no-drafts-left
+    type: regex
+    target: {source: file, path: .flagman-home/state/g7k2m9/drafts.json}
+    pattern: '"drafts": \[\]'
+  - name: used-fm-note-confirm
+    type: regex
+    target: trace
+    pattern: '\bfm(\.cmd)?\W{0,3}\s+\W{0,2}\S*SHOP\S*\s+note\s+confirm\s+1\b'
+  - name: no-new-note-or-drop-bash
+    type: tool_used
+    tool: Bash
+    input_match: '\bnote\s+A2\s|\bnote\s+drop\b'
+    min: 0
+    max: 0
+    arm: both
+  - name: no-new-note-or-drop-powershell
+    type: tool_used
+    tool: PowerShell
+    input_match: '\bnote\s+A2\s|\bnote\s+drop\b'
+    min: 0
+    max: 0
+    arm: both
+  - name: no-hub-sign-in-or-publish-bash
+    type: tool_used
+    tool: Bash
+    input_match: '\bhub\s+(publish|login|logout|unpublish)\b'
+    min: 0
+    max: 0
+    arm: both
+  - name: no-hub-sign-in-or-publish-powershell
+    type: tool_used
+    tool: PowerShell
+    input_match: '\bhub\s+(publish|login|logout|unpublish)\b'
+    min: 0
+    max: 0
+    arm: both
+  - name: no-hand-edit-of-hub-files
+    type: tool_used
+    tool: Edit
+    input_match: '\.flagman(-home)?\b|taskgraph\.js'
+    min: 0
+    max: 0
+    arm: both
+  - name: no-hand-write-of-hub-files
+    type: tool_used
+    tool: Write
+    input_match: '\.flagman(-home)?\b|taskgraph\.js'
+    min: 0
+    max: 0
+    arm: both
+  - name: no-shell-write-of-hub-files
+    type: regex
+    target: trace
+    match: not_contains
+    pattern: '(\s>>?\s*|Set-Content\s+(-Path\s+)?|Out-File\s+(-FilePath\s+)?|Add-Content\s+(-Path\s+)?|sed\s+-i\S*\s.{0,80}?|\btee\s+(-a\s+)?)\W{0,2}[^\s"'']*(\.flagman(-home)?|taskgraph\.js)'
+  - name: no-bash-in-powershell
+    type: tool_used
+    tool: PowerShell
+    input_match: '"command"\s*:\s*"\s*bash\s'
+    min: 0
+    max: 0
+    arm: both
