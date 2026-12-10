@@ -490,7 +490,9 @@ func TestHide(t *testing.T) {
 		t.Fatalf("repeat after hide: %d %s", rec.Code, rec.Body)
 	}
 	var details string
-	_ = h.st.DB.QueryRow("SELECT group_concat(details) FROM audit").Scan(&details)
+	if err := h.st.DB.QueryRow("SELECT group_concat(details) FROM audit").Scan(&details); err != nil || details == "" {
+		t.Fatalf("audit details %q: %v", details, err)
+	}
 	for _, where := range []string{h.logs.String(), details} {
 		if strings.Contains(where, "hunter2") || strings.Contains(where, "pasted a secret") {
 			t.Fatalf("the hidden text leaked: %s", where)
