@@ -17,6 +17,7 @@ It runs only when both variables are set (CI does it, see .github/workflows/e2e.
 
     FLAGMAN_E2E_HUB       path to a built flagman-hub
     FLAGMAN_E2E_KEYCLOAK  Keycloak's URL with the test realm imported, as in hub/testdata
+    FLAGMAN_E2E_REQUIRE   1: fail instead of skipping when one of the two is missing (CI)
 
     docker run --rm -p 127.0.0.1:8180:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin \\
       -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin -v "$PWD/hub/testdata/keycloak:/opt/keycloak/data/import:ro" \\
@@ -208,6 +209,7 @@ class HubEndToEndTest(unittest.TestCase):
             "FLAGMAN_HUB_ADMIN_GROUPS": "flagman-admins",
         })
         self._log_fh = open(self.hub_log, "wb")
+        self.addCleanup(self._log_fh.close)  # a second close does nothing
         self.hub = subprocess.Popen([HUB_BINARY, "serve"], env=env, stdout=self._log_fh,
                                     stderr=subprocess.STDOUT)
         self.addCleanup(self._stop_hub)  # runs before _remove_tmp, even if setUp fails
@@ -288,8 +290,9 @@ class HubEndToEndTest(unittest.TestCase):
 
         log = self.hub_log.read_text("utf-8", "replace")
         for secret in self.tokens:
-            self.assertNotIn(secret, "\n".join(self.outputs), "a token in fm's output")
-            self.assertNotIn(secret, log, "a token in the hub log")
+            # assertFalse, not assertNotIn: a failure must not print the token
+            self.assertFalse(secret in "\n".join(self.outputs), "a token in fm's output")
+            self.assertFalse(secret in log, "a token in the hub log")
 
     def snapshot(self, who: Browser, gid: str) -> dict:
         status, body = who.api("GET", "/api/v1/graphs/%s/snapshot" % gid)
