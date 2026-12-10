@@ -91,6 +91,18 @@ All notable changes to Flagman are listed here. The format follows
   walks through it, with metrics, backup, restore and upgrade. CI runs the example and runs
   the hub's tests, with a sign-in through Keycloak, where every connection but to Keycloak is
   dropped, failing if the hub tries one.
+- Installing the hub without the author (#72): the binary with systemd units
+  (`hub/deploy/systemd`: a hardened service, a nightly backup timer) and a Kubernetes example
+  (`hub/deploy/k8s`: one replica on a PVC, Service, Ingress, a network policy, a restore Job
+  and a maintenance pod), each with its guide and run in CI as the guide says. `flagman-hub restore FILE`
+  checks a backup and puts it in place with the hub stopped, keeping the replaced database;
+  `flagman-hub backup` also writes into a directory or to stdout (for `kubectl exec`).
+  `FLAGMAN_HUB_METRICS_ADDR` serves `/metrics` on its own address. New docs:
+  [`operations.md`](docs/hub/operations.md) (backup, restore and what it takes back, upgrade,
+  taking access away), [`security.md`](docs/hub/security.md) (stored data, ports, outbound
+  connections, roles, threats, what the hub does not control), and
+  [`plugin-mirror.md`](docs/hub/plugin-mirror.md) (the plugin from an internal git mirror,
+  pinned to a release). `SECURITY.md` covers the hub. The offline bundle carries `hub/deploy`.
 
 ### Changed
 

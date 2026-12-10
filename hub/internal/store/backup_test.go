@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -176,4 +178,159 @@ func TestBackupToANameInProgress(t *testing.T) {
 	if _, err := os.Stat(dest + ".partial"); err != nil {
 		t.Fatal("the other backup's file was removed")
 	}
+}
+
+func backupOf(t *testing.T, mark string) (dataDir, file string) {
+	t.Helper()
+	ctx := context.Background()
+	dataDir = t.TempDir()
+	s, err := Open(ctx, dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec("INSERT INTO hub_meta (key, value) VALUES ('mark', ?)", mark); err != nil {
+		t.Fatal(err)
+	}
+	file = filepath.Join(t.TempDir(), "b.db")
+	if _, err := MakeBackup(ctx, dataDir, file); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	return dataDir, file
+}
+
+func markOf(t *testing.T, dataDir string) string {
+	t.Helper()
+	s, err := Open(context.Background(), dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var v string
+	if err := s.DB.QueryRow("SELECT value FROM hub_meta WHERE key = 'mark'").Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func TestRestoreReplacesAndKeepsThePrevious(t *testing.T) {
+	ctx := context.Background()
+	_, file := backupOf(t, "from the backup")
+	dataDir, _ := backupOf(t, "current")
+	r, err := Restore(ctx, dataDir, file, time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Schema != Latest() || r.Previous != filepath.Join(dataDir, FileName+".before-restore-20261210-120000") {
+		t.Fatalf("Restore = %+v", r)
+	}
+	if got := markOf(t, dataDir); got != "from the backup" {
+		t.Fatalf("after restore the database holds %q", got)
+	}
+	prev := t.TempDir()
+	if err := os.Rename(r.Previous, filepath.Join(prev, FileName)); err != nil {
+		t.Fatal(err)
+	}
+	if got := markOf(t, prev); got != "current" {
+		t.Fatalf("the kept database holds %q", got)
+	}
+	if runtime.GOOS != "windows" {
+		if fi, _ := os.Stat(filepath.Join(dataDir, FileName)); fi.Mode().Perm() != 0o600 {
+			t.Fatalf("restored database mode %o", fi.Mode().Perm())
+		}
+	}
+}
+
+func TestRestoreIntoEmptyDirectory(t *testing.T) {
+	_, file := backupOf(t, "x")
+	dataDir := filepath.Join(t.TempDir(), "new")
+	r, err := Restore(context.Background(), dataDir, file, time.Now())
+	if err != nil || r.Previous != "" {
+		t.Fatalf("Restore = %+v, %v", r, err)
+	}
+	if got := markOf(t, dataDir); got != "x" {
+		t.Fatalf("restored %q", got)
+	}
+}
+
+func TestRestoreRefuses(t *testing.T) {
+	ctx := context.Background()
+	_, file := backupOf(t, "x")
+
+	t.Run("hub running", func(t *testing.T) {
+		dataDir := t.TempDir()
+		s, err := Open(ctx, dataDir) // an open database has its -wal and -shm
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		if _, err := s.DB.Exec("INSERT INTO hub_meta (key, value) VALUES ('w', 'x')"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Restore(ctx, dataDir, file, time.Now()); err == nil || !strings.Contains(err.Error(), "the hub is running") {
+			t.Fatalf("restore under a running hub: %v", err)
+		}
+	})
+	t.Run("a database in use", func(t *testing.T) {
+		live := t.TempDir()
+		s, err := Open(ctx, live)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		if _, err := s.DB.Exec("INSERT INTO hub_meta (key, value) VALUES ('w', 'x')"); err != nil {
+			t.Fatal(err)
+		}
+		dataDir := t.TempDir()
+		if _, err := Restore(ctx, dataDir, filepath.Join(live, FileName), time.Now()); err == nil ||
+			!strings.Contains(err.Error(), "not a backup") {
+			t.Fatalf("restored a database in use: %v", err)
+		}
+		if left, _ := os.ReadDir(dataDir); len(left) != 0 {
+			t.Fatalf("a refused restore left %d files", len(left))
+		}
+	})
+	t.Run("not a database", func(t *testing.T) {
+		junk := filepath.Join(t.TempDir(), "junk.db")
+		os.WriteFile(junk, []byte("not sqlite at all, just text that is long enough to have a header"), 0o600)
+		dataDir := t.TempDir()
+		if _, err := Restore(ctx, dataDir, junk, time.Now()); err == nil {
+			t.Fatal("restored a file that is not a database")
+		}
+		if left, _ := os.ReadDir(dataDir); len(left) != 0 {
+			t.Fatalf("a refused restore left %d files", len(left))
+		}
+	})
+	t.Run("not a hub database", func(t *testing.T) {
+		other := t.TempDir()
+		db := openRaw(t, other)
+		if _, err := db.Exec("CREATE TABLE x (a INTEGER)"); err != nil {
+			t.Fatal(err)
+		}
+		db.Close()
+		if _, err := Restore(ctx, t.TempDir(), filepath.Join(other, FileName), time.Now()); err == nil ||
+			!strings.Contains(err.Error(), "not a hub database") {
+			t.Fatalf("restored a foreign database: %v", err)
+		}
+	})
+	t.Run("newer schema", func(t *testing.T) {
+		newer := filepath.Join(t.TempDir(), "newer.db")
+		data, _ := os.ReadFile(file)
+		os.WriteFile(newer, data, 0o600)
+		db, err := sql.Open("sqlite", fileURI(newer))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version = %d", Latest()+1)); err != nil {
+			t.Fatal(err)
+		}
+		db.Close()
+		dataDir := t.TempDir()
+		if _, err := Restore(ctx, dataDir, newer, time.Now()); err == nil || !strings.Contains(err.Error(), "newer") {
+			t.Fatalf("restored a newer schema: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(dataDir, FileName)); err == nil {
+			t.Fatal("a refused restore left a database")
+		}
+	})
 }

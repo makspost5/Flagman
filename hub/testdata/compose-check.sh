@@ -10,7 +10,7 @@ set -euo pipefail
 
 : "${FLAGMAN_HUB_IMAGE:?set FLAGMAN_HUB_IMAGE to the image to run}"
 export FLAGMAN_HUB_IMAGE FLAGMAN_HTTPS_PORT=18443 FLAGMAN_HTTP_PORT=18080
-# busybox for the restore step, the same as in install.md
+# busybox to reach the network and read the backups as root
 busybox=busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
 
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -99,9 +99,7 @@ docker compose exec -T hub /flagman-hub backup /backups/fresh.db
 fresh=$(created_at fresh.db)
 test "$fresh" != "$original"
 docker compose stop hub
-volume=$(docker volume ls -q --filter label=com.docker.compose.project=flagman --filter label=com.docker.compose.volume=hub-data)
-docker run --rm -v "$volume:/data" -v "$PWD/backups:/backups:ro" "$busybox" \
-  sh -c 'rm -f /data/hub.db-wal /data/hub.db-shm && cp /backups/pilot.db /data/hub.db && chown 65532:65532 /data/hub.db && chmod 600 /data/hub.db'
+docker compose run --rm --no-deps hub restore /backups/pilot.db
 docker compose start hub
 docker compose up -d --wait
 test "$(https "$base/readyz")" = ok

@@ -1,0 +1,11 @@
+# Every night at 03:00, or at the next start if the server was off then.
+[Unit]
+Description=Back up the Flagman hub every night
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+RandomizedDelaySec=10m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

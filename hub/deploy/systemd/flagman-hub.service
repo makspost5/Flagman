@@ -1,0 +1,59 @@
+# The Flagman hub as a systemd service. Install steps: docs/hub/install-systemd.md.
+#
+# The binary is /usr/local/bin/flagman-hub, settings are in /etc/flagman-hub/hub.env, secrets
+# are files in /etc/flagman-hub/credentials/ (systemd passes them in, see LoadCredential),
+# the database is in /var/lib/flagman-hub. The hub runs as the system user flagman-hub.
+[Unit]
+Description=Flagman team hub
+Documentation=https://github.com/makspost5/Flagman/blob/main/docs/hub/install-systemd.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=flagman-hub
+Group=flagman-hub
+ExecStart=/usr/local/bin/flagman-hub serve
+EnvironmentFile=/etc/flagman-hub/hub.env
+Environment=FLAGMAN_HUB_DATA_DIR=/var/lib/flagman-hub
+# The OIDC client secret, readable by this service only; hub.env names it with
+# FLAGMAN_HUB_OIDC_CLIENT_SECRET_FILE=/run/credentials/flagman-hub.service/oidc-client-secret
+LoadCredential=oidc-client-secret:/etc/flagman-hub/credentials/oidc-client-secret
+StateDirectory=flagman-hub
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=5s
+# The hub stops gracefully within 10 seconds of SIGTERM.
+TimeoutStopSec=20s
+
+# Hardening: the hub needs its state directory, the network and nothing else.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

@@ -6,9 +6,11 @@ binary holds the API, the web pages and the SQLite database.
 
 This directory is a work in progress. Today the hub starts, creates its database, answers
 health checks, signs people in, keeps graphs with their snapshots and journals, serves
-metrics and makes backups; the rest of the API and the pages come in the issues under #54.
-The API they will follow is [the hub protocol](../docs/hub/protocol.md). To run it for a
-team, follow [Install the hub with Docker Compose](../docs/hub/install.md).
+metrics, makes backups and restores them; the rest of the API and the pages come in the
+issues under #54. The API they will follow is [the hub protocol](../docs/hub/protocol.md). To
+run it for a team, install it with [Docker Compose](../docs/hub/install.md),
+[systemd](../docs/hub/install-systemd.md) or [Kubernetes](../docs/hub/install-kubernetes.md),
+then see [Operating the hub](../docs/hub/operations.md).
 
 ## Run
 
@@ -42,7 +44,8 @@ up, but SQLite allows one writer at a time, so the hub does not scale by adding 
 |---|---|
 | `flagman-hub` or `flagman-hub serve` | Run the hub. Stops cleanly on SIGTERM or Ctrl+C; a second signal stops it at once. |
 | `flagman-hub healthcheck` | Ask the hub on this machine for `/healthz`; exit 0 if it answers. The image uses it as its `HEALTHCHECK`, since it has no shell or curl. |
-| `flagman-hub backup [FILE]` | Copy the database while the hub runs, check the copy and print where it is. Without `FILE`, to `backups/hub-<UTC time>.db` in the data directory. Never overwrites a file. See [Backup](../docs/hub/install.md#backup). |
+| `flagman-hub backup [FILE \| DIR \| -]` | Copy the database while the hub runs, check the copy and print where it is: to `FILE`, into the directory `DIR` as `hub-<UTC time>.db`, to stdout with `-`, or without an argument into `backups/` in the data directory. Never overwrites a file. See [Backup](../docs/hub/operations.md#backup). |
+| `flagman-hub restore FILE` | With the hub stopped, check the backup `FILE` and put it in place of the database; the replaced database is kept as `hub.db.before-restore-<UTC time>`. See [Restore](../docs/hub/operations.md#restore). |
 | `flagman-hub version` | Print the version. |
 
 ## Configuration
@@ -58,6 +61,7 @@ path instead of `NAME`. Setting both is an error.
 | Setting | Default | Meaning |
 |---|---|---|
 | `FLAGMAN_HUB_ADDR` | `:8080` | Address to listen on. |
+| `FLAGMAN_HUB_METRICS_ADDR` | empty | A second address that serves only `/metrics`, such as `:9090`. Then the main address answers `404` for `/metrics`. Empty: `/metrics` is on the main address. |
 | `FLAGMAN_HUB_DATA_DIR` | `data`, relative to the working directory (`/data` in the image) | Directory with the database `hub.db`. The only place the hub writes to. |
 | `FLAGMAN_HUB_BASE_URL` | empty | Public URL of the hub, such as `https://flagman.example.com`. Required for web sign-in: the hub builds the sign-in redirect from it and checks the `Origin` of web requests against it. |
 | `FLAGMAN_HUB_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
@@ -80,7 +84,7 @@ path instead of `NAME`. Setting both is an error.
 | `/healthz` | Liveness: the process serves HTTP. Does not touch the database. |
 | `/readyz` | Readiness: the database answers. `503` otherwise. |
 | `/version` | The hub version. |
-| `/metrics` | Prometheus metrics, no sign-in. Keep it inside your network: [Metrics](../docs/hub/install.md#metrics). |
+| `/metrics` | Prometheus metrics, no sign-in. Keep it inside your network, or serve it on its own address (`FLAGMAN_HUB_METRICS_ADDR`): [Metrics](../docs/hub/operations.md#metrics). |
 | `/signin` | The sign-in page; shows who is signed in and with which role. |
 | `/auth/oidc`, `/auth/callback` | Start and finish the sign-in through SSO. |
 | `/auth/emergency` | Sign in as the emergency admin (`POST`). |
@@ -198,7 +202,7 @@ with `sqlite3`.
 SQLite in WAL mode through a pure Go driver (no CGO). Schema migrations are built into the
 binary and applied at start. A hub refuses to start on a database written by a newer hub;
 run the newer version or restore a backup made for this one. `flagman-hub backup` makes
-backups while the hub runs; [Restore](../docs/hub/install.md#restore) puts one back.
+backups while the hub runs; `flagman-hub restore` puts one back ([Restore](../docs/hub/operations.md#restore)).
 
 On Linux and macOS the database files are readable by the hub's user only: the hub creates
 them with mode 0600, runs with umask 077, and sets files left by a restore or an older version

@@ -232,6 +232,55 @@ jobs:
           FLAGMAN_HUB_IMAGE: flagman-hub:ci
         run: bash testdata/compose-check.sh
 
+  # The systemd units, installed the way docs/hub/install-systemd.md tells: the service with
+  # its hardening, the nightly backup started by hand, a restore.
+  systemd:
+    name: systemd units
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: hub/go.mod
+          cache-dependency-path: hub/go.sum
+
+      - name: Build
+        env:
+          CGO_ENABLED: "0"
+        run: go build -trimpath -ldflags "-X main.version=ci" -o flagman-hub ./cmd/flagman-hub
+
+      - name: Install and check
+        run: sudo FLAGMAN_HUB_BINARY="$PWD/flagman-hub" bash testdata/systemd-check.sh
+
+  # The Kubernetes example in a kind cluster, the way docs/hub/install-kubernetes.md and
+  # operations.md tell: the hub ready, metrics on their own port, backup, restore.
+  kubernetes:
+    name: kubernetes example
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: docker build --build-arg VERSION=ci -t flagman-hub:ci .
+
+      # kind and kubectl come with the runner image.
+      - name: Run the example in kind
+        env:
+          FLAGMAN_HUB_IMAGE: flagman-hub:ci
+        run: |
+          kind version
+          kubectl version --client
+          bash testdata/k8s-check.sh
+
   # Known vulnerabilities in the code the hub calls, its modules and the standard library of
   # the Go toolchain releases are built with: the build stage of the Dockerfile.
   vulncheck:

@@ -26,6 +26,7 @@ const Prefix = "FLAGMAN_HUB_"
 const (
 	KeyConfig   = Prefix + "CONFIG" // path to the config file; environment only
 	KeyAddr     = Prefix + "ADDR"
+	KeyMetrics  = Prefix + "METRICS_ADDR"
 	KeyDataDir  = Prefix + "DATA_DIR"
 	KeyBaseURL  = Prefix + "BASE_URL"
 	KeyLogLevel = Prefix + "LOG_LEVEL"
@@ -51,6 +52,7 @@ const MinEmergencyPassword = 16
 // known lists the settings with their defaults. The config file may set only these.
 var known = map[string]string{
 	KeyAddr:     ":8080",
+	KeyMetrics:  "",
 	KeyDataDir:  "data",
 	KeyBaseURL:  "",
 	KeyLogLevel: "info",
@@ -72,6 +74,7 @@ var known = map[string]string{
 // Config is the resolved hub configuration.
 type Config struct {
 	Addr     string     // listen address, host:port
+	Metrics  string     // separate listen address for /metrics; empty = /metrics on Addr
 	DataDir  string     // directory with the database; the only place the hub writes to
 	BaseURL  string     // public URL of the hub: links, cookies, the Origin check
 	LogLevel slog.Level // debug, info, warn or error
@@ -141,11 +144,15 @@ func Load(getenv func(string) string, environ []string) (Config, []string, error
 	}
 	c := Config{
 		Addr:     values[KeyAddr],
+		Metrics:  values[KeyMetrics],
 		DataDir:  values[KeyDataDir],
 		BaseURL:  strings.TrimRight(values[KeyBaseURL], "/"),
 		LogLevel: level,
 		TLSCert:  values[KeyTLSCert],
 		TLSKey:   values[KeyTLSKey],
+	}
+	if c.Metrics != "" && c.Metrics == c.Addr {
+		return Config{}, nil, fmt.Errorf("%s must differ from %s", KeyMetrics, KeyAddr)
 	}
 	if (c.TLSCert == "") != (c.TLSKey == "") {
 		return Config{}, nil, fmt.Errorf("%s and %s must be set together", KeyTLSCert, KeyTLSKey)

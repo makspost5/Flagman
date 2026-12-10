@@ -1,0 +1,51 @@
+# A restore with the hub's own command, which checks the backup and keeps the database it
+# replaces. The hub's image has no shell and no tar, so the backup comes in through the
+# first container (busybox), which waits for it; then the hub's image restores it.
+# Scale the hub to 0 first: the volume is ReadWriteOnce, and the hub must be stopped.
+# Steps: docs/hub/operations.md, "Restore". Use the same image as the Deployment.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: flagman-hub-restore
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 3600
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: flagman-hub-restore}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: upload
+          image: busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+          # Waits until the backup is copied to /data/restore.db and /data/restore.ready made.
+          command: [sh, -c, 'until [ -f /data/restore.ready ]; do sleep 1; done; rm /data/restore.ready']
+          volumeMounts:
+            - {name: data, mountPath: /data}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      containers:
+        - name: restore
+          image: ghcr.io/makspost5/flagman-hub:2.0
+          args: [restore, /data/restore.db]
+          env:
+            - {name: FLAGMAN_HUB_DATA_DIR, value: /data}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: flagman-hub-data}
