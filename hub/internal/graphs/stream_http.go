@@ -47,17 +47,26 @@ func (s *Service) Stream(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	base := s.base(r)
 	st := sent{seq: from}
+	// ping fires after pingEvery without a write: every write sets it again.
+	ping := time.NewTimer(s.pingEvery)
+	defer ping.Stop()
 	send := func(events ...[]byte) bool {
+		// A client that stops reading, or whose network went away without a word, must not
+		// hold the stream (and its place under the limit) until TCP gives up.
+		if err := rc.SetWriteDeadline(time.Now().Add(s.writeTimeout)); err != nil {
+			return false
+		}
 		for _, e := range events {
 			if _, err := w.Write(e); err != nil {
 				return false
 			}
 		}
+		ping.Reset(s.pingEvery)
 		return rc.Flush() == nil
 	}
-	// push sends what changed; false ends the stream.
+	// push sends what changed; open false ends the stream.
 	push := func() (wrote, open bool) {
-		events, gone, err := s.changes(ctx, g.meta.ID, base, &st, time.Now())
+		events, gone, err := s.changes(ctx, g.meta.ID, base, &st, s.now())
 		if err != nil {
 			if ctx.Err() == nil {
 				s.log.Error("stream", "graph", g.meta.ID, "err", err) // tried again at the next wake-up or ping
@@ -76,29 +85,34 @@ func (s *Service) Stream(w http.ResponseWriter, r *http.Request) {
 	if _, open := push(); !open {
 		return
 	}
-	ping := time.NewTicker(s.pingEvery)
-	defer ping.Stop()
 	recheck := time.NewTicker(s.recheckEvery)
 	defer recheck.Stop()
-	quiet := true // nothing went since the last ping tick
+	// A sign-in through the proxy is the proxy's to check, and the hub sees only the headers
+	// this request came with: the stream ends after a while, and the browser reconnects
+	// through the proxy.
+	var end <-chan time.Time
+	if who.Via == "proxy" {
+		t := time.NewTimer(s.proxyStreamLife)
+		defer t.Stop()
+		end = t.C
+	}
 	for {
-		var open bool
+		open := true
 		select {
 		case <-ctx.Done():
 			return
 		case <-l.stop:
 			return
+		case <-end:
+			return
 		case <-l.wake:
-			var wrote bool
-			wrote, open = push()
-			quiet = quiet && !wrote
+			_, open = push()
 		case <-ping.C:
 			// Also reads the graph: a graph event held back by graphEvery goes out here.
 			var wrote bool
-			if wrote, open = push(); open && !wrote && quiet {
+			if wrote, open = push(); open && !wrote {
 				open = send([]byte(": ping\n\n"))
 			}
-			quiet = true
 		case <-recheck.C:
 			open = s.stillSignedIn(r, who.User.ID)
 		}

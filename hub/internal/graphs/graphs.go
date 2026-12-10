@@ -1,15 +1,15 @@
 // Package graphs is the hub's graphs: publishing a graph, its metadata, reading and replacing
 // its snapshot, its journal of entries, exporting and deleting it (docs/hub/protocol.md,
-// "Endpoints", "Snapshots", "Journal entries" and "Live updates (SSE)"). The journal is here and not in a package
-// of its own because it lives in the graph's row: an entry moves last_seq in the same
-// transaction, refers to items of the current snapshot, and goes with the graph when it is
-// deleted or exported. The live stream (stream_*.go) is here for the same reason: its events
+// "Endpoints", "Snapshots", "Journal entries" and "Live updates (SSE)"). The journal is here
+// and not in a package of its own because it lives in the graph's row: an entry moves
+// last_seq in the same transaction, refers to items of the current snapshot, and goes with
+// the graph when it is deleted or exported. The live stream (stream_*.go) is here for the same reason: its events
 // are the graph's own changes, read from the graph's rows.
 //
 // The package follows hub/ARCHITECTURE.md: http.go turns requests into calls and errors into
 // answers, service.go holds the rules that need the database and runs the transactions,
 // store.go holds all the SQL, and rules.go and validate.go are pure functions. The journal's
-// code is split the same way, in the journal_*.go files.
+// code is split the same way, in the journal_*.go files, and so is the stream's.
 package graphs
 
 import (
@@ -54,17 +54,20 @@ type Service struct {
 	now     func() time.Time
 	baseURL string
 
-	streams      *broker
-	identify     func(*http.Request) (auth.Identity, error)
-	pingEvery    time.Duration // the stream's pace; tests shorten it
-	recheckEvery time.Duration
-	graphEvery   time.Duration
+	streams         *broker
+	identify        func(*http.Request) (auth.Identity, error)
+	pingEvery       time.Duration // the stream's pace; tests shorten it
+	recheckEvery    time.Duration
+	graphEvery      time.Duration
+	writeTimeout    time.Duration
+	proxyStreamLife time.Duration
 }
 
 // New prepares the graph endpoints.
 func New(db *sql.DB, cfg Config) *Service {
 	s := &Service{db: db, log: cfg.Log, now: cfg.Now, baseURL: strings.TrimRight(cfg.BaseURL, "/"),
-		identify: cfg.Identify, pingEvery: pingEvery, recheckEvery: recheckEvery, graphEvery: graphEvery}
+		identify: cfg.Identify, pingEvery: pingEvery, recheckEvery: recheckEvery, graphEvery: graphEvery,
+		writeTimeout: writeTimeout, proxyStreamLife: proxyStreamLife}
 	if cfg.MaxStreams <= 0 {
 		cfg.MaxStreams = DefaultMaxStreams
 	}

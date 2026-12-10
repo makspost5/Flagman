@@ -19,6 +19,8 @@ const (
 	recheckEvery      = time.Minute      // revoked credentials end the stream within this
 	graphEvery        = time.Minute      // owner_synced_at alone sends the graph event at most this often
 	streamRetryAfter  = 30               // seconds, with 429 too_many_streams
+	writeTimeout      = 30 * time.Second // a write to a client that does not read ends the stream
+	proxyStreamLife   = 10 * time.Minute // a stream signed in through the proxy lives this long
 )
 
 // frame is one event: its name, its id (0: none) and its data, JSON on one line.

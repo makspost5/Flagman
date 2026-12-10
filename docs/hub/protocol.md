@@ -168,7 +168,9 @@ a graph to someone else, deleting someone else's graph, hiding someone else's en
 only in web requests and answer bearer requests with `403 forbidden`.
 
 When a web session or a token is revoked, or its person removed, the hub closes the streams
-opened with it within a minute.
+opened with it within a minute. A stream of a person signed in by the trusted proxy ends
+after 10 minutes, so that the browser reconnects through the proxy and the proxy checks
+the sign-in again.
 
 Tokens and device codes are opaque strings that start with `fmh_` (access tokens `fmh_at_`,
 refresh tokens `fmh_rt_`, device codes `fmh_dc_`), so that secret scanners, `fm`'s own included, recognise them. The hub stores
@@ -667,10 +669,11 @@ Events of one stream come in the order of the changes; entries in the order of `
 left out. A snapshot event may repeat a `rev` the client has already seen.
 
 Every 20 seconds without events the hub sends a comment line `: ping`, so that proxies keep
-the connection open. A person may have 20 open streams at most, web pages and `fm` together;
+the connection open. A person may have 20 open streams at most, whatever the credentials;
 over the limit the request gets `429 too_many_streams` with `Retry-After: 30`. A hub that is
 stopping ends its streams (the browser reconnects to the next one) and answers new ones
-`503 unavailable`.
+`503 unavailable`. A stream whose client does not take an event within 30 seconds is
+closed.
 
 ```
 retry: 3000

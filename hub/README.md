@@ -96,7 +96,9 @@ path instead of `NAME`. Setting both is an error.
 Keep the proxy's read timeout above 20 seconds (nginx `proxy_read_timeout`, 60 seconds by
 default, is enough) and do not let it buffer or compress `text/event-stream`. Over HTTP/1.1
 a browser opens at most 6 connections to one host, and each open graph page holds one of
-them; serve the hub over HTTP/2 when people keep many graphs open.
+them; serve the hub over HTTP/2 when people keep many graphs open. Behind `oauth2-proxy` the hub
+cannot see a sign-out, so a stream ends after 10 minutes and the browser reconnects through
+the proxy.
 
 ## Sign-in
 

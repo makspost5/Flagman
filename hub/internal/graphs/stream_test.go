@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -533,4 +534,77 @@ func TestStreamOutlivesReadTimeout(t *testing.T) {
 	if e := entrySeq(t, s.next(2*time.Second)); e.Seq != seq {
 		t.Fatalf("entry %d", e.Seq)
 	}
+}
+
+// A ping goes pingEvery after the last write, whatever came before it.
+func TestStreamPingAfterEvent(t *testing.T) {
+	h := newHub(t)
+	ivan := h.person("ivan")
+	g := h.publish(ivan, minimal)
+	const every = 300 * time.Millisecond
+	srv := h.serve(func(s *Service) { s.pingEvery = every })
+	s := open(t, srv, g.ID, "", http.StatusOK, bearer(ivan))
+	s.start(g.ID, 1)
+	ping := func() time.Time {
+		t.Helper()
+		for {
+			select {
+			case e, ok := <-s.events:
+				if !ok {
+					t.Fatal("the stream ended")
+				}
+				if e.name == "ping" {
+					return time.Now()
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("no ping")
+			}
+		}
+	}
+	for i := 0; i < 3; i++ {
+		ping()
+		time.Sleep(every / 3) // an event soon after a ping
+		h.comment(g.ID, "note", web("maria"))
+		got := s.next(2 * time.Second)
+		at := time.Now()
+		entrySeq(t, got)
+		if gap := ping().Sub(at); gap > every+every/2 {
+			t.Fatalf("ping %s after the event, want about %s", gap, every)
+		}
+	}
+}
+
+// A client that stops reading loses its stream, and its place under the limit, once a write
+// waits longer than writeTimeout.
+func TestStreamEndsForClientThatDoesNotRead(t *testing.T) {
+	h := newHub(t)
+	ivan := h.person("ivan")
+	g := h.publish(ivan, minimal)
+	srv := h.serve(func(s *Service) { s.writeTimeout = 200 * time.Millisecond })
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	fmt.Fprintf(conn, "GET /api/v1/graphs/%s/stream HTTP/1.1\r\nHost: hub\r\nAuthorization: Bearer %s\r\n\r\n", g.ID, ivan)
+	waitFor(t, func() bool { return h.svc.streams.open() == 1 })
+	text := strings.Repeat("x", EntryBody)
+	for i := 0; i < 3000 && h.svc.streams.open() > 0; i++ {
+		h.comment(g.ID, text, web("maria"))
+	}
+	waitFor(t, func() bool { return h.svc.streams.open() == 0 })
+}
+
+// A stream signed in through the proxy ends after proxyStreamLife; one with a token does not.
+func TestStreamThroughProxyEnds(t *testing.T) {
+	h := newHub(t)
+	ivan := h.person("ivan")
+	g := h.publish(ivan, minimal)
+	srv := h.serve(func(s *Service) { s.proxyStreamLife = 200 * time.Millisecond })
+	viaProxy := open(t, srv, g.ID, "", http.StatusOK, web("maria"))
+	withToken := open(t, srv, g.ID, "", http.StatusOK, bearer(ivan))
+	viaProxy.start(g.ID, 1)
+	withToken.start(g.ID, 1)
+	viaProxy.ends(2 * time.Second)
+	withToken.quiet(300 * time.Millisecond)
 }
