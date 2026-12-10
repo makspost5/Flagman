@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/makspost5/Flagman/hub/internal/auth"
+	"github.com/makspost5/Flagman/hub/internal/metrics"
 	"github.com/makspost5/Flagman/hub/internal/store"
 )
 
@@ -44,6 +45,8 @@ type Config struct {
 	// Identify checks again who sent a request (auth.Service.Identify), so that a stream ends
 	// when its credentials are revoked. nil: streams are not checked again.
 	Identify func(*http.Request) (auth.Identity, error)
+	// Metrics counts the open streams; nil counts nothing.
+	Metrics *metrics.Metrics
 }
 
 // Service serves the graph endpoints.
@@ -55,6 +58,7 @@ type Service struct {
 	baseURL string
 
 	streams         *broker
+	metrics         *metrics.Metrics
 	identify        func(*http.Request) (auth.Identity, error)
 	pingEvery       time.Duration // the stream's pace; tests shorten it
 	recheckEvery    time.Duration
@@ -66,7 +70,7 @@ type Service struct {
 // New prepares the graph endpoints.
 func New(db *sql.DB, cfg Config) *Service {
 	s := &Service{db: db, log: cfg.Log, now: cfg.Now, baseURL: strings.TrimRight(cfg.BaseURL, "/"),
-		identify: cfg.Identify, pingEvery: pingEvery, recheckEvery: recheckEvery, graphEvery: graphEvery,
+		identify: cfg.Identify, metrics: cfg.Metrics, pingEvery: pingEvery, recheckEvery: recheckEvery, graphEvery: graphEvery,
 		writeTimeout: writeTimeout, proxyStreamLife: proxyStreamLife}
 	if cfg.MaxStreams <= 0 {
 		cfg.MaxStreams = DefaultMaxStreams

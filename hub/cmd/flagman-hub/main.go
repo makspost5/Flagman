@@ -184,7 +184,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, onListen fu
 			return float64(n), err
 		})
 
-	graphSvc := graphs.New(st.DB, graphs.Config{BaseURL: cfg.BaseURL, Log: log, Identify: authn.Identify})
+	graphSvc := graphs.New(st.DB, graphs.Config{BaseURL: cfg.BaseURL, Log: log, Identify: authn.Identify, Metrics: m})
 	srv := &http.Server{
 		Handler: server.New(server.Options{Log: log, DB: st, Web: web.Static(), Version: version, Auth: authn,
 			BaseURL: cfg.BaseURL, Graphs: graphSvc, Metrics: m}),

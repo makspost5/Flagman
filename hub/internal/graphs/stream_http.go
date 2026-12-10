@@ -33,6 +33,8 @@ func (s *Service) Stream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.streams.leave(l)
+	s.metrics.StreamOpened()
+	defer s.metrics.StreamClosed()
 
 	rc := http.NewResponseController(w) // the hub's server has no WriteTimeout for this
 	h := w.Header()

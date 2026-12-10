@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/makspost5/Flagman/hub/internal/metrics"
 )
 
 // event is one thing read from a stream: an event, "retry", or "ping" for a comment line.
@@ -607,4 +609,34 @@ func TestStreamThroughProxyEnds(t *testing.T) {
 	withToken.start(g.ID, 1)
 	viaProxy.ends(2 * time.Second)
 	withToken.quiet(300 * time.Millisecond)
+}
+
+// flagman_hub_event_streams counts the open streams.
+func TestStreamMetrics(t *testing.T) {
+	h := newHub(t)
+	ivan := h.person("ivan")
+	g := h.publish(ivan, minimal)
+	m := metrics.New("test", time.Now())
+	srv := h.serve(func(s *Service) { s.metrics = m })
+	gauge := func() string {
+		var b strings.Builder
+		if err := m.Write(&b, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(b.String(), "\n") {
+			if strings.HasPrefix(line, "flagman_hub_event_streams ") {
+				return strings.TrimPrefix(line, "flagman_hub_event_streams ")
+			}
+		}
+		t.Fatal("no flagman_hub_event_streams")
+		return ""
+	}
+	s := open(t, srv, g.ID, "", http.StatusOK, bearer(ivan))
+	s.start(g.ID, 1)
+	if got := gauge(); got != "1" {
+		t.Fatalf("open streams %s, want 1", got)
+	}
+	open(t, srv, "nosuchgraph1", "", http.StatusNotFound, bearer(ivan)) // a refused stream is not counted
+	s.cancel()
+	waitFor(t, func() bool { return gauge() == "0" })
 }
