@@ -599,7 +599,11 @@ func TestCallbackState(t *testing.T) {
 		t.Fatalf("callback without the cookie: %d", rec.Code)
 	}
 	// a forged or changed sign-in cookie
-	forged := &http.Cookie{Name: sc.Name, Value: sc.Value[:len(sc.Value)-2] + "AA"}
+	// change a character in the middle: the last one of base64 may carry only unused bits,
+	// and a fixed replacement may equal what was there
+	mid := len(sc.Value) / 2
+	swap := map[bool]string{true: "B", false: "A"}[sc.Value[mid] == 'A']
+	forged := &http.Cookie{Name: sc.Name, Value: sc.Value[:mid] + swap + sc.Value[mid+1:]}
 	if rec := h.do("GET", cb, "", withCookies(forged)); rec.Code != http.StatusBadRequest {
 		t.Fatalf("forged cookie: %d", rec.Code)
 	}
