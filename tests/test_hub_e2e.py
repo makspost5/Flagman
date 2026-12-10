@@ -21,7 +21,7 @@ It runs only when both variables are set (CI does it, see .github/workflows/e2e.
     docker run --rm -p 127.0.0.1:8180:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin \\
       -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin -v "$PWD/hub/testdata/keycloak:/opt/keycloak/data/import:ro" \\
       quay.io/keycloak/keycloak:26.4 start-dev --import-realm
-    (cd hub && go build -o ../flagman-hub ./cmd/flagman-hub)
+    (cd hub && go build -o ../flagman-hub ./cmd/flagman-hub)   # flagman-hub.exe on Windows
     FLAGMAN_E2E_HUB=./flagman-hub FLAGMAN_E2E_KEYCLOAK=http://127.0.0.1:8180 \\
       python -m unittest -v tests.test_hub_e2e
 
@@ -52,6 +52,8 @@ from taskgraph import store
 
 HUB_BINARY = os.environ.get("FLAGMAN_E2E_HUB", "")
 KEYCLOAK = os.environ.get("FLAGMAN_E2E_KEYCLOAK", "").rstrip("/")
+# CI sets it: a missing variable is then a failure, not a skip
+REQUIRED = os.environ.get("FLAGMAN_E2E_REQUIRE") == "1"
 
 # The test realm allows sign-in only back to this address.
 HUB = "http://127.0.0.1:18081"
@@ -151,13 +153,17 @@ def _wait_for(what: str, check, timeout: float = WAIT, poll: float = 0.5):
         time.sleep(poll)
 
 
-@unittest.skipUnless(HUB_BINARY and KEYCLOAK,
+@unittest.skipUnless(HUB_BINARY and KEYCLOAK or REQUIRED,
                      "FLAGMAN_E2E_HUB and FLAGMAN_E2E_KEYCLOAK are not set")
 class HubEndToEndTest(unittest.TestCase):
     maxDiff = None
 
     def setUp(self) -> None:
+        if not (HUB_BINARY and KEYCLOAK):
+            self.fail("FLAGMAN_E2E_REQUIRE=1 but FLAGMAN_E2E_HUB or FLAGMAN_E2E_KEYCLOAK "
+                      "is not set")
         self.tmp = Path(tempfile.mkdtemp(prefix="flagman-e2e-"))
+        self.addCleanup(self._remove_tmp)
         self.home = self.tmp / "home"          # alice's home folder: ~/.flagman lives here
         self.tasks = self.tmp / "tasks"
         self.folder = self.tasks / TASK
@@ -167,7 +173,7 @@ class HubEndToEndTest(unittest.TestCase):
         self.outputs: list = []                # everything fm printed, checked for tokens
         self._start_hub()
 
-    def tearDown(self) -> None:
+    def _stop_hub(self) -> None:
         self.hub.terminate()
         try:
             self.hub.wait(10)
@@ -175,6 +181,8 @@ class HubEndToEndTest(unittest.TestCase):
             self.hub.kill()
             self.hub.wait()
         self._log_fh.close()
+
+    def _remove_tmp(self) -> None:
         if os.environ.get("FLAGMAN_E2E_KEEP"):
             sys.stderr.write("kept: %s\n" % self.tmp)
             return
@@ -202,6 +210,7 @@ class HubEndToEndTest(unittest.TestCase):
         self._log_fh = open(self.hub_log, "wb")
         self.hub = subprocess.Popen([HUB_BINARY, "serve"], env=env, stdout=self._log_fh,
                                     stderr=subprocess.STDOUT)
+        self.addCleanup(self._stop_hub)  # runs before _remove_tmp, even if setUp fails
         deadline = time.monotonic() + 30
         while True:
             try:
@@ -212,7 +221,8 @@ class HubEndToEndTest(unittest.TestCase):
                 pass
             if self.hub.poll() is not None or time.monotonic() > deadline:
                 self._log_fh.flush()
-                raise _fail("the hub did not start:\n%s" % self.hub_log.read_text("utf-8"))
+                raise _fail("the hub did not start (is 127.0.0.1:18081, the address the test "
+                            "realm allows, taken?):\n%s" % self.hub_log.read_text("utf-8"))
             time.sleep(0.3)
 
     def _env(self) -> dict:
@@ -267,6 +277,7 @@ class HubEndToEndTest(unittest.TestCase):
         alice, bob = Browser(), Browser()
         alice.sign_in("alice")
         bob.sign_in("bob")
+        self.bob = bob
 
         self.login(alice)
         gid = self.publish(bob)
@@ -291,24 +302,24 @@ class HubEndToEndTest(unittest.TestCase):
     def login(self, alice: Browser) -> None:
         """fm signs in with the device flow; alice confirms the code in her browser."""
         cmd = [sys.executable, str(FM), "hub", "login", HUB]
-        p = subprocess.Popen(cmd, env=self._env(), cwd=str(self.tmp), stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE, text=True, encoding="utf-8")
         lines: list = []
-        reader = threading.Thread(target=lambda: lines.extend(p.stdout), daemon=True)
-        reader.start()
-        try:
-            code = _wait_for("the code fm shows", lambda: next(
-                (m.group(1) for m in (re.search(r"enter the code (\S+)", ln) for ln in lines)
-                 if m), None), timeout=30)
-            page = alice.form("/device", {"action": "check", "code": code})
-            self.assertIn("@alice", page)
-            alice.form("/device", {"action": "approve", "code": code})
-            p.wait(60)
-        finally:
-            if p.poll() is None:
-                p.kill()
-        reader.join(5)
-        out = "".join(lines) + p.stderr.read()
+        with subprocess.Popen(cmd, env=self._env(), cwd=str(self.tmp), stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True, encoding="utf-8") as p:
+            reader = threading.Thread(target=lambda: lines.extend(p.stdout), daemon=True)
+            reader.start()
+            try:
+                code = _wait_for("the code fm shows", lambda: next(
+                    (m.group(1) for m in (re.search(r"enter the code (\S+)", ln)
+                                          for ln in lines) if m), None), timeout=30)
+                page = alice.form("/device", {"action": "check", "code": code})
+                self.assertIn("@alice", page)
+                alice.form("/device", {"action": "approve", "code": code})
+                p.wait(60)
+            finally:
+                if p.poll() is None:
+                    p.kill()
+                reader.join(5)
+        out = "".join(lines)
         self.outputs.append("$ fm hub login\n" + out)
         self.assertEqual(p.returncode, 0, out)
         self.assertIn("ok: signed in to %s as @alice (Alice Admin)" % HUB, out)
@@ -323,7 +334,21 @@ class HubEndToEndTest(unittest.TestCase):
             "device_code": start["device_code"]})
         self.assertEqual(status, 200, tok)
         self.other_machine = tok["access_token"]
-        self.tokens = [tok["access_token"], tok["refresh_token"]]
+        self.tokens = [tok["access_token"], tok["refresh_token"]] + self.fm_tokens()
+        self.tokens += [c.value for b in (alice, self.bob) for c in b.jar if len(c.value) > 16]
+
+    def fm_tokens(self) -> list:
+        """The tokens fm stored, read the way fm reads them (DPAPI on Windows), kept in
+        memory only: to make sure none of them shows up anywhere."""
+        code = ("import json, sys; sys.path.insert(0, sys.argv[1]); "
+                "from taskgraph import hubhome; c = hubhome.load_credentials(); "
+                "print(json.dumps([c['refresh_token'], c['access_token']]))")
+        p = subprocess.run([sys.executable, "-c", code, str(SCRIPTS)], env=self._env(),
+                           capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        tokens = [t for t in json.loads(p.stdout) if t]
+        self.assertEqual(len(tokens), 2)
+        return tokens
 
     def publish(self, bob: Browser) -> str:
         """A published graph is on the hub; later changes follow in the background."""
@@ -438,6 +463,7 @@ class HubEndToEndTest(unittest.TestCase):
 
     def logout(self, alice: Browser) -> None:
         """Signing out revokes the token on the hub and forgets it here."""
+        self.tokens += self.fm_tokens()  # refreshed meanwhile, if it was
         self.assertIn("ok: signed out of %s" % HUB, self.fm("hub", "logout"))
         self.assertFalse((self.home / ".flagman" / "credentials.json").exists())
         status, _, page = alice.open(HUB + "/tokens")

@@ -2,7 +2,8 @@ name: e2e
 
 # fm against a real hub: tests/test_hub_e2e.py starts flagman-hub with the Keycloak test
 # realm and runs fm through sign-in, publish, a snapshot conflict, a confirmed note and an
-# answer from the web. Runs when either half changes.
+# answer from the web. Runs when either half changes. Do not make these jobs required checks
+# in branch protection: PRs that change neither half would never report them.
 on:
   push:
     branches: [main]
@@ -32,6 +33,8 @@ concurrency:
 
 env:
   PYTHONUTF8: "1"
+  # without the hub or Keycloak the test fails instead of being skipped
+  FLAGMAN_E2E_REQUIRE: "1"
 
 jobs:
   linux:
@@ -76,11 +79,7 @@ jobs:
         env:
           FLAGMAN_E2E_HUB: ${{ github.workspace }}/hub/flagman-hub
           FLAGMAN_E2E_KEYCLOAK: http://127.0.0.1:8180
-        # The test skips without the variables; make sure it really ran and passed.
-        run: |
-          set -o pipefail
-          python -m unittest -v tests.test_hub_e2e 2>&1 | tee e2e.log
-          grep -q -- '^test_scenario .* \.\.\. ok$' e2e.log
+        run: python -m unittest -v tests.test_hub_e2e
 
   # GitHub's Windows runners run no Linux containers and no WSL 2, so the hub runs as a
   # Windows binary here and Keycloak from its release archive: what this job proves is fm
@@ -133,11 +132,11 @@ jobs:
           FLAGMAN_E2E_KEYCLOAK: http://127.0.0.1:8180
           KC_BOOTSTRAP_ADMIN_USERNAME: admin
           KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+          KC_HTTP_PORT: "8180"
         run: |
-          set -o pipefail
-          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export JAVA_HOME="${JAVA_HOME_21_X64:?no JDK 21 on the runner}"
           kc="$RUNNER_TEMP/keycloak-$KEYCLOAK_VERSION"
-          "$kc/bin/kc.bat" start-dev --import-realm --http-port=8180 > "$RUNNER_TEMP/keycloak.log" 2>&1 &
+          "$kc/bin/kc.bat" start-dev --import-realm > "$RUNNER_TEMP/keycloak.log" 2>&1 &
           up=0
           for i in $(seq 120); do
             if curl -fsS "$FLAGMAN_E2E_KEYCLOAK/realms/flagman-test/.well-known/openid-configuration" >/dev/null 2>&1; then
@@ -147,7 +146,6 @@ jobs:
           done
           if [ "$up" != 1 ]; then cat "$RUNNER_TEMP/keycloak.log"; exit 1; fi
           status=0
-          python -m unittest -v tests.test_hub_e2e 2>&1 | tee e2e.log || status=$?
+          python -m unittest -v tests.test_hub_e2e || status=$?
           taskkill //F //T //IM java.exe > /dev/null 2>&1 || true
           [ "$status" = 0 ] || { tail -n 50 "$RUNNER_TEMP/keycloak.log"; exit "$status"; }
-          grep -q -- '^test_scenario .* \.\.\. ok' e2e.log
