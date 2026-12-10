@@ -117,7 +117,8 @@ fm hub login https://flagman.example.com
 
 `docker compose logs hub` shows the hub's log: JSON lines, one per request, and audit lines
 with `"msg":"audit"`. The audit also goes to a table in the database, which the hub never
-trims; see [Audit](../../hub/README.md#audit). The log never has tokens, codes, passwords or the text of notes.
+trims; see [Audit](../../hub/README.md#audit). The log never has tokens, codes, passwords
+or the text of notes.
 
 ## Network
 
@@ -222,12 +223,17 @@ and SQLite would apply them to the backup.
 A restore takes the hub back to the moment of the backup, for everyone:
 
 - Entries hidden since the backup are visible again: hide them again.
-- Snapshots and entries written since then are gone. A machine that publishes a graph gets a
-  conflict on its next sync ("the hub holds a version this machine did not send"); there run
-  `fm hub publish TASK --overwrite` to send the graph as it is now.
-- `fm` remembers the last journal entry it pulled. Entries the hub writes after the restore
-  reuse those numbers, and `fm` does not see them until the journal grows past where it was. A backup made by an older hub is migrated when
-the hub starts. The hub refuses a backup made by a newer hub: run that version on it.
+- Snapshots and entries written since then are gone from the hub.
+- The machine that publishes a graph stops sending it, with "the hub holds another version
+  of this graph". Every machine with the graph keeps the journal entries it pulled, the
+  removed ones too, and never pulls the entries the hub writes under numbers it already had.
+  On each of them, delete `cursor.json` and `inbox.jsonl` in `~/.flagman/state/<graph id>/`
+  (the id is the last part of the graph's link, `/g/<graph id>`; leave the other files, they
+  hold notes not sent yet). On the machine that publishes, then run
+  `fm hub publish TASK --overwrite`.
+
+A backup made by an older hub is migrated when the hub starts. The hub refuses a backup made
+by a newer hub: run that version on it.
 
 ## Upgrade
 
