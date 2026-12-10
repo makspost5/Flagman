@@ -116,7 +116,8 @@ fm hub login https://flagman.example.com
 ```
 
 `docker compose logs hub` shows the hub's log: JSON lines, one per request, and audit lines
-with `"msg":"audit"`. The log never has tokens, codes, passwords or the text of notes.
+with `"msg":"audit"`. The audit also goes to a table in the database, which the hub never
+trims; see [Audit](../../hub/README.md#audit). The log never has tokens, codes, passwords or the text of notes.
 
 ## Network
 
@@ -193,8 +194,11 @@ storage from there, and remove old ones. A cron line for every night at 03:00:
 0 3 * * * cd /opt/flagman && docker compose exec -T hub /flagman-hub backup /backups/hub-$(date -u +\%Y\%m\%d).db
 ```
 
-A backup holds everything the hub knows: graphs, notes, who signed in, and the hashes of
-tokens (never the tokens). Keep it as you keep the server.
+A backup holds everything the hub knows: graphs, notes, who signed in, the hashes of tokens
+(never the tokens), and the [audit log](../../hub/README.md#audit), which keeps the text of
+every hidden entry and is never trimmed by the hub. So a secret someone pasted into the
+journal and an admin hid is still in every later backup. Keep backups as you keep the server,
+and decide how long to keep them by your data-protection rules.
 
 Without a path, `flagman-hub backup` writes to `backups/` in the data directory
 (`/data/backups` in the image), which is inside the volume.
@@ -213,7 +217,16 @@ docker compose start hub
 ```
 
 Remove `hub.db-wal` and `hub.db-shm` as above: they belong to the database being replaced,
-and SQLite would apply them to the backup. A backup made by an older hub is migrated when
+and SQLite would apply them to the backup.
+
+A restore takes the hub back to the moment of the backup, for everyone:
+
+- Entries hidden since the backup are visible again: hide them again.
+- Snapshots and entries written since then are gone. A machine that publishes a graph gets a
+  conflict on its next sync ("the hub holds a version this machine did not send"); there run
+  `fm hub publish TASK --overwrite` to send the graph as it is now.
+- `fm` remembers the last journal entry it pulled. Entries the hub writes after the restore
+  reuse those numbers, and `fm` does not see them until the journal grows past where it was. A backup made by an older hub is migrated when
 the hub starts. The hub refuses a backup made by a newer hub: run that version on it.
 
 ## Upgrade

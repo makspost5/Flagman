@@ -167,9 +167,9 @@ tokens never are.
 ## Logs
 
 JSON lines on stdout, one per request: method, path, status, duration; audit events as lines
-with `"msg":"audit"`. Query strings and
-request bodies are never logged; paths are cut at 256 bytes. Health checks and scrapes of
-`/metrics` are logged at `debug` level. The start line gives the schema version and how many migrations were applied.
+with `"msg":"audit"`. Query strings and request bodies are never logged; paths are cut at 256
+bytes. Health checks and scrapes of `/metrics` are logged at `debug` level. The start line
+gives the schema version and how many migrations were applied.
 
 ## Audit
 
@@ -185,8 +185,9 @@ grow with it.
 When an entry is hidden, its text and the reason are kept in the audit table only (column
 `private`), never on stdout, so that a secret pasted into the journal does not spread into
 the log collector. The hub overwrites deleted content in its database file
-(`secure_delete`); a hidden text may still be in the WAL file until it is overwritten, and
-in backups made before the entry was hidden. For 7 days the `idempotency_keys` table also
+(`secure_delete`); a hidden text may still be in the WAL file until it is overwritten, it is
+in every backup (in the audit table), and in backups made before the entry was hidden it is
+also the entry itself. For 7 days the `idempotency_keys` table also
 keeps a SHA-256 of the request that wrote the entry: not the text, but a short secret could
 be guessed from it by someone who has the database file. Reading the audit and erasing
 hidden text from the web come later; until then an admin of the hub's host reads the table
