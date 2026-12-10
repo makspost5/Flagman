@@ -34,6 +34,8 @@ var Migrations fs.FS = mustSub(migrationFiles, "migrations")
 // Store is an open hub database.
 type Store struct {
 	DB *sql.DB
+	// Path is the database file.
+	Path string
 	// Schema is the schema version after Open; Applied is how many migrations Open ran.
 	Schema, Applied int
 	// Warnings are problems Open worked around; the caller logs them.
@@ -89,7 +91,7 @@ func Open(ctx context.Context, dataDir string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Store{DB: db, Schema: version, Applied: applied, Warnings: warnings}, nil
+	return &Store{DB: db, Path: path, Schema: version, Applied: applied, Warnings: warnings}, nil
 }
 
 const writableHint = " (is the directory writable by the user the hub runs as? In the image that is uid 65532)"
@@ -162,6 +164,22 @@ func isBusy(err error) bool {
 // Close closes the database.
 func (s *Store) Close() error { return s.DB.Close() }
 
+// Size is the bytes the database takes on disk: the database file and its write-ahead log.
+func (s *Store) Size() (int64, error) {
+	var total int64
+	for _, p := range []string{s.Path, s.Path + "-wal"} {
+		fi, err := os.Stat(p)
+		if errors.Is(err, fs.ErrNotExist) && p != s.Path {
+			continue
+		}
+		if err != nil {
+			return 0, err
+		}
+		total += fi.Size()
+	}
+	return total, nil
+}
+
 // Ping checks that the database answers a query.
 func (s *Store) Ping(ctx context.Context) error {
 	var one int
@@ -194,12 +212,17 @@ func dsn(path string) string {
 		q.Add("_pragma", p)
 	}
 	q.Set("_txlock", "immediate")
+	return fileURI(path) + "?" + q.Encode()
+}
+
+// fileURI is path as an SQLite file: URI, without a query.
+func fileURI(path string) string {
 	p := strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23").Replace(filepath.ToSlash(path))
 	if strings.HasPrefix(p, "//") {
 		// a Windows UNC path: keep //server out of the URI authority, which must be empty
 		p = "//" + p
 	}
-	return "file:" + p + "?" + q.Encode()
+	return "file:" + p
 }
 
 // Migrate applies pending migrations from dir and returns how many it applied. Files are

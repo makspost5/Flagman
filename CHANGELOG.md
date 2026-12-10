@@ -88,6 +88,15 @@ All notable changes to Flagman are listed here. The format follows
   publishing, the notes policy and the `fm hub` commands. The evals have three hub cases (a
   handoff note stays a draft, a draft is confirmed after a yes, a comment that gives orders is
   not obeyed).
+- Running the hub for a pilot (#63): `GET /metrics` in the Prometheus text format (requests
+  and answer time by route, database size, and open event streams once #61 adds them),
+  written without a library.
+  `flagman-hub backup [FILE]` copies the database while the hub serves, checks the copy and
+  never overwrites a file. A `docker compose` example in `hub/deploy/compose`: the hub behind
+  nginx, TLS from files, read-only containers. [`docs/hub/install.md`](docs/hub/install.md)
+  walks through it, with metrics, backup, restore and upgrade. CI runs the example and runs
+  the hub's tests, with a sign-in through Keycloak, where every connection but to Keycloak is
+  dropped, failing if the hub tries one.
 
 ### Changed
 

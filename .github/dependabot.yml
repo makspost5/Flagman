@@ -16,6 +16,11 @@ updates:
     schedule:
       interval: weekly
 
+  - package-ecosystem: docker-compose
+    directory: /hub/deploy/compose
+    schedule:
+      interval: weekly
+
   - package-ecosystem: gomod
     directory: /hub
     schedule:

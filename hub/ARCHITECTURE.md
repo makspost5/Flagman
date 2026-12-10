@@ -11,7 +11,7 @@ the SQLite driver. Inside, it is a modular monolith: one package per feature und
 
 ```
 net/http server (cmd/flagman-hub)
-  └─ server.New: security headers → request log → auth.Middleware (who is calling)
+  └─ server.New: security headers → request log and metrics → auth.Middleware (who is calling)
        └─ routes.go: the route → a feature's handler (graphs/http.go)
             └─ service.go: may this person do it, in one transaction
                  ├─ rules.go, validate.go: pure decisions
@@ -22,13 +22,14 @@ net/http server (cmd/flagman-hub)
 
 | Package | Kind | What it holds |
 |---|---|---|
-| `cmd/flagman-hub` | program | `main` only calls `run(ctx, args, getenv, ...)`. `run` reads the settings, opens the store, builds the services and serves until a signal, then stops gracefully. |
+| `cmd/flagman-hub` | program | `main` only calls `run(ctx, args, getenv, ...)`. `run` reads the settings, opens the store, builds the services and serves until a signal, then stops gracefully; or runs one of the other commands (`healthcheck`, `backup`). |
 | `internal/server` | server | `routes.go`: every route of the hub in one file. `server.go`: the middleware, plus the small handlers of its own (health, `/api/v1/info`, `/api/v1/me`, static files). |
 | `internal/auth` | feature | Who is calling: web sessions (OIDC, trusted proxy, emergency admin), fm's device flow and tokens, `Identity`. |
 | `internal/graphs` | feature | Graphs: their snapshots, their journal of entries (`journal_*.go`), the live stream (`stream_*.go`), export and deletion. |
 | `internal/api` | base | The protocol's common ground: reading JSON bodies by the protocol's rules, and writing answers and errors. |
 | `internal/store` | base | Opening SQLite, migrations, `InTx` (`tx.go`), the time format (`time.go`), the audit log (`audit.go`). |
 | `internal/config` | base | Settings from the environment, checked at start. |
+| `internal/metrics` | base | Counters for `/metrics`, written in the Prometheus text format without a library. A nil `*Metrics` counts nothing: a feature that counts (the event streams, #61) takes one through its `Config`, and its tests pass none. |
 
 The journal is not a feature of its own: an entry moves the graph's `last_seq` in the same
 transaction, refers to items of the current snapshot, and is deleted and exported with the

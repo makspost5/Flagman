@@ -13,6 +13,7 @@ import (
 	"github.com/makspost5/Flagman/hub/internal/api"
 	"github.com/makspost5/Flagman/hub/internal/auth"
 	"github.com/makspost5/Flagman/hub/internal/graphs"
+	"github.com/makspost5/Flagman/hub/internal/metrics"
 )
 
 // Pinger reports whether a dependency (the database) is usable.
@@ -27,8 +28,9 @@ type Options struct {
 	Web     fs.FS // static web assets, served at /
 	Version string
 	Auth    *auth.Service
-	BaseURL string          // FLAGMAN_HUB_BASE_URL; empty: the URL a request came to
-	Graphs  *graphs.Service // nil: no graph endpoints (tests of the server alone)
+	BaseURL string           // FLAGMAN_HUB_BASE_URL; empty: the URL a request came to
+	Graphs  *graphs.Service  // nil: no graph endpoints (tests of the server alone)
+	Metrics *metrics.Metrics // nil: New makes its own
 }
 
 // API is the version of the hub protocol this hub speaks (docs/hub/protocol.md).
@@ -49,13 +51,27 @@ const csp = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 's
 // New returns the hub's HTTP handler: the routes of routes.go behind the middleware that
 // every request goes through.
 func New(o Options) http.Handler {
-	return securityHeaders(logRequests(o.Log, o.Auth.Middleware(newMux(o))))
+	if o.Metrics == nil {
+		o.Metrics = metrics.New(o.Version, time.Now())
+	}
+	return securityHeaders(observe(o.Log, o.Metrics, o.Auth.Middleware(withRoute(newMux(o)))))
 }
 
 func newMux(o Options) *http.ServeMux {
 	mux := http.NewServeMux()
 	addRoutes(mux, o)
 	return mux
+}
+
+// handleMetrics serves the counters in the Prometheus text format. It needs no sign-in, like
+// the health checks: keep it inside the network, the reverse proxy should not pass it on
+// (docs/hub/install.md).
+func handleMetrics(m *metrics.Metrics) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", metrics.ContentType)
+		w.Header().Set("Cache-Control", "no-store")
+		_ = m.Write(w, time.Now())
+	}
 }
 
 // handleHealthz is liveness: the process serves HTTP. It never touches the database, so a
@@ -191,17 +207,20 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
-// logRequests writes one JSON line per request. It logs the path only, never the query
-// string or bodies: those may carry codes, tokens or note text (and secrets must never be
-// put in paths). Long paths are cut, health checks are logged at debug level, so scanners
-// and probes do not flood the log.
-func logRequests(log *slog.Logger, next http.Handler) http.Handler {
+// observe writes one JSON line per request and counts it in the metrics. It logs the path
+// only, never the query string or bodies: those may carry codes, tokens or note text (and
+// secrets must never be put in paths). Long paths are cut; health checks and scrapes of
+// /metrics are logged at debug level, so probes do not flood the log. The metrics count the
+// route that served the request, not its path (see withRoute).
+func observe(log *slog.Logger, m *metrics.Metrics, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
-		next.ServeHTTP(rec, r)
+		route := new(string)
+		next.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), routeKey{}, route)))
+		m.Request(*route, rec.status, time.Since(start))
 		level := slog.LevelInfo
-		if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" {
+		if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" || r.URL.Path == "/metrics" {
 			level = slog.LevelDebug
 		}
 		log.Log(r.Context(), level, "request",
@@ -210,6 +229,21 @@ func logRequests(log *slog.Logger, next http.Handler) http.Handler {
 			"status", rec.status,
 			"duration_ms", time.Since(start).Milliseconds(),
 		)
+	})
+}
+
+type routeKey struct{}
+
+// withRoute tells observe which route served a request. The mux sets the pattern on the
+// request it was given, and middleware between the two (auth) passes a copy, so the pattern
+// travels back through a slot that observe put in the context. A request no route takes
+// (a method not allowed) leaves it empty.
+func withRoute(mux *http.ServeMux) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mux.ServeHTTP(w, r)
+		if slot, ok := r.Context().Value(routeKey{}).(*string); ok {
+			*slot = r.Pattern
+		}
 	})
 }
 

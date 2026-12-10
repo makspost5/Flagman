@@ -26,6 +26,7 @@ func TestRoutes(t *testing.T) {
 		{"GET", "/healthz", "GET /healthz", "handleHealthz"},
 		{"GET", "/readyz", "GET /readyz", "handleReadyz"},
 		{"GET", "/version", "GET /version", "handleVersion"},
+		{"GET", "/metrics", "GET /metrics", "handleMetrics"},
 		{"GET", "/signin", "GET /signin", "/internal/auth.(*Service).SignInPage-fm"},
 		{"GET", "/auth/oidc", "GET /auth/oidc", "/internal/auth.(*Service).StartOIDC-fm"},
 		{"GET", "/auth/callback", "GET /auth/callback", "/internal/auth.(*Service).FinishOIDC-fm"},
