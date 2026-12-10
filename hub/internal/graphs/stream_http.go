@@ -53,15 +53,18 @@ func (s *Service) Stream(w http.ResponseWriter, r *http.Request) {
 	send := func(events ...[]byte) bool {
 		// A client that stops reading, or whose network went away without a word, must not
 		// hold the stream (and its place under the limit) until TCP gives up.
-		if err := rc.SetWriteDeadline(time.Now().Add(s.writeTimeout)); err != nil {
-			return false
-		}
-		for _, e := range events {
+		for _, e := range events { // each event has its own time, so a long replay is not cut
+			if err := rc.SetWriteDeadline(time.Now().Add(s.writeTimeout)); err != nil {
+				return false
+			}
 			if _, err := w.Write(e); err != nil {
 				return false
 			}
 		}
 		ping.Reset(s.pingEvery)
+		if err := rc.SetWriteDeadline(time.Now().Add(s.writeTimeout)); err != nil {
+			return false
+		}
 		return rc.Flush() == nil
 	}
 	// push sends what changed; open false ends the stream.
@@ -85,16 +88,18 @@ func (s *Service) Stream(w http.ResponseWriter, r *http.Request) {
 	if _, open := push(); !open {
 		return
 	}
-	recheck := time.NewTicker(s.recheckEvery)
-	defer recheck.Stop()
 	// A sign-in through the proxy is the proxy's to check, and the hub sees only the headers
 	// this request came with: the stream ends after a while, and the browser reconnects
 	// through the proxy.
-	var end <-chan time.Time
+	var end, recheck <-chan time.Time
 	if who.Via == "proxy" {
 		t := time.NewTimer(s.proxyStreamLife)
 		defer t.Stop()
 		end = t.C
+	} else {
+		t := time.NewTicker(s.recheckEvery)
+		defer t.Stop()
+		recheck = t.C
 	}
 	for {
 		open := true
@@ -113,7 +118,7 @@ func (s *Service) Stream(w http.ResponseWriter, r *http.Request) {
 			if wrote, open = push(); open && !wrote {
 				open = send([]byte(": ping\n\n"))
 			}
-		case <-recheck.C:
+		case <-recheck:
 			open = s.stillSignedIn(r, who.User.ID)
 		}
 		if !open {

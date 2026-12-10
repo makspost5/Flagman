@@ -672,8 +672,7 @@ Every 20 seconds without events the hub sends a comment line `: ping`, so that p
 the connection open. A person may have 20 open streams at most, whatever the credentials;
 over the limit the request gets `429 too_many_streams` with `Retry-After: 30`. A hub that is
 stopping ends its streams (the browser reconnects to the next one) and answers new ones
-`503 unavailable`. A stream whose client does not take an event within 30 seconds is
-closed.
+`503 unavailable`. A stream is closed when a write to its client waits 30 seconds.
 
 ```
 retry: 3000

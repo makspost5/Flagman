@@ -541,7 +541,7 @@ func TestStreamPingAfterEvent(t *testing.T) {
 	h := newHub(t)
 	ivan := h.person("ivan")
 	g := h.publish(ivan, minimal)
-	const every = 300 * time.Millisecond
+	const every = time.Second
 	srv := h.serve(func(s *Service) { s.pingEvery = every })
 	s := open(t, srv, g.ID, "", http.StatusOK, bearer(ivan))
 	s.start(g.ID, 1)
@@ -568,7 +568,7 @@ func TestStreamPingAfterEvent(t *testing.T) {
 		got := s.next(2 * time.Second)
 		at := time.Now()
 		entrySeq(t, got)
-		if gap := ping().Sub(at); gap > every+every/2 {
+		if gap := ping().Sub(at); gap > every*7/5 { // a ticker would make it about 5/3
 			t.Fatalf("ping %s after the event, want about %s", gap, every)
 		}
 	}

@@ -3,8 +3,8 @@
 // "Endpoints", "Snapshots", "Journal entries" and "Live updates (SSE)"). The journal is here
 // and not in a package of its own because it lives in the graph's row: an entry moves
 // last_seq in the same transaction, refers to items of the current snapshot, and goes with
-// the graph when it is deleted or exported. The live stream (stream_*.go) is here for the same reason: its events
-// are the graph's own changes, read from the graph's rows.
+// the graph when it is deleted or exported. The live stream (stream_*.go) is here for the
+// same reason: its events are the graph's own changes, read from the graph's rows.
 //
 // The package follows hub/ARCHITECTURE.md: http.go turns requests into calls and errors into
 // answers, service.go holds the rules that need the database and runs the transactions,
