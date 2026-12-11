@@ -279,15 +279,17 @@ def _task_links(graph: dict) -> set:
 
 def fill_hub_ids(graph: dict, folder: Path) -> list[str]:
     """Write `sub.hub` into the items linked to a sibling folder that is published now (in
-    place); returns their ids. Only an id goes to the hub snapshot, never a folder name."""
+    place); returns their ids. A stored id that is no longer the sibling's (it was
+    unpublished and published again as a new graph) is replaced. Only an id goes to the hub
+    snapshot, never a folder name."""
     filled = []
     for it in graph.get("items") or []:
         sub = it.get("sub")
-        if not isinstance(sub, dict) or not sub.get("task") or sub.get("hub"):
+        if not isinstance(sub, dict) or not sub.get("task"):
             continue
         child = sibling(folder, sub["task"])
         gid = _published_id(child) if child is not None else None
-        if gid:
+        if gid and gid != sub.get("hub"):
             sub["hub"] = gid
             filled.append(it["id"])
     return filled

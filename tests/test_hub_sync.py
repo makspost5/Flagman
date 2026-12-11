@@ -715,6 +715,29 @@ class SubgraphSyncTests(SyncTestCase):
         _, out, _ = self.fm("show")
         self.assertNotIn("не опубликован", out)
 
+    def test_a_stale_hub_id_of_a_local_subgraph_is_replaced(self):
+        sib = self.sibling()
+        self.assertEqual(self.fm("sub", "3", "SIB")[0], 0)
+        self.publish()
+        self.assertEqual(run(["hub", "publish", str(sib)])[0], 0)
+        old_id = hubstate.find(hubstate.load_registry(), sib)["id"]
+        self.sync()
+        self.assertEqual(store.load(self.folder)["items"][2]["sub"]["hub"], old_id)
+        # SIB is unpublished and published again: a new graph on the hub
+        code, _, err = run(["hub", "unpublish", str(sib), "--delete"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(run(["hub", "publish", str(sib)])[0], 0)
+        new_id = hubstate.find(hubstate.load_registry(), sib)["id"]
+        self.assertNotEqual(new_id, old_id)
+        hubstate.mark(self.folder)
+        self.sync()
+        graph = store.load(self.folder)
+        self.assertEqual(graph["items"][2]["sub"], {"task": "SIB", "hub": new_id})
+        self.assertEqual(self.hub_item(self.entry()["id"])["sub"], new_id)
+        msg = graph["history"][-1]["msg"]
+        self.assertIn("3: подграф → хаб %s" % new_id, msg)
+        self.assertNotIn("SIB", msg)
+
     def test_no_folder_name_reaches_the_hub(self):
         sib = self.sibling("PAY-FOLDER", key="T-9")
         self.assertEqual(self.fm("sub", "3", "PAY-FOLDER")[0], 0)
