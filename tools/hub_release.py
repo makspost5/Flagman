@@ -14,6 +14,9 @@ Steps, in order (the release workflow runs each one):
   verify   check every signature and checksum against the public key, the offline way
            (openssl) and the cosign way; unpack the bundle and check it as a user would
 
+  signing-config  only make OUT/work/signing-config.json, the Rekor v2 config that sign
+           uses (a read-only fetch of Sigstore's TUF root; the dry run checks it this way)
+
 Artifacts go to OUT/release, scratch files to OUT/work (OUT is --out, default dist/hub).
 docs/hub/releases.md describes the artifacts and how to verify them.
 
@@ -179,7 +182,8 @@ def rekor_v2_only(config: dict) -> dict:
         raise ReleaseError("cosign's signing config names no Rekor v2 log")
     if not config.get("tsaUrls"):
         raise ReleaseError("cosign's signing config names no timestamp authority, which Rekor v2 needs")
-    return {**config, "rekorTlogUrls": logs}
+    # one log left, so "any" of them: a selector from the full list might ask for more
+    return {**config, "rekorTlogUrls": logs, "rekorTlogConfig": {"selector": "ANY"}}
 
 
 def signature_from_bundle(bundle: dict) -> bytes:
@@ -527,7 +531,7 @@ class Release:
 
 def main(argv: list[str]) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
-    p.add_argument("step", choices=["build", "scan", "sign", "tag", "verify"])
+    p.add_argument("step", choices=["build", "scan", "sign", "tag", "verify", "signing-config"])
     p.add_argument("--version", required=True, help="release version without the v, e.g. 2.0.0")
     p.add_argument("--image", required=True, help="image repository, e.g. ghcr.io/makspost5/flagman-hub")
     p.add_argument("--out", default=str(ROOT / "dist" / "hub"), help="output directory (default: dist/hub)")
@@ -540,7 +544,7 @@ def main(argv: list[str]) -> int:
     a = p.parse_args(argv)
     try:
         r = Release(a)
-        getattr(r, a.step)()
+        getattr(r, a.step.replace("-", "_"))()
     except (ReleaseError, OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

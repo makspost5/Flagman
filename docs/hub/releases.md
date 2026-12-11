@@ -75,8 +75,7 @@ With network access and [cosign](https://docs.sigstore.dev/cosign/system_config/
 3.x. Releases are signed with cosign 3, which stores image signatures as sigstore bundles;
 cosign 2.x does not read them by default. Signatures of a release are also recorded in
 Sigstore's public Rekor v2 transparency log, with a signed timestamp from Sigstore's timestamp
-authority; these commands check both. Use cosign 3.1 or newer: older versions may not read
-Rekor v2 entries.
+authority; these commands check the log entry.
 
 ```
 cosign verify --key cosign.pub ghcr.io/makspost5/flagman-hub:X.Y.Z
