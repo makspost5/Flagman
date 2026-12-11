@@ -7,6 +7,7 @@ hub (Go) and fm (Python) implement the same rules and run the same fixtures.
 """
 from __future__ import annotations
 
+import copy
 import io
 import ipaddress
 import json
@@ -472,7 +473,11 @@ class SnapshotTests(unittest.TestCase):
         for case in cases:
             with self.subTest(case["name"]):
                 self.assertEqual(request_problems(case["endpoint"], case["request"]), [])
-                self.assertEqual(model.validate(case["request"]["snapshot"]), [])
+                # in a snapshot `sub` is the hub graph id (a string), not the local object
+                snap = copy.deepcopy(case["request"]["snapshot"])
+                for it in snap.get("items") or []:
+                    it.pop("sub", None)
+                self.assertEqual(model.validate(snap), [])
 
     def test_invalid_requests(self):
         cases = load("snapshot/invalid.json")

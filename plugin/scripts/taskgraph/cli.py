@@ -8,7 +8,7 @@ import sys
 import webbrowser
 from pathlib import Path
 
-from . import model, store
+from . import model, store, subgraphs
 from .model import GraphError
 
 USAGE = """\
@@ -26,6 +26,8 @@ usage: fm [--root DIR] TASK COMMAND [ARGS]   (arguments are key=value)
   add ID TITLE [group= session= stage= status= after=DEP,DEP summary= wait=]
          [detail=TEXT]... [file=PATH]... [link=LABEL|HREF]...
   rm ID
+  sub ID TARGET|-         link an item to a subgraph (a task folder next to this one, a hub
+         graph URL or id); its status then follows the subgraph. sub ID -  unlinks
   dep ID (+DEP | -DEPID)... [note=TEXT]      DEP is ID[@STAGE][:part]
   group ID [title=] [estimate=]
   session ID [name= dir= note= queue=a,b,c]
@@ -129,6 +131,20 @@ def _check_status(value: str) -> str:
     return value
 
 
+class LinkedItem(GraphError):
+    """A hand status change on an item that follows a subgraph; _run adds the task name."""
+
+    def __init__(self, iid: str, sub: dict) -> None:
+        super().__init__("")
+        self.iid = iid
+        self.what = sub.get("task") or sub.get("hub")
+
+
+def _refuse_linked(it: dict) -> None:
+    if isinstance(it.get("sub"), dict):
+        raise LinkedItem(it.get("id"), it["sub"])
+
+
 def _apply_stage_status(graph: dict, it: dict, stage, status, wait) -> list[str]:
     """Shared by `set` and `add`; returns "key=value" words for the message."""
     old_status = it.get("status")
@@ -223,6 +239,8 @@ def _cmd_set(folder: Path, args: list[str]):
 
     def change(graph: dict) -> str:
         it = _find_item(graph, pos[0])
+        if "status" in o or "stage" in o:
+            _refuse_linked(it)  # a stage can finish the item, so it counts as a status change
         words = _apply_stage_status(graph, it, _one(o, "stage"), _one(o, "status"),
                                     _one(o, "wait"))
         for key in ("summary", "title"):
@@ -246,6 +264,7 @@ def _shortcut(name: str, folder: Path, args: list[str]):
 
     def change(graph: dict) -> str:
         it = _find_item(graph, pos[0])
+        _refuse_linked(it)
         stage = status = wait = None
         if name == "start":
             status = "doing"
@@ -355,6 +374,25 @@ def _cmd_dep(folder: Path, args: list[str]):
     return store.update(folder, change)
 
 
+def _cmd_sub(folder: Path, args: list[str]):
+    pos, _ = _parse_args(args, set(), min_pos=2, max_pos=2, cmd="sub")
+    iid, target = pos
+
+    def change(graph: dict) -> str:
+        it = _find_item(graph, iid)
+        if target == "-":
+            if "sub" not in it:
+                raise GraphError("item '%s' has no subgraph link" % iid)
+            del it["sub"]  # the status stays as last computed and is kept by hand again
+            return "%s: связь с подграфом снята" % iid
+        sub = subgraphs.parse_target(target, folder)
+        subgraphs.check_cycle(folder, sub)
+        it["sub"] = sub
+        return "%s: подграф → %s" % (iid, sub.get("task") or sub["hub"])
+
+    return store.update(folder, change)
+
+
 def _cmd_group(folder: Path, args: list[str]):
     pos, o = _parse_args(args, {"title", "estimate"}, min_pos=1, max_pos=1, cmd="group")
 
@@ -423,7 +461,7 @@ def _cmd_conflict(folder: Path, args: list[str]):
 
 
 _UPDATE_COMMANDS = {"import": _cmd_import, "set": _cmd_set, "add": _cmd_add,
-                    "rm": _cmd_rm, "dep": _cmd_dep, "group": _cmd_group,
+                    "rm": _cmd_rm, "dep": _cmd_dep, "sub": _cmd_sub, "group": _cmd_group,
                     "session": _cmd_session, "conflict": _cmd_conflict,
                     **{n: (lambda f, a, n=n: _shortcut(n, f, a))
                        for n in ("start", "done", "ask", "next")}}
@@ -559,7 +597,11 @@ def _run(argv: list[str], cwd: str, out, err) -> int:
         err.write("\n".join(problems) + "\n")
         return 1
     handler = _cmd_init if command == "init" else _UPDATE_COMMANDS[command]
-    graph, msg = handler(folder, rest)
+    try:
+        graph, msg = handler(folder, rest)
+    except LinkedItem as exc:
+        raise GraphError("the status of %s comes from subgraph %s; unlink it first: "
+                         "fm %s sub %s -" % (exc.iid, exc.what, task, exc.iid)) from None
     _refresh_page(folder)
     out.write("ok: %s (rev %d)\n" % (msg, graph["task"]["rev"]))
     return 0

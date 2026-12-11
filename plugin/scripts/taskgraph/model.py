@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 STATUSES = ("todo", "doing", "wait-me", "review", "done")
 LANGS = ("ru", "en")
@@ -101,6 +102,29 @@ def _is_id(value) -> bool:
     return isinstance(value, str) and value != ""
 
 
+SUB_HUB_ID = re.compile(r"^[a-z0-9]{1,64}\Z")
+
+
+def _sub_problems(iid: str, sub) -> list[str]:
+    """The link of an item to a subgraph: {task?, hub?, stage_before?}, at least one of
+    task and hub. `task` is a folder name next to this graph's folder, never a path."""
+    if not isinstance(sub, dict):
+        return ["item '%s': sub must be an object" % iid]
+    out: list[str] = []
+    task, hub = sub.get("task"), sub.get("hub")
+    if "task" not in sub and "hub" not in sub:
+        out.append("item '%s': sub needs task or hub" % iid)
+    if "task" in sub and not (isinstance(task, str) and task and ".." not in task
+                              and "/" not in task and "\\" not in task):
+        out.append("item '%s': sub.task must be a folder name, not a path" % iid)
+    if "hub" in sub and not (isinstance(hub, str) and SUB_HUB_ID.match(hub)):
+        out.append("item '%s': sub.hub must be a graph id (a-z, 0-9, up to 64)" % iid)
+    sb = sub.get("stage_before")
+    if "stage_before" in sub and (not isinstance(sb, int) or isinstance(sb, bool)):
+        out.append("item '%s': sub.stage_before must be an integer" % iid)
+    return out
+
+
 def validate(graph: dict) -> list[str]:
     problems: list[str] = []
     version = graph.get("version")
@@ -158,6 +182,8 @@ def validate(graph: dict) -> list[str]:
             problems.append("item '%s': unknown session '%s'" % (iid, it["session"]))
         if it.get("group") is not None and it["group"] not in group_ids:
             problems.append("item '%s': unknown group '%s'" % (iid, it["group"]))
+        if "sub" in it:
+            problems.extend(_sub_problems(iid, it["sub"]))
         for d in it.get("deps") or []:
             did = d.get("id")
             if did == iid:
