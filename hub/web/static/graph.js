@@ -62,7 +62,15 @@
       tooLong: function (n, max) { return n + " байт из " + max + ": сократите текст."; },
       offline: "Не отправлено: нет связи с хабом. Текст на месте, попробуйте ещё раз.",
       itemGone: "Этого пункта уже нет в графе: запись не отправлена.",
-      refused: function (m) { return "Хаб не принял запись: " + m; }
+      refused: function (m) { return "Хаб не принял запись: " + m; },
+      parents: "Родительские графы",
+      subgraph: "Подграф",
+      subProgress: function (done, total) { return "подграф: " + done + " из " + total; },
+      subWaiting: function (n) { return "ждут: " + n; },
+      subGone: "подграф недоступен",
+      subCycle: "Связи подграфов замкнуты в цикл: статус пункта взят из графа владельца.",
+      subOpen: "Открыть",
+      ownerStill: function (state) { return "в графе владельца ещё " + state.toLowerCase(); }
     },
     en: {
       title: "Graph",
@@ -112,7 +120,15 @@
       tooLong: function (n, max) { return n + " bytes of " + max + ": make it shorter."; },
       offline: "Not sent: no connection to the hub. The text is still here; try again.",
       itemGone: "This item is no longer in the graph: the note was not sent.",
-      refused: function (m) { return "The hub did not take it: " + m; }
+      refused: function (m) { return "The hub did not take it: " + m; },
+      parents: "Parent graphs",
+      subgraph: "Subgraph",
+      subProgress: function (done, total) { return "subgraph: " + done + " of " + total; },
+      subWaiting: function (n) { return "waiting: " + n; },
+      subGone: "subgraph unavailable",
+      subCycle: "The subgraph links make a cycle: the item's status is the one in the owner's graph.",
+      subOpen: "Open",
+      ownerStill: function (state) { return "the owner's graph still says " + state.toLowerCase(); }
     }
   };
   const ORDER = ["wait-me", "doing", "review", "ready", "blocked", "done"];
@@ -206,6 +222,7 @@
   let maxSeq = 0;
   let G = null, STAGES = [], LAST = -1, byId = dict(), sessById = dict(), groupIdx = dict(), dependents = dict(), counts = dict();
   let depth = dict(), cols = [], answeredBy = dict();
+  let subs = dict(), parents = []; // GET /subgraphs by item id; GET /parents
 
   function langOf() {
     const l = view.lang || (G && G.lang);
@@ -256,8 +273,53 @@
   function stageName(n) { return n == null ? STAGES[LAST] : STAGES[n]; }
   function stateLabel(it) { return it.answered ? tr.answered : tr.state[it.state]; }
 
+  // ---- subgraphs ----
+
+  // The hub's live summary of the graph an item links to (GET /subgraphs), or null: none read
+  // yet, or one read for a link the item no longer has.
+  function subOf(it) {
+    const x = it.sub != null && own(subs, it.id) ? subs[it.id] : null;
+    return x && x.graph === it.sub ? x : null;
+  }
+  const STATUSES = ["todo", "doing", "review", "done", "wait-me"];
+  // The status the hub computes from the subgraph replaces the recorded one before anything
+  // reads it, so the item's mark, the readiness of the items that depend on it and the
+  // progress all agree. The recorded status is kept to say when the owner's graph lags.
+  function liveStatuses() {
+    G.items.forEach(function (it) {
+      if (!own(it, "recorded")) it.recorded = it.status;
+      const x = subOf(it);
+      it.status = (x && x.available && oneOf(x.status, STATUSES)) || it.recorded;
+    });
+  }
+  // "subgraph: 2 of 3 · waiting: 1 · @ivan", or that it is unavailable; null without a summary.
+  function subLabel(it) {
+    const x = subOf(it);
+    if (!x) return null;
+    if (!x.available) return tr.subGone;
+    const n = x.items || {};
+    return [tr.subProgress(n.done || 0, n.total || 0), n.waiting ? tr.subWaiting(n.waiting) : "",
+      x.owner ? "@" + x.owner.login : ""].filter(Boolean).join(" · ");
+  }
+  // The short mark on a node: "▸ 2/3".
+  function subMark(it) {
+    const x = subOf(it), n = (x && x.items) || {};
+    return "▸" + (x && x.available ? " " + (n.done || 0) + "/" + (n.total || 0) : "");
+  }
+  // "the owner's graph still says not started" while the recorded status lags the live one.
+  function lagNote(it) {
+    return it.recorded !== it.status && own(tr.state, it.recorded) ? tr.ownerStill(tr.state[it.recorded]) : null;
+  }
+  // A link to another graph of this hub; the id is data, so it is encoded.
+  function graphLink(id, label) {
+    const a = h("a", null, label);
+    a.href = "/g/" + encodeURIComponent(id);
+    return a;
+  }
+
   function buildModel() {
     G.items = G.items || [];
+    liveStatuses();
     STAGES = G.stages || []; LAST = STAGES.length - 1;
     byId = dict(); G.items.forEach(function (it, i) { it.idx = i; byId[it.id] = it; });
     sessById = dict(); (G.sessions || []).forEach(function (x) { sessById[x.id] = x; });
@@ -335,7 +397,23 @@
     setTimeout(function () { refreshQueued = false; refresh(); }, 0);
   }
 
+  // The way up from a subgraph: "↑ Payments / A3 · Mobile / M5", one link per parent item.
+  function paintParents() {
+    const nav = $("parents"), out = [];
+    parents.forEach(function (p) {
+      if (!p || typeof p.graph !== "string") return;
+      if (out.length) out.push(" · ");
+      const a = graphLink(p.graph, [(p.title || p.graph) + " / ", h("b", null, String(p.item))]);
+      if (p.item_title) a.title = p.item_title;
+      out.push(a);
+    });
+    nav.hidden = !out.length;
+    nav.setAttribute("aria-label", tr.parents);
+    fill(nav, out.length ? [h("span", { "aria-hidden": "true" }, "↑ ")].concat(out) : null);
+  }
+
   function paintHeader() {
+    paintParents();
     const T = (G && G.task) || {};
     fill($("title"), G ? [T.key ? T.key + " · " : "", T.title || ""] : tr.loading);
     const parts = [];
@@ -448,7 +526,8 @@
         if (x === "blocked") why = tr.waitsFor + (it.deps || []).filter(function (d) { return d.kind !== "part" && !depMet(d); }).map(function (d) { return d.id + " (" + stageName(d.stage) + ")"; }).join(", ");
         if (x === "ready") why = it.session ? tr.session + " " + it.session : tr.noSession;
         out.push(h("button", { type: "button", class: "row" + (it.id === view.sel ? " sel" : ""), "data-go": it.id },
-          h("b", null, it.id), " · " + it.title, why ? h("span", { class: "why" }, " — " + trunc(why, 160)) : null));
+          h("b", null, it.id), " · " + it.title, why ? h("span", { class: "why" }, " — " + trunc(why, 160)) : null,
+          it.sub != null ? h("span", { class: "subl" }, " ▸ " + [subLabel(it) || it.sub, lagNote(it)].filter(Boolean).join(" · ")) : null));
       });
     });
     fill(el, out);
@@ -477,7 +556,7 @@
   function itemInfo(it) {
     const out = [h("h3", null, it.id + " · " + it.title)];
     const sess = it.session ? tr.session + " " + (sessById[it.session] ? sessById[it.session].name : it.session) : tr.noSession;
-    out.push(h("div", null, stateMark(it.state, stateLabel(it)), h("span", { class: "meta" }, " · " + [it.group, sess].filter(Boolean).join(" · "))));
+    out.push(h("div", null, stateMark(it.state, stateLabel(it)), h("span", { class: "meta" }, " · " + [it.group, sess, lagNote(it)].filter(Boolean).join(" · "))));
     if (STAGES.length) {
       const pipe = h("div", { class: "pipe" });
       STAGES.forEach(function (x, i) {
@@ -495,6 +574,7 @@
       out.push(h("p", { class: "answeredNote" }, tr.answered));
     }
     if (it.summary) out.push(h("div", { class: "text" }, it.summary));
+    if (it.sub != null) out.push(h("h4", null, tr.subgraph), subCard(it));
     if (it.deps && it.deps.length) {
       out.push(h("h4", null, tr.dependsOn), h("ul", null, it.deps.map(function (d) {
         const t = byId[d.id];
@@ -513,6 +593,20 @@
     if (it.details && it.details.length) out.push(h("h4", null, tr.details), h("ul", null, it.details.map(function (d) { return h("li", { class: "text" }, d); })));
     if (it.links && it.links.length) out.push(h("h4", null, tr.links), h("ul", null, it.links.map(function (l) { return h("li", null, link(l.href, l.label || l.href)); })));
     return out;
+  }
+
+  // The card's block on the subgraph: its name, owner, progress, those waiting, the way there.
+  function subCard(it) {
+    const x = subOf(it);
+    if (!x) return h("p", null, graphLink(it.sub, it.sub));
+    if (!x.available) return h("p", { class: "muted" }, tr.subGone + " (" + x.graph + ")");
+    const n = x.items || {};
+    return h("div", { class: "subcard" },
+      h("div", null, graphLink(x.graph, (x.key ? x.key + " · " : "") + (x.title || x.graph))),
+      h("div", { class: "meta" }, [tr.subProgress(n.done || 0, n.total || 0), n.waiting ? tr.subWaiting(n.waiting) : "",
+        x.owner ? tr.owner + " " + person(x.owner) : ""].filter(Boolean).join(" · ")),
+      x.cycle ? h("p", { class: "muted" }, tr.subCycle) : null,
+      h("div", null, graphLink(x.graph, tr.subOpen + " →")));
   }
 
   // The entries of an item in time order; for the whole graph, the entries without an item
@@ -863,7 +957,8 @@
       const g = s("g", { class: "node st-" + it.state, "data-id": it.id, transform: "translate(" + xy(p.u, p.v) + ")" },
         s("title", { class: "ntip" }),
         s("rect", { class: "box", width: w, height: ht, rx: 8 }), s("rect", { class: "tint", width: w, height: ht, rx: 8 }),
-        s("text", { class: "nid", x: 10, y: 16 }, it.id, cf ? s("tspan", { class: "cfmark", dx: 5 }, "⚠" + (cf > 1 ? cf : "")) : null),
+        s("text", { class: "nid", x: 10, y: 16 }, it.id, cf ? s("tspan", { class: "cfmark", dx: 5 }, "⚠" + (cf > 1 ? cf : "")) : null,
+          it.sub != null ? s("tspan", { class: "submark", dx: 5 }, subMark(it)) : null),
         s("text", { class: "nmeta", x: w - 8, y: 15, "text-anchor": "end" }, [it.group, it.session].filter(Boolean).join(" · ")),
         s("text", { class: "ntitle", x: 10, y: 31 }, trunc(it.title, TB ? 23 : 25)));
       STAGES.forEach(function (x, i) {
@@ -885,7 +980,7 @@
       const it = byId[n.dataset.id];
       n.classList.toggle("answered", !!it.answered);
       n.querySelector(".nstate").textContent = stateLabel(it);
-      n.querySelector(".ntip").textContent = it.id + " · " + it.title + " — " + stateLabel(it);
+      n.querySelector(".ntip").textContent = [it.id + " · " + it.title + " — " + stateLabel(it), subLabel(it), lagNote(it)].filter(Boolean).join(" · ");
     });
   }
 
@@ -1088,11 +1183,46 @@
           snap = r.data;
           showError("");
           render();
+          if (hasSubs()) pullSubgraphs(); // the links may be new
         } else if (r.status !== 304) { failed(r); return; }
         if (snap && snap.rev < wantRev) pullSnapshot();
       }, function () { later(null); });
     };
     attempt();
+  }
+
+  // The summaries of the subgraphs: after a snapshot that links to any, and on the stream's
+  // subgraph event. One GET at a time; a call while one is out reads again after it, since
+  // the answer on its way may be older than the change.
+  let subPulling = false, subAgain = false;
+  function hasSubs() { return !!G && G.items.some(function (it) { return it.sub != null; }); }
+  function pullSubgraphs() {
+    if (gone) return;
+    if (subPulling) { subAgain = true; return; }
+    subPulling = true; subAgain = false;
+    let delay = 3000;
+    const later = function (r) { setTimeout(attempt, pause(r, delay)); delay = Math.min(delay * 2, 60000); };
+    const attempt = function () {
+      if (gone) { subPulling = false; return; }
+      call("GET", api("/subgraphs")).then(function (r) {
+        if (retryable(r)) { later(r); return; }
+        subPulling = false;
+        if (r.status === 200 && r.data && Array.isArray(r.data.subgraphs)) {
+          subs = dict();
+          r.data.subgraphs.forEach(function (x) { if (x && typeof x.item === "string") subs[x.item] = x; });
+          render();
+        } else if (r.status === 401 || r.status === 404) { failed(r); return; }
+        if (subAgain) pullSubgraphs();
+      }, function () { later(null); });
+    };
+    attempt();
+  }
+  // The parents, for the header: when the page opens and when it reconnects.
+  function pullParents() {
+    if (gone) return;
+    call("GET", api("/parents")).then(function (r) {
+      if (r.status === 200 && r.data && Array.isArray(r.data.parents)) { parents = r.data.parents; paintParents(); }
+    }, function () { });
   }
 
   // Entries over REST (after a reset, or while the hub refuses the stream): from the last
@@ -1135,6 +1265,7 @@
       pullSnapshot();
     });
     es.addEventListener("entry", function (e) { addEntry(JSON.parse(e.data)); });
+    es.addEventListener("subgraph", function () { if (hasSubs()) pullSubgraphs(); });
     es.addEventListener("reset", function () { wantRev = 0; if (snap) snap.rev = -1; pullSnapshot(); pullEntries(); });
     es.addEventListener("deleted", function () { graphGone(); });
     es.addEventListener("error", function () {
@@ -1146,6 +1277,8 @@
       // refused (too many streams, the hub restarting): the page still loads what it can
       pullSnapshot();
       pullEntries();
+      if (hasSubs()) pullSubgraphs();
+      pullParents();
       call("GET", api()).then(function (r) {
         if (r.status === 200) { meta = r.data; paintHeader(); } else if (r.status === 401 || r.status === 404) { failed(r); return; }
         setTimeout(connect, pause(null, retry));
@@ -1167,6 +1300,7 @@
     if (r.status === 200) { me = r.data; paintHeader(); }
     try { sessionStorage.removeItem("fm-signin"); } catch (e) { }
     pullSnapshot();
+    pullParents();
     connect();
-  }, function () { pullSnapshot(); connect(); });
+  }, function () { pullSnapshot(); pullParents(); connect(); });
 })();
