@@ -301,8 +301,9 @@ def describe_problem(problem: dict, task: str) -> str:
         return ("the graph belongs to %s now; this machine no longer sends it"
                 % ("@" + who if who else "someone else"))
     if code == "old_hub":
-        return ("хаб старше плагина: обновите хаб (он не принимает подграфы; снимки %s не "
-                "отправляются, пока не обновят хаб или плагин)" % task)
+        return ("the hub is older than this plugin and does not take subgraphs; snapshots "
+                "of %s are not sent. Update the hub: the next sync then sends them (so does "
+                "fm hub publish %s)" % (task, task))
     if code == "expired":
         return ("an earlier publish got no answer for 7 days; run fm hub publish %s to "
                 "publish again or fm hub unpublish %s to drop it" % (task, task))

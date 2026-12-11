@@ -109,7 +109,8 @@ fm SHOP-1 open
   in to the hub `fm` asks it once whether a hub graph exists: an id the hub does not have is
   refused, a hub that does not answer only gets a warning. From then on the item's status and stage are computed from
   that graph and cannot be set by hand (`fm` refuses and says to unlink first). `fm SHOP-1 show O1`
-  prints, for example, `O1 ▸ подграф SHOP-ENV: 3 из 5 · ждут: 1`, or says the subgraph is
+  prints, for example, `O1 ▸ subgraph SHOP-ENV: 3 of 5 · waiting: 1` (in the graph's language, as
+  are the history lines about subgraphs; `lang=ru` gives `O1 ▸ подграф SHOP-ENV: 3 из 5 · ждут: 1`), or says the subgraph is
   unavailable (the folder is gone; the item keeps its last status), or that the status will
   update once the graph is published. `fm` never publishes the subgraph for you.
 - A **conflict** marks two items in different sessions that touch the same thing. They can

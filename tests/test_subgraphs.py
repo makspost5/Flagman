@@ -123,7 +123,7 @@ class SubCommandTests(unittest.TestCase):
         self.assertIn("ok:", out)
         self.assertEqual(self.item("3")["sub"], {"task": "SIB"})
         hist = store.load(self.me)["history"][-1]["msg"]
-        self.assertIn("3: подграф → локальная папка", hist)
+        self.assertIn("3: subgraph → local folder", hist)
         self.assertNotIn("SIB", hist, "the history goes to the hub; folder names never do")
 
     def test_link_hub_url(self):
@@ -170,7 +170,7 @@ class SubCommandTests(unittest.TestCase):
         it = self.item("3")
         self.assertNotIn("sub", it)
         self.assertEqual(it["status"], before_status)
-        self.assertEqual(store.load(self.me)["history"][-1]["msg"], "3: связь с подграфом снята")
+        self.assertEqual(store.load(self.me)["history"][-1]["msg"], "3: subgraph unlinked")
 
     def test_unlink_without_link_refused(self):
         self.refused(["T", "sub", "3", "-"], self.raw())
@@ -253,7 +253,7 @@ class LocalStatusTests(unittest.TestCase):
         self.assertEqual((it["status"], it["stage"]), ("done", 5))
         self.assertEqual(it["sub"]["stage_before"], -1)
         msg = store.load(self.me)["history"][-1]["msg"]
-        self.assertIn("3: done ← подграф", msg)
+        self.assertIn("3: done ← subgraph", msg)
         self.assertNotIn("PAY", msg, "the history goes to the hub; folder names never do")
         # reopened: doing again, stage back, dependent item blocked again
         write_graph(self.tmp, "PAY", sub_graph(["done", "doing"]))
@@ -279,7 +279,7 @@ class LocalStatusTests(unittest.TestCase):
         self.put("PAY", ["done", "wait-me", "doing"])
         self.link("3", "PAY")
         self.assertEqual(self.item("3")["status"], "doing")
-        self.assertIn("3 ▸ подграф PAY: 1 из 3 · ждут: 1", self.show())
+        self.assertIn("3 ▸ subgraph PAY: 1 of 3 · waiting: 1", self.show())
 
     def test_three_levels_one_command(self):
         self.put("S2", ["done"])
@@ -304,11 +304,11 @@ class LocalStatusTests(unittest.TestCase):
         shutil.rmtree(sib)
         self.assertEqual(self.item("3")["status"], "doing")
         out = self.show()
-        self.assertIn("3 ▸ подграф PAY: недоступен с " + time_today(), out)
+        self.assertIn("3 ▸ subgraph PAY: unavailable since " + time_today(), out)
         self.assertEqual(self.item("3")["status"], "doing")
         # back again: the mark is cleared
         self.put("PAY", ["done", "todo"])
-        self.assertNotIn("недоступен", self.show())
+        self.assertNotIn("unavailable", self.show())
         self.assertEqual(subgraphs.unavailable(self.me), {})
 
     def test_show_without_change_keeps_rev(self):
@@ -335,7 +335,7 @@ class LocalStatusTests(unittest.TestCase):
         subgraphs.refresh_local(store.load(self.me), self.me, sums=sums)
         self.assertIs(sums["3"].get("cycle"), True)
         self.assertEqual(sums["3"]["total"], 1)
-        self.assertIn("3 ▸ подграф PAY: 0 из 1 · цикл", self.show())
+        self.assertIn("3 ▸ subgraph PAY: 0 of 1 · cycle", self.show())
 
     def test_no_cycle_no_mark(self):
         self.put("S2", ["done"])
@@ -345,7 +345,7 @@ class LocalStatusTests(unittest.TestCase):
         sums: dict = {}
         subgraphs.refresh_local(store.load(self.me), self.me, sums=sums)
         self.assertNotIn("cycle", sums["3"])
-        self.assertNotIn("цикл", self.show())
+        self.assertNotIn("cycle", self.show())
 
     def test_too_deep_marked(self):
         # a chain longer than model.SUB_DEPTH: the deepest link is taken as recorded
@@ -355,7 +355,29 @@ class LocalStatusTests(unittest.TestCase):
         for upper, lower in zip(names, names[1:]):
             self.link("1", lower, task=upper)
         self.link("3", names[0])
-        self.assertIn("3 ▸ подграф D0: 0 из 1 · цикл", self.show())
+        self.assertIn("3 ▸ subgraph D0: 0 of 1 · cycle", self.show())
+
+    def test_texts_follow_the_graph_language(self):
+        ru = write_graph(self.tmp, "R", make_graph("ru"))
+        self.put("PAY", ["done", "wait-me", "doing"])
+        self.link("3", "PAY", task="R")
+        self.assertIn("3: подграф → локальная папка", store.load(ru)["history"][-1]["msg"])
+        code, out, err = run(["R", "show"], cwd=str(self.tmp))
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("3 ▸ подграф PAY: 1 из 3 · ждут: 1", out)
+        write_graph(self.tmp, "PAY", sub_graph(["done"]))
+        run(["R", "show"], cwd=str(self.tmp))
+        self.assertIn("3: done ← подграф", store.load(ru)["history"][-1]["msg"])
+        self.assertEqual(run(["R", "sub", "3", "-"], cwd=str(self.tmp))[0], 0)
+        self.assertEqual(store.load(ru)["history"][-1]["msg"], "3: связь с подграфом снята")
+        # the English graph next to it says the same in English
+        self.put("PAY", ["done", "wait-me", "doing"])
+        self.link("3", "PAY")
+        self.assertIn("3 ▸ subgraph PAY: 1 of 3 · waiting: 1", self.show())
+        g = make_graph("ru")
+        self.assertEqual(subgraphs.text(g, "to_hub") % ("3", "abc123"), "3: подграф → хаб abc123")
+        g["lang"] = "xx"  # an unknown language: English
+        self.assertEqual(subgraphs.text(g, "to_hub") % ("3", "abc123"), "3: subgraph → hub abc123")
 
     def test_apply_unit(self):
         it = {"id": "A", "status": "todo", "stage": -1, "sub": {"task": "X"}}

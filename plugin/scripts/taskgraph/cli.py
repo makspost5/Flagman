@@ -393,12 +393,13 @@ def _cmd_sub(folder: Path, args: list[str], err=None):
             if "sub" not in it:
                 raise GraphError("item '%s' has no subgraph link" % iid)
             del it["sub"]  # the status stays as last computed and is kept by hand again
-            return "%s: связь с подграфом снята" % iid
+            return subgraphs.text(graph, "unlinked") % iid
         sub = subgraphs.parse_target(target, folder)
         subgraphs.check_cycle(folder, sub)
         it["sub"] = sub
         # the history goes to the hub with the snapshot: a hub id, never a folder name
-        return "%s: подграф → %s" % (iid, sub.get("hub") or "локальная папка")
+        return subgraphs.text(graph, "linked") % (iid, sub.get("hub") or
+                                                  subgraphs.text(graph, "local"))
 
     return store.update(folder, change)
 

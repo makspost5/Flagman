@@ -16,6 +16,33 @@ from .model import GraphError
 _HUB_URL = re.compile(r"^https?://[^\s]+/g/([^/?#\s]+)/?(?:[?#].*)?$")
 _HUB_ID = model.SUB_HUB_ID
 
+# What fm writes about subgraphs into the history and `fm show`, in the graph's language: the
+# history also reaches the hub with the snapshot, where the graph's readers see it.
+_TEXT = {
+    "en": {
+        "linked": "%s: subgraph → %s", "local": "local folder", "unlinked": "%s: subgraph unlinked",
+        "moved": "%s: %s ← subgraph%s", "to_hub": "%s: subgraph → hub %s",
+        "line": "%s ▸ subgraph %s: %s", "counts": "%d of %d", "waiting": " · waiting: %d",
+        "cycle": " · cycle", "gone": "unavailable since %s",
+        "unpublished": " · subgraph not published",
+        "later": "the status updates once this graph is published",
+    },
+    "ru": {
+        "linked": "%s: подграф → %s", "local": "локальная папка",
+        "unlinked": "%s: связь с подграфом снята",
+        "moved": "%s: %s ← подграф%s", "to_hub": "%s: подграф → хаб %s",
+        "line": "%s ▸ подграф %s: %s", "counts": "%d из %d", "waiting": " · ждут: %d",
+        "cycle": " · цикл", "gone": "недоступен с %s",
+        "unpublished": " · подграф не опубликован",
+        "later": "статус обновится, когда граф опубликуют",
+    },
+}
+
+
+def text(graph: dict, key: str) -> str:
+    """The message `key` in the graph's language (English for an unknown one)."""
+    return _TEXT.get(graph.get("lang"), _TEXT["en"])[key]
+
 
 def sibling(folder: Path, name: str) -> Path | None:
     """The task folder `name` next to `folder` (same .tasks directory), if it holds a graph.
@@ -249,12 +276,12 @@ def unavailable_exists(folder: Path) -> bool:
 
 
 def notes(graph: dict, ids: list[str], names: dict | None = None) -> list[str]:
-    """History lines for the changed items: "A3: done <- подграф". `names`: item id -> the
+    """History lines for the changed items: "A3: done <- subgraph". `names`: item id -> the
     hub graph's title or id, as the hub gave it. Never the folder name: the history goes to
     the hub with the snapshot, and folder names never do."""
     by_id = {it.get("id"): it for it in graph.get("items") or []}
     names = names or {}
-    return ["%s: %s ← подграф%s" % (i, by_id[i].get("status"),
+    return [text(graph, "moved") % (i, by_id[i].get("status"),
                                     " " + names[i] if names.get(i) else "")
             for i in ids]
 
@@ -455,13 +482,13 @@ def _remember_hub(folder: Path, sums: dict) -> None:
 
 # ------------------------------------------------------------ fm show
 
-def _counts(s: dict) -> str:
-    text = "%d из %d" % (s["done"], s["total"])
+def _counts(graph: dict, s: dict) -> str:
+    out = text(graph, "counts") % (s["done"], s["total"])
     if s.get("waiting"):
-        text += " · ждут: %d" % s["waiting"]
+        out += text(graph, "waiting") % s["waiting"]
     if s.get("cycle"):
-        text += " · цикл"
-    return text
+        out += text(graph, "cycle")
+    return out
 
 
 def show_lines(graph: dict, folder: Path, only: list | None = None) -> list[str]:
@@ -492,31 +519,29 @@ def show_lines(graph: dict, folder: Path, only: list | None = None) -> list[str]
         if not isinstance(sub, dict) or (only and iid not in only):
             continue
         if sub.get("task"):
-            head = "%s ▸ подграф %s: " % (iid, sub["task"])
             s = sums.get(iid)
-            text = "недоступен с %s" % (since.get(iid) or time.strftime("%Y-%m-%d")) \
-                if s is None else _counts(s)
+            state = text(graph, "gone") % (since.get(iid) or time.strftime("%Y-%m-%d")) \
+                if s is None else _counts(graph, s)
             if not sub.get("hub"):
                 if published is None:
                     published = _published_id(folder) is not None
                 if published:
-                    text += " · подграф не опубликован"
-            lines.append(head + text)
+                    state += text(graph, "unpublished")
+            lines.append(text(graph, "line") % (iid, sub["task"], state))
             continue
         s = seen.get(iid) if isinstance(seen.get(iid), dict) else None
         if s is not None and s.get("graph") != sub["hub"]:
             s = None
         name = (s or {}).get("title") or sub["hub"]
         if iid in since:
-            lines.append("%s ▸ подграф %s: недоступен с %s" % (iid, name, since[iid]))
+            lines.append(text(graph, "line") % (iid, name, text(graph, "gone") % since[iid]))
         elif s is not None:
             try:
-                lines.append("%s ▸ подграф %s: %s" % (iid, name, _counts(s)))
+                lines.append(text(graph, "line") % (iid, name, _counts(graph, s)))
             except (KeyError, TypeError):
                 pass
         elif not _registered(folder):
-            lines.append("%s ▸ подграф %s: статус обновится, когда граф опубликуют"
-                         % (iid, name))
+            lines.append(text(graph, "line") % (iid, name, text(graph, "later")))
     return lines
 
 

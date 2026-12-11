@@ -269,7 +269,7 @@ class _NoChange(Exception):
 def _follow_subgraphs(sess: hubclient.Session, entry: dict) -> None:
     """Before the snapshot goes: set the items linked to hub graphs from the hub, and write
     the hub id of each local subgraph published meanwhile, through a graph write (history
-    "A3: done <- подграф ..."), so that the snapshot sent next carries both. Items with a
+    "A3: done <- subgraph ...", in the graph's language), so that the snapshot sent next carries both. Items with a
     local folder follow it on every write already. Raises _Later when the hub cannot be
     reached."""
     folder = Path(entry["folder"])
@@ -299,7 +299,7 @@ def _follow_subgraphs(sess: hubclient.Session, entry: dict) -> None:
         by_id = {it.get("id"): it for it in g.get("items") or []}
         # no folder name in the history: it goes to the hub with the snapshot
         return "; ".join(subgraphs.notes(g, moved, names) + [
-            "%s: подграф → хаб %s" % (i, by_id[i]["sub"]["hub"]) for i in filled])
+            subgraphs.text(g, "to_hub") % (i, by_id[i]["sub"]["hub"]) for i in filled])
     try:
         store.update(folder, change)
     except (_NoChange, GraphError):

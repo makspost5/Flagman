@@ -665,7 +665,7 @@ class SubgraphSyncTests(SyncTestCase):
         self.assertEqual(item["status"], "done")
         self.assertEqual(item["stage"], len(graph["stages"]) - 1)
         self.assertEqual(item["sub"]["stage_before"], -1)
-        self.assertIn("3: done ← подграф Payments retry", graph["history"][-1]["msg"])
+        self.assertIn("3: done ← subgraph Payments retry", graph["history"][-1]["msg"])
         self.assertEqual(self.hub_item(gid)["status"], "done", "the snapshot carries it")
         routes = self.fake.routes()
         self.assertEqual(routes.count("GET /api/v1/graphs/%s/subgraphs" % gid), 1)
@@ -673,7 +673,7 @@ class SubgraphSyncTests(SyncTestCase):
         self.assertEqual(len(self.puts()), 1, "one snapshot, with the new status")
         self.assertFalse(hubstate.sync_pending(self.folder))
         _, out, _ = self.fm("show")
-        self.assertIn("3 ▸ подграф Payments retry: 2 из 2", out)
+        self.assertIn("3 ▸ subgraph Payments retry: 2 of 2", out)
         self.fake.requests.clear()
         hubstate.mark(self.folder)
         self.sync()
@@ -688,13 +688,13 @@ class SubgraphSyncTests(SyncTestCase):
         self.sync()
         self.assertEqual(store.load(self.folder)["items"][2]["status"], "todo")
         _, out, _ = self.fm("show")
-        self.assertIn("3 ▸ подграф zz9q4m1x0c2b: недоступен с ", out)
+        self.assertIn("3 ▸ subgraph zz9q4m1x0c2b: unavailable since ", out)
         self.hub_graph("zz9q4m1x0c2b", ["review"])
         hubstate.mark(self.folder)
         self.sync()
         self.assertEqual(store.load(self.folder)["items"][2]["status"], "review")
         _, out, _ = self.fm("show")
-        self.assertNotIn("недоступен", out)
+        self.assertNotIn("unavailable", out)
 
     def test_a_local_subgraph_goes_to_the_hub_once_published(self):
         sib = self.sibling()
@@ -703,7 +703,7 @@ class SubgraphSyncTests(SyncTestCase):
         gid = self.entry()["id"]
         self.assertNotIn("sub", self.hub_item(gid))
         _, out, _ = self.fm("show")
-        self.assertIn("3 ▸ подграф SIB: 1 из 4 · ждут: 1 · подграф не опубликован", out)
+        self.assertIn("3 ▸ subgraph SIB: 1 of 4 · waiting: 1 · subgraph not published", out)
         code, _, err = run(["hub", "publish", str(sib)])
         self.assertEqual((code, err), (0, ""))
         sib_id = hubstate.find(hubstate.load_registry(), sib)["id"]
@@ -713,7 +713,7 @@ class SubgraphSyncTests(SyncTestCase):
                          {"task": "SIB", "hub": sib_id})
         self.assertEqual(self.hub_item(gid)["sub"], sib_id)
         _, out, _ = self.fm("show")
-        self.assertNotIn("не опубликован", out)
+        self.assertNotIn("not published", out)
 
     def test_a_stale_hub_id_of_a_local_subgraph_is_replaced(self):
         sib = self.sibling()
@@ -735,7 +735,7 @@ class SubgraphSyncTests(SyncTestCase):
         self.assertEqual(graph["items"][2]["sub"], {"task": "SIB", "hub": new_id})
         self.assertEqual(self.hub_item(self.entry()["id"])["sub"], new_id)
         msg = graph["history"][-1]["msg"]
-        self.assertIn("3: подграф → хаб %s" % new_id, msg)
+        self.assertIn("3: subgraph → hub %s" % new_id, msg)
         self.assertNotIn("SIB", msg)
 
     def test_no_folder_name_reaches_the_hub(self):
@@ -758,18 +758,18 @@ class SubgraphSyncTests(SyncTestCase):
                 and r["route"].split()[0] in ("PUT", "POST")]
         self.assertGreaterEqual(len(sent), 4)
         self.assertNotIn("PAY-FOLDER", json.dumps(sent, ensure_ascii=False))
-        self.assertIn("3: подграф → хаб %s" % sib_id,
+        self.assertIn("3: subgraph → hub %s" % sib_id,
                       store.load(self.folder)["history"][-1]["msg"])
 
     def test_a_graph_never_published_says_when_its_hub_links_move(self):
         self.hub_graph(self.CHILD, ["doing"])
         self.fm("sub", "3", self.CHILD)
         _, out, _ = self.fm("show")
-        self.assertIn("3 ▸ подграф %s: статус обновится, когда граф опубликуют" % self.CHILD,
+        self.assertIn("3 ▸ subgraph %s: the status updates once this graph is published" % self.CHILD,
                       out)
         self.publish()
         _, out, _ = self.fm("show")
-        self.assertNotIn("опубликуют", out)
+        self.assertNotIn("once this graph is published", out)
 
     def test_a_local_link_wins_over_the_hub(self):
         sib = self.sibling()
@@ -799,8 +799,11 @@ class SubgraphSyncTests(SyncTestCase):
         self.sync()
         self.assertEqual(self.state()["problem"]["code"], "old_hub")
         self.assertIsNone(self.state()["put"])
-        self.assertIn("хаб старше плагина: обновите хаб", run(["hub", "status"])[1])
-        self.assertIn("хаб старше плагина: обновите хаб", self.fm("show")[1])
+        self.assertIn("the hub is older than this plugin", run(["hub", "status"])[1])
+        shown = self.fm("show")[1]
+        self.assertIn("the hub is older than this plugin", shown)
+        self.assertIn("Update the hub", shown)  # and how the stop clears
+        self.assertNotRegex(shown, "[а-яё]")  # problem messages are English, like the others
         n = len(self.puts())
         self.fm("set", "3", "summary=again")
         self.sync()
