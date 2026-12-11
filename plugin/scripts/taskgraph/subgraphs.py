@@ -157,7 +157,8 @@ def apply(item: dict, summary: dict, last_stage: int) -> bool:
 def _child_summary(folder: Path, name: str, seen: frozenset, depth: int) -> dict | None:
     """The summary of the sibling graph `name`, its own local links computed first (in
     memory only). None when it is missing or unreadable. A loop or too deep a chain takes
-    the deeper items as recorded and marks the summary `cycle`."""
+    the deeper items as recorded and marks the summary `cycle`, and so does every summary
+    above it (as the hub does): the parent's status rests on a recorded one too."""
     child = sibling(folder, name)
     if child is None:
         return None
@@ -166,11 +167,12 @@ def _child_summary(folder: Path, name: str, seen: frozenset, depth: int) -> dict
     except GraphError:
         return None
     cycle = child.resolve() in seen or depth + 1 > model.SUB_DEPTH
+    below: dict = {}
     if not cycle:
-        refresh_local(graph, child, seen, depth + 1)
+        refresh_local(graph, child, seen, depth + 1, sums=below)
     summary = model.sub_status([it for it in graph.get("items") or []
                                 if it.get("id") is not None])
-    if cycle:
+    if cycle or any(s.get("cycle") for s in below.values()):
         summary["cycle"] = True
     return summary
 

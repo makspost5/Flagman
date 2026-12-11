@@ -330,7 +330,32 @@ class LocalStatusTests(unittest.TestCase):
         g = store.load(self.me)
         g["items"][2]["sub"] = {"task": "PAY"}
         (self.me / "taskgraph.js").write_text(model.dump(g), encoding="utf-8", newline="\n")
-        self.assertIn("3 ▸ подграф PAY:", self.show())
+        # T.3 -> PAY, PAY.1 -> T: the walk stops at T and marks every summary above the stop
+        sums: dict = {}
+        subgraphs.refresh_local(store.load(self.me), self.me, sums=sums)
+        self.assertIs(sums["3"].get("cycle"), True)
+        self.assertEqual(sums["3"]["total"], 1)
+        self.assertIn("3 ▸ подграф PAY: 0 из 1 · цикл", self.show())
+
+    def test_no_cycle_no_mark(self):
+        self.put("S2", ["done"])
+        self.put("S1", ["todo"])
+        self.link("1", "S2", task="S1")
+        self.link("3", "S1")
+        sums: dict = {}
+        subgraphs.refresh_local(store.load(self.me), self.me, sums=sums)
+        self.assertNotIn("cycle", sums["3"])
+        self.assertNotIn("цикл", self.show())
+
+    def test_too_deep_marked(self):
+        # a chain longer than model.SUB_DEPTH: the deepest link is taken as recorded
+        names = ["D%d" % n for n in range(model.SUB_DEPTH + 2)]
+        for n in names:
+            self.put(n, ["todo"])
+        for upper, lower in zip(names, names[1:]):
+            self.link("1", lower, task=upper)
+        self.link("3", names[0])
+        self.assertIn("3 ▸ подграф D0: 0 из 1 · цикл", self.show())
 
     def test_apply_unit(self):
         it = {"id": "A", "status": "todo", "stage": -1, "sub": {"task": "X"}}
