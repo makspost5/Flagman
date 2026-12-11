@@ -14,7 +14,8 @@ All notable changes to Flagman are listed here. The format follows
   computed from that graph (and refused when set by hand), `fm show` prints how far the subgraph
   is, and the hub snapshot carries only the hub graph id. The hub keeps the parents of a graph
   current (`/subgraphs`, `/parents`, the `subgraph` live event) and its page shows the subgraph
-  and the way back; the local page shows the link on the item's card.
+  and the way back; the local page shows the subgraph on the item's card, as a link to the hub page when the
+  item is linked to a hub graph (fm keeps the hub address in the local graph data for it).
 - Graph list on the hub (#101): `GET /api/v1/graphs` lists the graphs a signed-in person can
   open, each with its title, owner, progress (items done of all) and the items waiting on a
   person. The hub's main page shows them as "My graphs" and "All graphs on the hub"; until now

@@ -130,6 +130,26 @@ def _follow_subgraphs(graph: dict, folder: Path, msg: str) -> str:
     return "; ".join(x for x in [msg] + subgraphs.notes(graph, ids) if x)
 
 
+def _set_hub_base(graph: dict) -> None:
+    """Top-level `hub`: the configured hub's address, kept while an item links to a hub graph,
+    so the local page can build the link `<hub>/g/<id>`. It is local only (not on the
+    snapshot allow-list) and is removed when no item needs it or the hub is off."""
+    base = None
+    if any(isinstance(i.get("sub"), dict) and i["sub"].get("hub")
+           for i in graph.get("items") or []) and hub_on():
+        try:
+            from . import hubhome
+            value = (hubhome.load_config() or {}).get("hub")
+        except Exception:
+            value = None
+        if isinstance(value, str) and value.lower().startswith(("http://", "https://")):
+            base = value.rstrip("/")
+    if base:
+        graph["hub"] = base
+    else:
+        graph.pop("hub", None)
+
+
 def update(folder: Path, change: Callable[[dict], str],
            create: dict | None = None) -> tuple[dict, str]:
     folder = Path(folder)
@@ -145,6 +165,7 @@ def update(folder: Path, change: Callable[[dict], str],
             raise GraphError("no %s in %s" % (FILE, folder))
         msg = change(graph)
         msg = _follow_subgraphs(graph, folder, msg)
+        _set_hub_base(graph)
         problems = model.validate(graph)
         if problems:
             raise GraphError("; ".join(problems))

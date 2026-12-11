@@ -800,6 +800,24 @@ class SubgraphSyncTests(SyncTestCase):
         self.assertIsNone(self.state()["problem"])
 
 
+class HubAddressOnPageTests(SyncTestCase):
+    def data(self) -> dict:
+        return model.parse((self.folder / "taskgraph.js").read_text(encoding="utf-8"))
+
+    def test_a_hub_link_puts_the_hub_address_into_the_graph_data(self):
+        code, _, err = self.fm("sub", "3", "abc123")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.data()["hub"], self.fake.url.rstrip("/"))
+        code, _, err = self.fm("sub", "3", "-")
+        self.assertEqual((code, err), (0, ""))
+        self.assertNotIn("hub", self.data())
+
+    def test_the_address_is_not_sent_to_the_hub(self):
+        g = helpers.make_graph()
+        g["hub"] = "https://hub.example.com"
+        self.assertNotIn("hub", hubprep.prepare(g, hubprep.local_context()))
+
+
 class HubOffTests(HubTestCase):
     def test_writes_with_the_hub_off_touch_nothing(self):
         folder = helpers.make_task(self.tmp / "work", helpers.make_graph())

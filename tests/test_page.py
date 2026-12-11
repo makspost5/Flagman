@@ -421,6 +421,28 @@ class PageTests(unittest.TestCase):
         self.assertIn("https://hub.example.com/g/abc123", hrefs)
         self.assertIn("Subgraph", dom.text)
 
+    def test_page_link_from_graph_written_by_fm(self):
+        # the whole way: hub configured, `fm sub` writes the data, the page links to the hub
+        from unittest import mock
+        from taskgraph import cli, hubhome
+        home = Path(tempfile.mkdtemp(prefix="fm-home-"))
+        self.addCleanup(shutil.rmtree, home, True)
+        env = dict(os.environ, HOME=str(home), USERPROFILE=str(home))
+        with mock.patch.dict(os.environ, env, clear=True):
+            hubhome.save_config({"hub": "https://hub.example.com/"})
+            tasks = home / ".tasks"
+            folder = tasks / "T"
+            folder.mkdir(parents=True)
+            (folder / "taskgraph.js").write_text(model.dump(make_graph()), encoding="utf-8",
+                                                 newline="\n")
+            import io
+            code = cli.main([str(folder), "sub", "3", "abc123"], out=io.StringIO(), err=io.StringIO())
+            self.assertEqual(code, 0)
+            data = (folder / "taskgraph.js").read_text(encoding="utf-8")
+        dom = self._open(data, "?lang=en#3")
+        hrefs = [a.get("href", "") for t, a in dom.tags if t == "a"]
+        self.assertIn("https://hub.example.com/g/abc123", hrefs)
+
     def test_page_subgraph_without_hub_shows_the_folder_name(self):
         g = make_graph()
         g["items"][2]["sub"] = {"task": "child-task"}
