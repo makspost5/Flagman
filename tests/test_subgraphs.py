@@ -182,5 +182,147 @@ class SubCommandTests(unittest.TestCase):
         self.assertEqual(code, 2)
 
 
+def sub_graph(statuses, key="S"):
+    """A graph whose items have the given statuses (stage 0 for started ones)."""
+    g = make_graph()
+    g["items"] = []
+    for n, st in enumerate(statuses, 1):
+        g["items"].append({"id": str(n), "title": "I%d" % n, "group": "G", "session": "01",
+                           "stage": -1 if st == "todo" else (5 if st == "done" else 0),
+                           "status": st, "wait": "q" if st == "wait-me" else "", "deps": [],
+                           "summary": "", "details": [], "links": [], "files": []})
+    return g
+
+
+class LocalStatusTests(unittest.TestCase):
+    def setUp(self):
+        from taskgraph import hubhome
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        home = self.tmp / "home"
+        self._orig = hubhome.flagman_dir
+        hubhome.flagman_dir = lambda: home
+        self.addCleanup(setattr, hubhome, "flagman_dir", self._orig)
+        self.me = write_graph(self.tmp, "T")
+
+    def put(self, name, statuses):
+        return write_graph(self.tmp, name, sub_graph(statuses))
+
+    def link(self, iid, target, task="T"):
+        code, _, err = run([task, "sub", iid, target], cwd=str(self.tmp))
+        self.assertEqual((code, err), (0, ""))
+
+    def item(self, iid, folder=None):
+        return next(i for i in store.load(folder or self.me)["items"] if i["id"] == iid)
+
+    def show(self, *args):
+        code, out, err = run(["T", "show", *args], cwd=str(self.tmp))
+        self.assertEqual((code, err), (0, ""))
+        return out
+
+    def test_partial_then_done_then_reopened(self):
+        sib = self.put("PAY", ["done", "todo"])
+        self.link("3", "PAY")
+        self.assertEqual(self.item("3")["status"], "doing")
+        # all done: status done, stage last, previous stage remembered
+        g = sub_graph(["done", "done"])
+        write_graph(self.tmp, "PAY", g)
+        self.show()
+        it = self.item("3")
+        self.assertEqual((it["status"], it["stage"]), ("done", 5))
+        self.assertEqual(it["sub"]["stage_before"], -1)
+        self.assertIn("3: done ← подграф PAY", store.load(self.me)["history"][-1]["msg"])
+        # reopened: doing again, stage back, dependent item blocked again
+        write_graph(self.tmp, "PAY", sub_graph(["done", "doing"]))
+        self.show()
+        it = self.item("3")
+        self.assertEqual((it["status"], it["stage"]), ("doing", -1))
+        self.assertNotIn("stage_before", it["sub"])
+        g = store.load(self.me)
+        self.assertEqual(model.item_states(g)["3"], "doing")
+
+    def test_dependent_blocked_again(self):
+        self.put("PAY", ["done"])
+        g = store.load(self.me)
+        g["items"][3]["deps"] = [{"id": "3", "note": ""}]
+        (self.me / "taskgraph.js").write_text(model.dump(g), encoding="utf-8", newline="\n")
+        self.link("3", "PAY")
+        self.assertEqual(model.item_states(store.load(self.me))["4"], "ready")
+        write_graph(self.tmp, "PAY", sub_graph(["done", "todo"]))
+        self.show()
+        self.assertEqual(model.item_states(store.load(self.me))["4"], "blocked")
+
+    def test_wait_me_in_subgraph(self):
+        self.put("PAY", ["done", "wait-me", "doing"])
+        self.link("3", "PAY")
+        self.assertEqual(self.item("3")["status"], "doing")
+        self.assertIn("3 ▸ подграф PAY: 1 из 3 · ждут: 1", self.show())
+
+    def test_three_levels_one_command(self):
+        self.put("S2", ["done"])
+        self.put("S1", ["todo", "todo"])
+        self.link("2", "S2", task="S1")
+        self.link("3", "S1")
+        self.assertEqual(self.item("3")["status"], "doing")
+        # S1.2 follows S2 (done); S1.1 done too -> T.3 done, via one command on T
+        s1 = store.load(self.me.parent / "S1")
+        s1["items"][0]["status"], s1["items"][0]["stage"] = "done", 5
+        (self.me.parent / "S1" / "taskgraph.js").write_text(model.dump(s1), encoding="utf-8",
+                                                             newline="\n")
+        s1_before = (self.me.parent / "S1" / "taskgraph.js").read_bytes()
+        self.show()
+        self.assertEqual(self.item("3")["status"], "done")
+        self.assertEqual((self.me.parent / "S1" / "taskgraph.js").read_bytes(), s1_before)
+
+    def test_unavailable_keeps_status(self):
+        sib = self.put("PAY", ["done", "todo"])
+        self.link("3", "PAY")
+        import shutil
+        shutil.rmtree(sib)
+        self.assertEqual(self.item("3")["status"], "doing")
+        out = self.show()
+        self.assertIn("3 ▸ подграф PAY: недоступен с " + time_today(), out)
+        self.assertEqual(self.item("3")["status"], "doing")
+        # back again: the mark is cleared
+        self.put("PAY", ["done", "todo"])
+        self.assertNotIn("недоступен", self.show())
+        self.assertEqual(subgraphs.unavailable(self.me), {})
+
+    def test_show_without_change_keeps_rev(self):
+        self.put("PAY", ["done", "todo"])
+        self.link("3", "PAY")
+        raw = (self.me / "taskgraph.js").read_bytes()
+        rev = store.load(self.me)["task"]["rev"]
+        self.show()
+        self.show("3")
+        self.assertEqual((self.me / "taskgraph.js").read_bytes(), raw)
+        self.assertEqual(store.load(self.me)["task"]["rev"], rev)
+
+    def test_cycle_marked(self):
+        self.put("PAY", ["todo"])
+        g = store.load(self.me.parent / "PAY")
+        g["items"][0]["sub"] = {"task": "T"}
+        (self.me.parent / "PAY" / "taskgraph.js").write_text(model.dump(g), encoding="utf-8",
+                                                              newline="\n")
+        g = store.load(self.me)
+        g["items"][2]["sub"] = {"task": "PAY"}
+        (self.me / "taskgraph.js").write_text(model.dump(g), encoding="utf-8", newline="\n")
+        self.assertIn("3 ▸ подграф PAY:", self.show())
+
+    def test_apply_unit(self):
+        it = {"id": "A", "status": "todo", "stage": -1, "sub": {"task": "X"}}
+        self.assertTrue(subgraphs.apply(it, {"status": "done"}, 3))
+        self.assertEqual((it["status"], it["stage"], it["sub"]["stage_before"]), ("done", 3, -1))
+        self.assertFalse(subgraphs.apply(it, {"status": "done"}, 3))
+        self.assertTrue(subgraphs.apply(it, {"status": "review"}, 3))
+        self.assertEqual((it["stage"], it["sub"]), (-1, {"task": "X"}))
+
+
+def time_today():
+    import time
+    return time.strftime("%Y-%m-%d")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -566,12 +566,16 @@ def _run(argv: list[str], cwd: str, out, err) -> int:
     if command == "show":
         ids, _ = _parse_args(rest, set(), cmd="show")
         graph = store.load(folder)
+        # refreshes the graph first (and rewrites it only if a subgraph moved), so the lines
+        # below already show the fresh statuses
+        sub_lines = subgraphs.show_lines(graph, folder, ids or None)
         if ids:
             lines = []
             for iid in ids:
                 lines += _item_lines(graph, _find_item(graph, iid))
         else:
             lines = model.summary_lines(graph)
+        lines += sub_lines
         if store.hub_on():  # one stat while the hub is off
             from . import hubjournal, hubstate
             lines += hubstate.show_lines(folder)
