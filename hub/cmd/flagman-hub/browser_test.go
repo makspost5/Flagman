@@ -443,7 +443,10 @@ func TestSubgraphPageInBrowser(t *testing.T) {
 				go func() {
 					defer changes.Done()
 					time.Sleep(500 * time.Millisecond)
-					body := map[string]any{"base_rev": 1, "snapshot": subSnap("done")}
+					// B3 now links to B itself: a cycle, which A3's card notes
+					finished := subSnap("done")
+					finished["items"].([]any)[2].(map[string]any)["sub"] = b
+					body := map[string]any{"base_rev": 1, "snapshot": finished}
 					if code, out, err := th.send("ivan", "PUT", "/api/v1/graphs/"+b+"/snapshot", body); err != nil || code != http.StatusOK {
 						t.Errorf("finish B: %d %s %v", code, out, err)
 					}
@@ -514,6 +517,12 @@ func TestSubgraphPageInBrowser(t *testing.T) {
 	after := open("/g/"+a+"#A3", true)
 	if !strings.Contains(after, "подграф: 3 из 3") {
 		t.Error(`after the change, the page lacks "подграф: 3 из 3"`)
+	}
+	if !strings.Contains(after, "Связи подграфов замыкаются в цикл или слишком глубоки") {
+		t.Error("after the change, A3's card lacks the note on the cycle below it")
+	}
+	if strings.Contains(before, "замыкаются в цикл") {
+		t.Error("before the change, A3's card notes a cycle there is not")
 	}
 	if got := node(after, "A3"); got != "done" {
 		t.Errorf("after the change, A3 is %q, want done", got)

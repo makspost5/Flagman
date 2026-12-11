@@ -68,7 +68,7 @@
       subProgress: function (done, total) { return "подграф: " + done + " из " + total; },
       subWaiting: function (n) { return "ждут: " + n; },
       subGone: "подграф недоступен",
-      subCycle: "Связи подграфов замкнуты в цикл: статус пункта взят из графа владельца.",
+      subCycle: "Связи подграфов замыкаются в цикл или слишком глубоки: пункт, на котором обход остановился, взят как записан у владельца.",
       subOpen: "Открыть",
       ownerStill: function (state) { return "в графе владельца ещё " + state.toLowerCase(); }
     },
@@ -126,7 +126,7 @@
       subProgress: function (done, total) { return "subgraph: " + done + " of " + total; },
       subWaiting: function (n) { return "waiting: " + n; },
       subGone: "subgraph unavailable",
-      subCycle: "The subgraph links make a cycle: the item's status is the one in the owner's graph.",
+      subCycle: "The subgraph links loop or go too deep: the item where the walk stopped is taken as its owner recorded it.",
       subOpen: "Open",
       ownerStill: function (state) { return "the owner's graph still says " + state.toLowerCase(); }
     }
