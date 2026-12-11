@@ -136,9 +136,11 @@ All notable changes to Flagman are listed here. The format follows
 
 ### Fixed
 
-- Hub web forms in browsers that send `Origin: null` (#98): with strict privacy settings
-  Microsoft Edge could not confirm an `fm hub login` code on `/device`. When `Origin` is
-  `null` or missing, the hub now accepts `Sec-Fetch-Site: same-origin`, which pages cannot set.
+- Hub web forms refused as cross-site (#98): the hub's `Referrer-Policy: no-referrer` made
+  browsers send `Origin: null` on its own forms, so confirming an `fm hub login` code,
+  signing out or answering on a graph page failed in Chrome and Edge. The pages now use
+  `Referrer-Policy: same-origin`, and when a browser still sends `Origin: null` or none (an
+  extension can make it) the hub accepts `Sec-Fetch-Site: same-origin`, which pages cannot set.
 
 ## [1.0.0] - 2026-11-17
 

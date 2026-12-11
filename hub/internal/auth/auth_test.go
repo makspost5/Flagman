@@ -737,6 +737,8 @@ func TestSessions(t *testing.T) {
 		{"null", "none", http.StatusForbidden},
 		{"null", "", http.StatusForbidden},
 		{"", "cross-site", http.StatusForbidden},
+		{"", "", http.StatusForbidden},
+		{"null", "Same-Origin", http.StatusForbidden}, // browsers send it lower-case; match exactly
 		// an Origin that is there decides alone, whatever Sec-Fetch-Site says
 		{"https://evil.example", "same-origin", http.StatusForbidden},
 	} {
@@ -763,6 +765,10 @@ func TestSessions(t *testing.T) {
 	// sign-out needs the Origin too, then the cookie is worthless
 	if rec := h.do("POST", "/auth/signout", "", withCookies(s)); rec.Code != http.StatusForbidden {
 		t.Fatalf("sign-out without Origin: %d", rec.Code)
+	}
+	if rec := h.do("POST", "/auth/signout", "", withCookies(s), withHeader("Origin", "null"),
+		withHeader("Sec-Fetch-Site", "cross-site")); rec.Code != http.StatusForbidden {
+		t.Fatalf("sign-out from another site with Origin null: %d", rec.Code)
 	}
 	rec := h.do("POST", "/auth/signout", "", withCookies(s), withHeader("Origin", base))
 	if rec.Code != http.StatusSeeOther || cookie(rec, "__Host-flagman_session") == nil ||
@@ -856,6 +862,11 @@ func TestEmergencyAdmin(t *testing.T) {
 	}
 	if rec := h.do("POST", "/auth/emergency", form(pw)); rec.Code != http.StatusForbidden {
 		t.Fatalf("without Origin: %d", rec.Code)
+	}
+	// login CSRF from another site whose browser sends Origin null
+	if rec := h.do("POST", "/auth/emergency", form(pw), withHeader("Origin", "null"),
+		withHeader("Sec-Fetch-Site", "cross-site")); rec.Code != http.StatusForbidden || cookie(rec, "__Host-flagman_session") != nil {
+		t.Fatalf("Origin null from another site: %d", rec.Code)
 	}
 	if rec := h.do("POST", "/auth/emergency", form("wrong"), origin); rec.Code != http.StatusForbidden ||
 		cookie(rec, "__Host-flagman_session") != nil {

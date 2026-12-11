@@ -63,7 +63,7 @@ path instead of `NAME`. Setting both is an error.
 | `FLAGMAN_HUB_ADDR` | `:8080` | Address to listen on. |
 | `FLAGMAN_HUB_METRICS_ADDR` | empty | A second address that serves only `/metrics`, such as `:9090`. Then the main address answers `404` for `/metrics`. Empty: `/metrics` is on the main address. |
 | `FLAGMAN_HUB_DATA_DIR` | `data`, relative to the working directory (`/data` in the image) | Directory with the database `hub.db`. The only place the hub writes to. |
-| `FLAGMAN_HUB_BASE_URL` | empty | Public URL of the hub, such as `https://flagman.example.com`. Required for web sign-in: the hub builds the sign-in redirect from it and checks the `Origin` of web requests against it. |
+| `FLAGMAN_HUB_BASE_URL` | empty | Public URL of the hub, such as `https://flagman.example.com`. Required for web sign-in: the hub builds the sign-in redirect from it and checks the `Origin` of web requests against it (or `Sec-Fetch-Site` when the browser sends no real `Origin`). |
 | `FLAGMAN_HUB_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
 | `FLAGMAN_HUB_TLS_CERT_FILE`, `FLAGMAN_HUB_TLS_KEY_FILE` | empty | Serve HTTPS with this certificate. Leave empty when TLS ends at a reverse proxy. |
 | `FLAGMAN_HUB_OIDC_ISSUER` | empty | Issuer URL of the identity provider, exactly as it names itself (Keycloak: `https://sso.example.com/realms/<realm>`). Turns on sign-in through SSO. |
@@ -159,8 +159,9 @@ People who sign in through OIDC and through the trusted proxy are different peop
 **Sessions.** A browser stays signed in for 12 hours. The session cookie is `HttpOnly`,
 `SameSite=Lax`, and `Secure` with the `__Host-` prefix when the base URL is `https`; the hub
 stores only a hash of its token. Requests that change something from the web must carry the
-hub's own `Origin`; a browser that sends `Origin: null` or none, as some do under strict privacy
-settings, must send `Sec-Fetch-Site: same-origin` instead. Each sign-in and sign-out is in the [audit](#audit); failed sign-ins are
+hub's own `Origin`. When the browser sends `Origin: null` or none (an extension can make it),
+`Sec-Fetch-Site: same-origin` stands in for it; browsers send that header only to HTTPS and
+`localhost`. The hub's pages use `Referrer-Policy: same-origin`. Each sign-in and sign-out is in the [audit](#audit); failed sign-ins are
 on stdout only.
 
 **Sign-in of fm.** `fm hub login URL` uses the device flow: `fm` shows a code, the person opens
