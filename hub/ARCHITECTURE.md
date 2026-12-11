@@ -41,7 +41,9 @@ The live stream is in `graphs` too (`stream_*.go`): its events are the graph's o
 After a transaction commits, the service wakes the graph's open streams (`stream_broker.go`);
 the wake-up carries nothing, and each stream reads what changed from the graph's rows
 (`stream_service.go`). So a stream sends entries in `seq` order with none missed, however
-commits and wake-ups interleave. The streams are the hub's only state outside the database,
+commits and wake-ups interleave. A change to a graph's snapshot also wakes the streams of
+the graphs above it (`wakeParents`, through the `subgraph_links` table) with a wake-up of
+another kind, which the stream passes on as the `subgraph` event without reading anything. The streams are the hub's only state outside the database,
 and it is per process: the hub runs as one process. `main` registers `graphs.Service.Stop`
 with `http.Server.RegisterOnShutdown`, since the server waits for open responses when it
 stops.

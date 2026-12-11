@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 
 	"github.com/makspost5/Flagman/hub/internal/auth"
 	"github.com/makspost5/Flagman/hub/internal/store"
@@ -46,6 +47,7 @@ func (s *Service) publish(ctx context.Context, who auth.Identity, snap any, key 
 	at := store.Stamp(now)
 	var out reply
 	var record *store.AuditRecord
+	var created string
 	err := store.InTx(ctx, s.db, func(tx *sql.Tx) error {
 		if r, found, err := s.replayed(ctx, tx, key, now); err != nil || found {
 			out = r
@@ -79,11 +81,14 @@ func (s *Service) publish(ctx context.Context, who auth.Identity, snap any, key 
 				return err
 			}
 		}
+		created = g.id
 		record = &store.AuditRecord{Event: "graph_published", Attrs: []any{"graph", g.id, "user", who.User.ID}}
 		return s.audit.Add(ctx, tx, *record)
 	})
 	if err == nil && record != nil {
 		s.audit.Emit(*record)
+		// A new id has no parents yet; the walk keeps the rule simple: every new snapshot wakes them.
+		s.wakeParents(ctx, created)
 	}
 	return out, err
 }
@@ -103,7 +108,8 @@ func (s *Service) remove(ctx context.Context, who auth.Identity, g graph) error 
 	})
 	if err == nil {
 		s.audit.Emit(record)
-		s.streams.notify(g.meta.ID) // open streams get deleted and end
+		s.streams.notify(g.meta.ID)   // open streams get deleted and end
+		s.wakeParents(ctx, g.meta.ID) // their summaries show the subgraph unavailable
 	}
 	return err
 }
@@ -166,6 +172,7 @@ func (s *Service) put(ctx context.Context, who auth.Identity, id string, baseRev
 	})
 	if err == nil && out.Changed {
 		s.streams.notify(id)
+		s.wakeParents(ctx, id)
 	}
 	return out, err
 }
@@ -204,4 +211,161 @@ func (s *Service) list(ctx context.Context, who auth.Identity, base string) ([]l
 		return nil
 	})
 	return out, err
+}
+
+// maxSubDepth is how many levels of subgraphs a summary follows (design "Levels and cycles").
+const maxSubDepth = 8
+
+// childSummary is the state of graph id as an item of its parent shows it: the status rule over
+// its current snapshot, where an item linked to a subgraph of its own counts with that
+// subgraph's computed status, so a deep hierarchy is fresh even while owners in between are
+// offline. seen holds the graphs on the way down from the parent. A link that comes back to
+// one of them, or goes deeper than maxSubDepth, is not followed: that item counts as recorded,
+// and cycle is true. When id itself is such a graph, all its items count as recorded. available
+// is false when the graph does not exist (any more). The walk follows the path, not every graph
+// it met: two items reaching the same subgraph are not a cycle.
+func (s *Service) childSummary(ctx context.Context, q store.Queryer, id string, seen map[string]bool, depth int) (sum subSummary, available, cycle bool, err error) {
+	g, err := loadGraph(ctx, q, id)
+	if errors.Is(err, ErrNotFound) {
+		return subSummary{}, false, false, nil
+	}
+	if err != nil {
+		return subSummary{}, false, false, err
+	}
+	body, err := snapshotBody(ctx, q, id, g.meta.Rev)
+	if errors.Is(err, ErrNotFound) { // replaced or deleted meanwhile
+		return subSummary{}, false, false, nil
+	}
+	if err != nil {
+		return subSummary{}, false, false, err
+	}
+	items := snapItems(body)
+	list := make([]subItem, len(items))
+	for i, it := range items {
+		list[i] = it.subItem
+	}
+	if seen[id] || depth > maxSubDepth {
+		return subStatus(list), true, true, nil
+	}
+	seen[id] = true
+	defer delete(seen, id)
+	for i, it := range items {
+		if it.Sub == "" {
+			continue
+		}
+		if seen[it.Sub] || depth+1 > maxSubDepth {
+			cycle = true
+			continue
+		}
+		child, ok, deeper, err := s.childSummary(ctx, q, it.Sub, seen, depth+1)
+		if err != nil {
+			return subSummary{}, false, false, err
+		}
+		cycle = cycle || deeper
+		if ok {
+			list[i].Status = child.Status
+		}
+	}
+	return subStatus(list), true, cycle, nil
+}
+
+// subgraphs lists the items of graph g that link to a subgraph, in the order of its snapshot,
+// each with the subgraph's summary.
+func (s *Service) subgraphs(ctx context.Context, g graph, base string) ([]subgraphInfo, error) {
+	body, err := snapshotBody(ctx, s.db, g.meta.ID, g.meta.Rev)
+	if err != nil {
+		return nil, err
+	}
+	out := []subgraphInfo{}
+	for _, it := range snapItems(body) {
+		if it.Sub == "" {
+			continue
+		}
+		info := subgraphInfo{Item: it.ID, Graph: it.Sub}
+		sum, ok, cycle, err := s.childSummary(ctx, s.db, it.Sub, map[string]bool{g.meta.ID: true}, 1)
+		if err != nil {
+			return nil, err
+		}
+		var child graph
+		if ok {
+			child, err = loadGraph(ctx, s.db, it.Sub)
+			if errors.Is(err, ErrNotFound) { // deleted meanwhile
+				ok, cycle = false, false
+			} else if err != nil {
+				return nil, err
+			}
+		}
+		if ok {
+			childBody, err := snapshotBody(ctx, s.db, it.Sub, child.meta.Rev)
+			if err != nil && !errors.Is(err, ErrNotFound) {
+				return nil, err
+			}
+			task := summarize(childBody)
+			info.Available, info.Cycle = true, cycle
+			info.subgraphDetail = &subgraphDetail{Title: task.title, Key: task.key, Owner: child.meta.Owner,
+				URL: base + "/g/" + it.Sub, Rev: child.meta.Rev, UpdatedAt: child.meta.UpdatedAt,
+				Items: itemCount{Total: sum.Total, Done: sum.Done, Waiting: sum.Waiting}, Status: sum.Status}
+		}
+		out = append(out, info)
+	}
+	return out, nil
+}
+
+// parents lists the items of other graphs that link to graph id, the most recently updated
+// graph first. A link from a graph that no longer exists is left out.
+func (s *Service) parents(ctx context.Context, id, base string) ([]parentInfo, error) {
+	links, err := parentsOf(ctx, s.db, id)
+	if err != nil {
+		return nil, err
+	}
+	out := []parentInfo{}
+	for _, l := range links {
+		p, err := loadGraph(ctx, s.db, l.Graph)
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		body, err := snapshotBody(ctx, s.db, l.Graph, p.meta.Rev)
+		if errors.Is(err, ErrNotFound) { // deleted meanwhile
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		info := parentInfo{Graph: l.Graph, Item: l.Item, Title: summarize(body).title, URL: base + "/g/" + l.Graph,
+			updatedAt: p.meta.UpdatedAt}
+		for _, it := range snapItems(body) {
+			if it.ID == l.Item {
+				info.ItemTitle = it.Title
+				break
+			}
+		}
+		out = append(out, info)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].updatedAt > out[j].updatedAt })
+	return out, nil
+}
+
+// wakeParents sends the subgraph wake-up to the streams of every graph above id: its parents,
+// their parents and so on, each once. It runs after the commit of a change to id's snapshot,
+// like streams.notify. A failure is only logged: the change itself is stored.
+func (s *Service) wakeParents(ctx context.Context, id string) {
+	ctx = context.WithoutCancel(ctx) // the change is committed even if the caller has gone
+	seen := map[string]bool{id: true}
+	for queue := []string{id}; len(queue) > 0; queue = queue[1:] {
+		links, err := parentsOf(ctx, s.db, queue[0])
+		if err != nil {
+			s.log.Error("wake parents", "graph", id, "err", err)
+			return
+		}
+		for _, l := range links {
+			if !seen[l.Graph] {
+				seen[l.Graph] = true
+				s.streams.notifySubgraph(l.Graph)
+				queue = append(queue, l.Graph)
+			}
+		}
+	}
 }

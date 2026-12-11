@@ -190,3 +190,37 @@ func subLinks(snap any) map[string]string {
 	}
 	return out
 }
+
+// snapItem is what subgraph summaries read of an item of a snapshot.
+type snapItem struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Sub   string `json:"sub"`
+	subItem
+}
+
+// snapItems reads the items of a snapshot the hub accepted, in their order. A snapshot it
+// cannot read has none.
+func snapItems(body string) []snapItem {
+	var snap struct {
+		Items []struct {
+			ID     string   `json:"id"`
+			Title  string   `json:"title"`
+			Sub    string   `json:"sub"`
+			Status string   `json:"status"`
+			Stage  *float64 `json:"stage"` // required by the hub; missing is -1, as in fm
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(body), &snap); err != nil {
+		return nil
+	}
+	out := make([]snapItem, len(snap.Items))
+	for i, it := range snap.Items {
+		stage := -1
+		if it.Stage != nil {
+			stage = int(*it.Stage)
+		}
+		out[i] = snapItem{ID: it.ID, Title: it.Title, Sub: it.Sub, subItem: subItem{Status: it.Status, Stage: stage}}
+	}
+	return out
+}

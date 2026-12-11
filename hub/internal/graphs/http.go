@@ -283,3 +283,36 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request) {
 		Graphs []listEntry `json:"graphs"`
 	}{graphs})
 }
+
+// Subgraphs is GET /api/v1/graphs/{id}/subgraphs: the items linked to other graphs, each with
+// that graph's summary.
+func (s *Service) Subgraphs(w http.ResponseWriter, r *http.Request) {
+	_, g, ok := s.graphOf(w, r)
+	if !ok {
+		return
+	}
+	list, err := s.subgraphs(r.Context(), g, s.base(r))
+	if err != nil {
+		s.fail(w, "subgraphs", err)
+		return
+	}
+	api.JSON(w, http.StatusOK, struct {
+		Subgraphs []subgraphInfo `json:"subgraphs"`
+	}{list})
+}
+
+// Parents is GET /api/v1/graphs/{id}/parents: the items of other graphs linked to this one.
+func (s *Service) Parents(w http.ResponseWriter, r *http.Request) {
+	_, g, ok := s.graphOf(w, r)
+	if !ok {
+		return
+	}
+	list, err := s.parents(r.Context(), g.meta.ID, s.base(r))
+	if err != nil {
+		s.fail(w, "parents", err)
+		return
+	}
+	api.JSON(w, http.StatusOK, struct {
+		Parents []parentInfo `json:"parents"`
+	}{list})
+}

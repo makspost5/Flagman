@@ -283,6 +283,8 @@ happens on the web and is not part of this protocol.
 | `POST /api/v1/graphs/{id}/entries/{seq}/hide` | the entry's author; admin from the web | Hide an entry. |
 | `GET /api/v1/graphs/{id}/stream` | signed in | Server-sent events for the graph. |
 | `GET /api/v1/graphs/{id}/export` | signed in | The graph, its snapshot and journal in one document. |
+| `GET /api/v1/graphs/{id}/subgraphs` | signed in | The graph's items linked to other graphs, with their progress. |
+| `GET /api/v1/graphs/{id}/parents` | signed in | The items of other graphs that link to this graph. |
 
 "Signed in" means any person who passed SSO (role `member` or `admin`, issue #57): every
 signed-in person may read every graph of the installation, and `GET /api/v1/graphs` lists
@@ -410,6 +412,79 @@ who owns it now. Unknown login: `400 invalid`, field `login`.
 `200` with one document: `{"format": "flagman-hub-export", "version": 1, "graph": <metadata>,
 "snapshot": <as from GET snapshot>, "entries": [<every entry, hidden ones as tombstones>]}`.
 The hub records each export in its audit log.
+
+### `GET /api/v1/graphs/{id}/subgraphs`
+
+The items of the graph's current snapshot that have a `sub` (see [Format](#format)), in the
+order of the snapshot, each with the state of the graph it links to. `200`:
+
+```json
+{
+  "subgraphs": [
+    {
+      "item": "A3",
+      "graph": "p4m8x2k9q7cd",
+      "available": true,
+      "cycle": false,
+      "title": "Payments retry: the worker",
+      "key": "T-2",
+      "owner": {"id": "u_3j7f0p2c", "login": "maria", "name": null},
+      "url": "https://hub.example.com/g/p4m8x2k9q7cd",
+      "rev": 5,
+      "updated_at": "2026-12-09T09:40:12.007Z",
+      "items": {"total": 6, "done": 2, "waiting": 1},
+      "status": "doing"
+    },
+    {"item": "A5", "graph": "zz9q4m1x0c2b", "available": false, "cycle": false}
+  ]
+}
+```
+
+- `available`: the linked graph exists. When it does not (it was deleted, or never was:
+  the hub does not check `sub`), the entry has only `item`, `graph`, `available` and `cycle`.
+- `title`, `key`: the subgraph's `task.title` and `task.key`, `null` when missing or empty.
+  `owner`, `url`, `rev`, `updated_at`: from its [metadata](#graph-metadata).
+- `items`: the subgraph's items, those `done`, and those `wait-me`.
+- `status`: the status the linked item shows, by the rule of
+  [`fixtures/subgraph-status.json`](fixtures/subgraph-status.json) over the subgraph's
+  current snapshot: no items is `todo`; all `done` is `done`; all `done` or `review` with at
+  least one `review` is `review`; any item started (a status other than `todo`, or a `stage`
+  of 0 or more) is `doing`; otherwise `todo`. A subgraph's `wait-me` items are counted in
+  `waiting` but never make the status `wait-me`: they wait on the subgraph's owner.
+- Levels: an item of the subgraph that links to a subgraph of its own counts with the status
+  the hub computes for that one, and so on down, rather than the status recorded in the
+  snapshot; so a deep hierarchy is fresh even while owners in between are offline. An item
+  whose link comes back to a graph already on the way down (a cycle, including a graph
+  linking to itself), or would go deeper than 8 levels below the graph asked about, counts
+  as recorded, and `cycle` is `true`. A link to a graph that is not available counts as
+  recorded too, without `cycle`. The hub never refuses a snapshot for a cycle.
+
+A graph without links answers `{"subgraphs": []}`. A page that shows the summaries reads them
+again on the stream's `subgraph` event (see [Live updates](#live-updates-sse)).
+
+### `GET /api/v1/graphs/{id}/parents`
+
+The items of other graphs whose `sub` is this graph, for the header of a subgraph's page.
+The graph whose snapshot changed most recently (`updated_at`) comes first; links from graphs
+that no longer exist are left out. `200`:
+
+```json
+{
+  "parents": [
+    {
+      "graph": "k7q2m9x4p1ab",
+      "item": "A3",
+      "title": "Payments retry",
+      "item_title": "The retry worker",
+      "url": "https://hub.example.com/g/k7q2m9x4p1ab"
+    }
+  ]
+}
+```
+
+`title` is the parent's `task.title` (`null` when missing or empty), `item_title` the
+linked item's `title` (`""` when it has none). One graph may link to this one from several
+items: each is an entry. A graph that no other links to answers `{"parents": []}`.
 
 ### Idempotency
 
@@ -689,6 +764,7 @@ Events, each with a JSON `data` line:
 | `entry` | the entry's `seq` | the entry, including `hide` records |
 | `reset` | none | `{}`; the hub cannot replay what the client missed: reload the snapshot and the entries over the REST endpoints |
 | `deleted` | none | `{}`; the graph was deleted; the hub closes the stream |
+| `subgraph` | none | `{}`; the snapshot of a graph below this one changed (a subgraph, its subgraphs and so on), or such a graph was deleted: read [`/subgraphs`](#get-apiv1graphsidsubgraphs) again |
 
 Clients must ignore events with a name they do not know.
 
@@ -704,6 +780,12 @@ than 1000 entries come between two reads of a live stream. Only `entry` events c
 
 Events of one stream come in the order of the changes; entries in the order of `seq`, none
 left out. A snapshot event may repeat a `rev` the client has already seen.
+
+A `subgraph` event carries nothing: the client reads the summaries again. Changes that come
+close together may give one event, and a graph's stream gets one even when the change does
+not move the summary it shows. A change to the graph's own snapshot is a `snapshot` event
+only. The stream does not send `subgraph` on connect: a page reads the summaries when it
+opens.
 
 Every 20 seconds without events the hub sends a comment line `: ping`, so that proxies keep
 the connection open. A person may have 20 open streams at most, whatever the credentials;

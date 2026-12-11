@@ -99,7 +99,8 @@ path instead of `NAME`. Setting both is an error.
 | `/api/v1/graphs`, `/api/v1/graphs/{id}`, `/api/v1/graphs/{id}/snapshot` | List the graphs, publish a graph, its metadata and delete, read and replace its snapshot, see [protocol](../docs/hub/protocol.md#snapshots). The hub keeps the last 200 snapshots of each graph. Links to graphs are built from `FLAGMAN_HUB_BASE_URL`; set it behind a proxy, or they use the address and scheme the request came with. |
 | `/api/v1/graphs/{id}/entries`, `/api/v1/graphs/{id}/entries/{seq}/hide` | The graph's journal: read and add entries, hide one, see [protocol](../docs/hub/protocol.md#journal-entries). |
 | `/api/v1/graphs/{id}/export` | The graph, its snapshot and its whole journal in one JSON document. Each export is in the [audit](#audit). |
-| `/api/v1/graphs/{id}/stream` | Live updates of the graph for open pages (server-sent events), see [protocol](../docs/hub/protocol.md#live-updates-sse). At most 20 open streams per person. |
+| `/api/v1/graphs/{id}/subgraphs`, `/api/v1/graphs/{id}/parents` | Subgraphs: the graph's items linked to other graphs with their progress and status, and the items of other graphs that link to this one, see [protocol](../docs/hub/protocol.md#get-apiv1graphsidsubgraphs). The status follows subgraphs of subgraphs up to 8 levels down; a cycle is shown, never refused. |
+| `/api/v1/graphs/{id}/stream` | Live updates of the graph for open pages (server-sent events), see [protocol](../docs/hub/protocol.md#live-updates-sse); a change in a subgraph sends the `subgraph` event. At most 20 open streams per person. |
 
 **The live stream behind a proxy.** A stream is a response that stays open; the hub sends a
 `: ping` every 20 seconds and `X-Accel-Buffering: no`, so nginx passes events on at once.

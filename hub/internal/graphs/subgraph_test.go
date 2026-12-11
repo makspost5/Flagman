@@ -3,8 +3,14 @@ package graphs
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 )
 
 func snapWithSub(sub string) string {
@@ -78,5 +84,280 @@ func TestSubgraphLinksFollowSnapshots(t *testing.T) {
 	var n int
 	if err := db.QueryRow("SELECT count(*) FROM subgraph_links WHERE parent_id = ?", a.ID).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("rows left for A: %d %v", n, err)
+	}
+}
+
+// subSnap is a snapshot with a task title and the given items (JSON objects).
+func subSnap(title string, items ...string) string {
+	return `{"version":1,"lang":"en","task":{"key":"K-` + title + `","title":"` + title + `"},"stages":["plan","done"],"items":[` +
+		strings.Join(items, ",") + `]}`
+}
+
+func subItemJSON(id, status string, stage int, sub string) string {
+	s := fmt.Sprintf(`{"id":%q,"title":"title of %s","stage":%d,"status":%q`, id, id, stage, status)
+	if status == "wait-me" {
+		s += `,"wait":"which?"`
+	}
+	if sub != "" {
+		s += `,"sub":"` + sub + `"`
+	}
+	return s + "}"
+}
+
+// putSnap replaces the snapshot of graph id, whose revision is rev.
+func (h *hub) putSnap(tok, id string, rev int64, snap string) {
+	h.t.Helper()
+	rec := h.call("PUT", "/api/v1/graphs/"+id+"/snapshot", `{"base_rev":`+strconv.FormatInt(rev, 10)+`,"snapshot":`+snap+`}`, bearer(tok))
+	if rec.Code != http.StatusOK {
+		h.t.Fatalf("put %s: %d %s", id, rec.Code, rec.Body)
+	}
+}
+
+func (h *hub) tick() {
+	h.mu.Lock()
+	h.clock = h.clock.Add(time.Minute)
+	h.mu.Unlock()
+}
+
+type subgraphsAnswer struct {
+	Subgraphs []struct {
+		Item      string     `json:"item"`
+		Graph     string     `json:"graph"`
+		Available bool       `json:"available"`
+		Cycle     bool       `json:"cycle"`
+		Title     *string    `json:"title"`
+		Key       *string    `json:"key"`
+		Owner     userObject `json:"owner"`
+		URL       string     `json:"url"`
+		Rev       int64      `json:"rev"`
+		UpdatedAt string     `json:"updated_at"`
+		Items     itemCount  `json:"items"`
+		Status    string     `json:"status"`
+	} `json:"subgraphs"`
+}
+
+func (h *hub) subgraphs(id string, o opt) subgraphsAnswer {
+	h.t.Helper()
+	rec := h.call("GET", "/api/v1/graphs/"+id+"/subgraphs", "", o)
+	if rec.Code != http.StatusOK {
+		h.t.Fatalf("subgraphs of %s: %d %s", id, rec.Code, rec.Body)
+	}
+	var a subgraphsAnswer
+	mustJSON(h.t, rec, &a)
+	return a
+}
+
+func TestSubgraphsSummary(t *testing.T) {
+	h := newHub(t)
+	ivan, maria := h.person("ivan"), h.person("maria")
+	b := h.publish(maria, subSnap("Bee", subItemJSON("B1", "done", 1, ""), subItemJSON("B2", "wait-me", 0, ""),
+		subItemJSON("B3", "todo", -1, "")))
+	a := h.publish(ivan, subSnap("Ay", subItemJSON("A1", "doing", 0, ""), subItemJSON("A3", "todo", -1, b.ID)))
+
+	for _, who := range []opt{bearer(ivan), web("maria")} {
+		got := h.subgraphs(a.ID, who).Subgraphs
+		if len(got) != 1 {
+			t.Fatalf("subgraphs: %+v", got)
+		}
+		s := got[0]
+		if s.Item != "A3" || s.Graph != b.ID || !s.Available || s.Cycle || s.Status != "doing" ||
+			s.Items != (itemCount{Total: 3, Done: 1, Waiting: 1}) || s.Owner.Login != "maria" ||
+			s.URL != base+"/g/"+b.ID || s.Rev != 1 || s.UpdatedAt != b.UpdatedAt ||
+			s.Title == nil || *s.Title != "Bee" || s.Key == nil || *s.Key != "K-Bee" {
+			t.Fatalf("summary: %+v", s)
+		}
+	}
+	// A graph without subgraphs has an empty list.
+	if got := h.subgraphs(b.ID, bearer(ivan)); got.Subgraphs == nil || len(got.Subgraphs) != 0 {
+		t.Fatalf("no subgraphs: %+v", got)
+	}
+
+	for _, path := range []string{"/subgraphs", "/parents"} {
+		if rec := h.call("GET", "/api/v1/graphs/"+a.ID+path, ""); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("%s anonymous: %d", path, rec.Code)
+		}
+		if rec := h.call("GET", "/api/v1/graphs/nosuchgraph1"+path, "", bearer(ivan)); rec.Code != http.StatusNotFound ||
+			errOf(t, rec).Error.Code != "not_found" {
+			t.Fatalf("%s no graph: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+}
+
+func TestSubgraphsNested(t *testing.T) {
+	h := newHub(t)
+	ivan := h.person("ivan")
+	c := h.publish(ivan, subSnap("Cee", subItemJSON("C1", "done", 1, ""), subItemJSON("C2", "done", 1, "")))
+	// B's owner has not synced: its item still says todo, while C is all done.
+	b := h.publish(ivan, subSnap("Bee", subItemJSON("B1", "todo", -1, c.ID), subItemJSON("B2", "done", 1, "")))
+	a := h.publish(ivan, subSnap("Ay", subItemJSON("A3", "todo", -1, b.ID)))
+
+	s := h.subgraphs(a.ID, bearer(ivan)).Subgraphs[0]
+	if s.Status != "done" || s.Cycle || s.Items != (itemCount{Total: 2, Done: 2}) {
+		t.Fatalf("nested: %+v", s)
+	}
+}
+
+func TestSubgraphsCycle(t *testing.T) {
+	h := newHub(t)
+	ivan := h.person("ivan")
+	a := h.publish(ivan, subSnap("Ay", subItemJSON("A3", "todo", -1, "")))
+	b := h.publish(ivan, subSnap("Bee", subItemJSON("B1", "review", 1, a.ID)))
+	h.putSnap(ivan, a.ID, 1, subSnap("Ay", subItemJSON("A3", "todo", -1, b.ID)))
+
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- h.call("GET", "/api/v1/graphs/"+a.ID+"/subgraphs", "", bearer(ivan)) }()
+	select {
+	case rec := <-done:
+		var got subgraphsAnswer
+		mustJSON(t, rec, &got)
+		if rec.Code != http.StatusOK || len(got.Subgraphs) != 1 {
+			t.Fatalf("cycle: %d %s", rec.Code, rec.Body)
+		}
+		// B1 closes the cycle: it is taken as recorded (review), not as A computed.
+		if s := got.Subgraphs[0]; !s.Available || !s.Cycle || s.Status != "review" || s.Graph != b.ID {
+			t.Fatalf("cycle: %+v", s)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no answer for a cycle")
+	}
+	// From B's side the same cycle.
+	if s := h.subgraphs(b.ID, bearer(ivan)).Subgraphs[0]; !s.Cycle || s.Graph != a.ID || s.Status != "todo" {
+		t.Fatalf("cycle from B: %+v", s)
+	}
+
+	// A graph that links to itself.
+	self := h.publish(ivan, subSnap("Self", subItemJSON("S1", "done", 1, "")))
+	h.putSnap(ivan, self.ID, 1, subSnap("Self", subItemJSON("S1", "done", 1, self.ID)))
+	if s := h.subgraphs(self.ID, bearer(ivan)).Subgraphs[0]; !s.Available || !s.Cycle || s.Status != "done" {
+		t.Fatalf("self: %+v", s)
+	}
+}
+
+func TestSubgraphsDeep(t *testing.T) {
+	h := newHub(t)
+	ivan := h.person("ivan")
+	// A chain of 10 graphs: the last one done, every other one's item recorded todo.
+	id := h.publish(ivan, subSnap("G9", subItemJSON("X", "done", 1, ""))).ID
+	for i := 8; i >= 0; i-- {
+		id = h.publish(ivan, subSnap(fmt.Sprintf("G%d", i), subItemJSON("X", "todo", -1, id))).ID
+	}
+	s := h.subgraphs(id, bearer(ivan)).Subgraphs[0]
+	if !s.Cycle || s.Status != "todo" {
+		t.Fatalf("deeper than 8: %+v", s)
+	}
+}
+
+func TestSubgraphsUnavailable(t *testing.T) {
+	h := newHub(t)
+	ivan := h.person("ivan")
+	b := h.publish(ivan, minimal)
+	a := h.publish(ivan, subSnap("Ay", subItemJSON("A3", "todo", -1, b.ID), subItemJSON("A4", "todo", -1, "zzz")))
+	if rec := h.call("DELETE", "/api/v1/graphs/"+b.ID, "", bearer(ivan)); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete: %d", rec.Code)
+	}
+	rec := h.call("GET", "/api/v1/graphs/"+a.ID+"/subgraphs", "", bearer(ivan))
+	var raw struct {
+		Subgraphs []map[string]any `json:"subgraphs"`
+	}
+	mustJSON(t, rec, &raw)
+	want := []map[string]any{
+		{"item": "A3", "graph": b.ID, "available": false, "cycle": false},
+		{"item": "A4", "graph": "zzz", "available": false, "cycle": false},
+	}
+	if !reflect.DeepEqual(raw.Subgraphs, want) {
+		t.Fatalf("unavailable: %v", raw.Subgraphs)
+	}
+}
+
+func TestParents(t *testing.T) {
+	h := newHub(t)
+	ivan, maria := h.person("ivan"), h.person("maria")
+	b := h.publish(maria, minimal)
+	var none struct {
+		Parents []map[string]any `json:"parents"`
+	}
+	mustJSON(t, h.call("GET", "/api/v1/graphs/"+b.ID+"/parents", "", bearer(ivan)), &none)
+	if none.Parents == nil || len(none.Parents) != 0 {
+		t.Fatalf("no parents: %v", none.Parents)
+	}
+
+	p1 := h.publish(ivan, subSnap("First", subItemJSON("A3", "todo", -1, b.ID)))
+	h.tick()
+	p2 := h.publish(maria, subSnap("Second", subItemJSON("Q1", "todo", -1, b.ID)))
+	h.tick()
+	gone := h.publish(ivan, subSnap("Gone", subItemJSON("Z1", "todo", -1, b.ID)))
+	if rec := h.call("DELETE", "/api/v1/graphs/"+gone.ID, "", bearer(ivan)); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete: %d", rec.Code)
+	}
+
+	parents := func() []map[string]any {
+		t.Helper()
+		var got struct {
+			Parents []map[string]any `json:"parents"`
+		}
+		rec := h.call("GET", "/api/v1/graphs/"+b.ID+"/parents", "", web("maria"))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("parents: %d %s", rec.Code, rec.Body)
+		}
+		mustJSON(t, rec, &got)
+		return got.Parents
+	}
+	first := map[string]any{"graph": p1.ID, "item": "A3", "title": "First", "item_title": "title of A3", "url": base + "/g/" + p1.ID}
+	second := map[string]any{"graph": p2.ID, "item": "Q1", "title": "Second", "item_title": "title of Q1", "url": base + "/g/" + p2.ID}
+	if got := parents(); !reflect.DeepEqual(got, []map[string]any{second, first}) {
+		t.Fatalf("parents, newest first: %v", got)
+	}
+	h.tick()
+	h.putSnap(ivan, p1.ID, 1, subSnap("First", subItemJSON("A3", "doing", 0, b.ID)))
+	if got := parents(); !reflect.DeepEqual(got, []map[string]any{first, second}) {
+		t.Fatalf("parents after a change of the first: %v", got)
+	}
+}
+
+func TestParentStreamWakesOnSubgraph(t *testing.T) {
+	h := newHub(t)
+	ivan := h.person("ivan")
+	b := h.publish(ivan, subSnap("Bee", subItemJSON("B1", "todo", -1, "")))
+	a := h.publish(ivan, subSnap("Ay", subItemJSON("A3", "todo", -1, b.ID)))
+	g := h.publish(ivan, subSnap("Grand", subItemJSON("G1", "todo", -1, a.ID)))
+	srv := h.serve(nil)
+
+	streams := map[string]*stream{}
+	for _, m := range []metadata{a, b, g} {
+		streams[m.ID] = open(t, srv, m.ID, "", http.StatusOK, web("maria"))
+		streams[m.ID].start(m.ID, 1)
+	}
+	h.putSnap(ivan, b.ID, 1, subSnap("Bee", subItemJSON("B1", "done", 1, "")))
+	for _, id := range []string{a.ID, g.ID} {
+		if e := streams[id].expect("subgraph"); e.data != "{}" {
+			t.Fatalf("subgraph event data %q", e.data)
+		}
+		streams[id].quiet(200 * time.Millisecond) // its own snapshot did not change
+	}
+	streams[b.ID].expect("snapshot")
+	streams[b.ID].quiet(200 * time.Millisecond)
+
+	// The parent's own change is a snapshot event, not a subgraph event, and wakes the grandparent.
+	h.putSnap(ivan, a.ID, 1, subSnap("Ay", subItemJSON("A3", "doing", 0, b.ID)))
+	streams[a.ID].expect("snapshot")
+	streams[g.ID].expect("subgraph")
+	streams[b.ID].quiet(200 * time.Millisecond)
+}
+
+func TestSnapItems(t *testing.T) {
+	for _, c := range []struct {
+		body string
+		want []snapItem
+	}{
+		{`not json`, nil},
+		{`{"items":[]}`, []snapItem{}},
+		{`{"items":[{"id":"A","title":"a","stage":1,"status":"done","sub":"bbb"},{"id":"B","status":"todo"}]}`, []snapItem{
+			{ID: "A", Title: "a", Sub: "bbb", subItem: subItem{Status: "done", Stage: 1}},
+			{ID: "B", subItem: subItem{Status: "todo", Stage: -1}}, // a missing stage is -1
+		}},
+	} {
+		if got := snapItems(c.body); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("snapItems(%s) = %+v, want %+v", c.body, got, c.want)
+		}
 	}
 }
