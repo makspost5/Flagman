@@ -411,6 +411,32 @@ class PageTests(unittest.TestCase):
         for label in ("bad-task-link", "bad-item-link", "data-link", "vbscript:msgbox(5)"):
             self.assertIn(label, dom.text)
 
+    def test_page_subgraph_link_goes_to_the_hub(self):
+        g = make_graph()
+        g["hub"] = "https://hub.example.com/"
+        g["items"][2]["sub"] = {"hub": "abc123"}
+        dom = self._open_graph(g, "?lang=en#3")
+        self.assertEqual(dom.err_text(), "")
+        hrefs = [a.get("href", "") for t, a in dom.tags if t == "a"]
+        self.assertIn("https://hub.example.com/g/abc123", hrefs)
+        self.assertIn("Subgraph", dom.text)
+
+    def test_page_subgraph_without_hub_shows_the_folder_name(self):
+        g = make_graph()
+        g["items"][2]["sub"] = {"task": "child-task"}
+        dom = self._open_graph(g, "?lang=ru#3")
+        self.assertEqual(dom.err_text(), "")
+        self.assertIn("Подграф", dom.text)
+        self.assertIn("child-task", dom.text)
+        self.assertFalse([a for t, a in dom.tags if t == "a" and "child-task" in a.get("href", "")])
+
+    def test_page_subgraph_hub_id_without_a_hub_address_is_plain_text(self):
+        g = make_graph()
+        g["items"][2]["sub"] = {"hub": "abc123"}
+        dom = self._open_graph(g, "?lang=en#3")
+        self.assertIn("abc123", dom.text)
+        self.assertFalse([a for t, a in dom.tags if t == "a" and "abc123" in a.get("href", "")])
+
     def _wait_hint(self, graph: dict, lang: str) -> str:
         """The "Waiting on you" sentence of the hints, up to its full stop."""
         dom = self._open_graph(graph, "?lang=" + lang)
