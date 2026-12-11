@@ -1,9 +1,9 @@
 """The `fm` command: one short command per graph update, one short line of output."""
 from __future__ import annotations
 
+import html
 import json
 import re
-import shutil
 import sys
 import webbrowser
 from pathlib import Path
@@ -486,6 +486,37 @@ def _version() -> str:
     return "flagman %s" % _plugin_version()
 
 
+# The page template carries this empty tag; the copy in the task folder gets the configured hub
+# address in it, so an item linked to a hub graph links to its hub page. The address comes from
+# ~/.flagman/config.json each time the copy is written, never from the graph file: the task
+# folder may be kept in git and shared between machines with different hubs (or none).
+HUB_META = b'<meta name="flagman-hub" content="">'
+
+
+def _hub_base() -> str:
+    """The configured hub address (http/https, no trailing slash), or "" while the hub is off."""
+    if not store.hub_on():
+        return ""
+    try:
+        from . import hubhome
+        value = (hubhome.load_config() or {}).get("hub")
+    except Exception:  # a broken config must not break the page
+        return ""
+    if not isinstance(value, str) or not value.lower().startswith(("http://", "https://")):
+        return ""
+    return value.rstrip("/")
+
+
+def _page_bytes() -> bytes:
+    """The page copy: the template, with the hub address when one is configured."""
+    page = PAGE_TEMPLATE.read_bytes()
+    base = _hub_base()
+    if base:
+        tag = '<meta name="flagman-hub" content="%s">' % html.escape(base, quote=True)
+        page = page.replace(HUB_META, tag.encode("utf-8"), 1)
+    return page
+
+
 def _cmd_open(folder: Path, args: list[str], out) -> int:
     if any(a != "--no-browser" for a in args):
         raise UsageError("open takes only --no-browser")
@@ -493,7 +524,7 @@ def _cmd_open(folder: Path, args: list[str], out) -> int:
         raise GraphError("page template not found: %s" % PAGE_TEMPLATE)
     target = folder / "taskgraph.html"
     try:
-        shutil.copyfile(PAGE_TEMPLATE, target)
+        target.write_bytes(_page_bytes())
     except OSError as exc:
         raise GraphError("cannot write %s: %s" % (target, exc)) from None
     out.write("%s\n" % target)
@@ -510,9 +541,11 @@ def _refresh_page(folder: Path) -> None:
     """
     target = folder / "taskgraph.html"
     try:
-        if not target.is_file() or target.read_bytes() == PAGE_TEMPLATE.read_bytes():
+        if not target.is_file():
             return
-        shutil.copyfile(PAGE_TEMPLATE, target)
+        page = _page_bytes()
+        if target.read_bytes() != page:
+            target.write_bytes(page)
     except OSError:
         pass
 

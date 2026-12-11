@@ -413,33 +413,43 @@ class PageTests(unittest.TestCase):
 
     def test_page_subgraph_link_goes_to_the_hub(self):
         g = make_graph()
-        g["hub"] = "https://hub.example.com/"
         g["items"][2]["sub"] = {"hub": "abc123"}
-        dom = self._open_graph(g, "?lang=en#3")
+        folder = Path(tempfile.mkdtemp(prefix="fm-page-"))
+        self.addCleanup(shutil.rmtree, folder, True)
+        page = PAGE.read_text(encoding="utf-8").replace(
+            '<meta name="flagman-hub" content="">',
+            '<meta name="flagman-hub" content="https://hub.example.com/">', 1)
+        (folder / "taskgraph.html").write_text(page, encoding="utf-8", newline="\n")
+        (folder / "taskgraph.js").write_text(model.dump(g), encoding="utf-8", newline="\n")
+        dom = _Dom(dump_dom(folder / "taskgraph.html", "?lang=en#3", 2000))
         self.assertEqual(dom.err_text(), "")
         hrefs = [a.get("href", "") for t, a in dom.tags if t == "a"]
         self.assertIn("https://hub.example.com/g/abc123", hrefs)
         self.assertIn("Subgraph", dom.text)
 
     def test_page_link_from_graph_written_by_fm(self):
-        # the whole way: hub configured, `fm sub` writes the data, the page links to the hub
+        # the whole way: hub configured, `fm sub` writes the data, `fm open` writes the page copy;
+        # the graph file never holds the hub address, the page links to the hub all the same
+        import io
         from unittest import mock
         from taskgraph import cli, hubhome
         home = Path(tempfile.mkdtemp(prefix="fm-home-"))
         self.addCleanup(shutil.rmtree, home, True)
         env = dict(os.environ, HOME=str(home), USERPROFILE=str(home))
+        folder = home / ".tasks" / "T"
+        folder.mkdir(parents=True)
+        (folder / "taskgraph.js").write_text(model.dump(make_graph()), encoding="utf-8",
+                                             newline="\n")
         with mock.patch.dict(os.environ, env, clear=True):
             hubhome.save_config({"hub": "https://hub.example.com/"})
-            tasks = home / ".tasks"
-            folder = tasks / "T"
-            folder.mkdir(parents=True)
-            (folder / "taskgraph.js").write_text(model.dump(make_graph()), encoding="utf-8",
-                                                 newline="\n")
-            import io
-            code = cli.main([str(folder), "sub", "3", "abc123"], out=io.StringIO(), err=io.StringIO())
-            self.assertEqual(code, 0)
-            data = (folder / "taskgraph.js").read_text(encoding="utf-8")
-        dom = self._open(data, "?lang=en#3")
+            for args in (["sub", "3", "abc123"], ["open", "--no-browser"], ["start", "1"]):
+                code = cli.main([str(folder)] + args, out=io.StringIO(), err=io.StringIO())
+                self.assertEqual(code, 0, args)
+        data = (folder / "taskgraph.js").read_text(encoding="utf-8")
+        self.assertNotIn("hub.example.com", data)
+        self.assertNotIn('"hub": "http', data)
+        dom = _Dom(dump_dom(folder / "taskgraph.html", "?lang=en#3", 2000))
+        self.assertEqual(dom.err_text(), "")
         hrefs = [a.get("href", "") for t, a in dom.tags if t == "a"]
         self.assertIn("https://hub.example.com/g/abc123", hrefs)
 

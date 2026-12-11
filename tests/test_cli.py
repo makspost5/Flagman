@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tests import helpers
 from tests.helpers import find_bash, make_graph, make_task
@@ -25,6 +27,13 @@ class CliTestCase(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.tmp = Path(self._tmp.name)
+        # a home of its own: the user's ~/.flagman (a hub address for the page copy, published
+        # graphs) must not leak into these tests
+        home = self.tmp / "home"
+        home.mkdir()
+        env = mock.patch.dict(os.environ, {"HOME": str(home), "USERPROFILE": str(home)})
+        env.start()
+        self.addCleanup(env.stop)
 
     def task(self, lang="en"):
         self.folder = make_task(self.tmp, make_graph(lang))

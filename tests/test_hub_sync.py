@@ -801,16 +801,46 @@ class SubgraphSyncTests(SyncTestCase):
 
 
 class HubAddressOnPageTests(SyncTestCase):
-    def data(self) -> dict:
-        return model.parse((self.folder / "taskgraph.js").read_text(encoding="utf-8"))
+    """The hub address reaches the local page through the page copy, never the graph file:
+    the task folder may be kept in git and opened on machines with another hub or none."""
 
-    def test_a_hub_link_puts_the_hub_address_into_the_graph_data(self):
+    def raw(self) -> str:
+        return (self.folder / "taskgraph.js").read_text(encoding="utf-8")
+
+    def page(self) -> str:
+        return (self.folder / "taskgraph.html").read_text(encoding="utf-8")
+
+    def test_the_graph_file_never_holds_the_hub_address(self):
+        base = self.fake.url.rstrip("/")
         code, _, err = self.fm("sub", "3", "abc123")
         self.assertEqual((code, err), (0, ""))
-        self.assertEqual(self.data()["hub"], self.fake.url.rstrip("/"))
-        code, _, err = self.fm("sub", "3", "-")
+        self.assertNotIn(base, self.raw())
+        self.assertNotIn("hub", {k for k in model.parse(self.raw())})
+        code, _, err = self.fm("open", "--no-browser")
         self.assertEqual((code, err), (0, ""))
-        self.assertNotIn("hub", self.data())
+        self.assertIn('<meta name="flagman-hub" content="%s">' % base, self.page())
+        self.assertNotIn(base, self.raw())
+
+    def test_a_key_left_by_an_older_build_goes_on_the_next_write(self):
+        g = model.parse(self.raw())
+        g["hub"] = "https://hub.example.com"
+        (self.folder / "taskgraph.js").write_text(model.dump(g), encoding="utf-8", newline="\n")
+        code, _, err = self.fm("set", "3", "summary=x")
+        self.assertEqual((code, err), (0, ""))
+        self.assertNotIn("hub.example.com", self.raw())
+
+    def test_the_page_copy_follows_the_config(self):
+        code, _, err = self.fm("open", "--no-browser")
+        self.assertEqual((code, err), (0, ""))
+        config = hubhome.load_config()
+        config["hub"] = "https://other.example.com/"
+        hubhome.save_config(config)
+        self.fm("set", "3", "summary=x")  # any write refreshes a page copy that is out of date
+        self.assertIn('content="https://other.example.com"', self.page())
+        config["hub"] = "javascript:alert(1)"
+        hubhome.save_config(config)
+        self.fm("set", "3", "summary=y")
+        self.assertIn('<meta name="flagman-hub" content="">', self.page())
 
     def test_the_address_is_not_sent_to_the_hub(self):
         g = helpers.make_graph()
