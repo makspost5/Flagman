@@ -29,6 +29,7 @@ net/http server (cmd/flagman-hub)
 | `internal/api` | base | The protocol's common ground: reading JSON bodies by the protocol's rules, and writing answers and errors. |
 | `internal/store` | base | Opening SQLite, migrations, `InTx` (`tx.go`), the time format (`time.go`), the audit log (`audit.go`). |
 | `internal/config` | base | Settings from the environment, checked at start. |
+| `web` | web pages | The pages and their scripts and styles, built into the binary (`embed`). `graph.js` is the graph's page, `/g/{id}`: it reads the graph through the protocol like any client. |
 | `internal/metrics` | base | Counters for `/metrics`, written in the Prometheus text format without a library. A nil `*Metrics` counts nothing: a feature that counts (the event streams, #61) takes one through its `Config`, and its tests pass none. |
 
 The journal is not a feature of its own: an entry moves the graph's `last_seq` in the same
@@ -95,6 +96,19 @@ has no package-level state: tests build as many hubs as they need.
   writes the line after the commit. An action without a transaction of its own calls `Write`.
   What must not reach a log (the text of a hidden entry) goes into `Private`: the table only.
 - Never log tokens, codes, cookies, passwords, request bodies or snapshot content. Ids are fine.
+
+## Web pages
+
+- The sign-in pages (`auth`) are Go `html/template`. The graph's page, `/g/{id}`, is static
+  (`web/static/graph.*`): the server only checks the sign-in and serves the file, and the
+  script reads the graph through the protocol and the stream, like any other client.
+- Text from people (titles, questions, notes, names, even ids) reaches the page only as text:
+  the script builds elements with `createElement` and text nodes, makes links only from
+  `http` and `https` URLs, and never uses `innerHTML` or its relatives. `web/web_test.go`
+  fails on them; `cmd/flagman-hub/browser_test.go` opens a graph full of markup in a headless
+  browser and fails if any of it loads or runs. The CSP stops inline script on top of that.
+- The graph's layout is ported from the local page, `plugin/page/taskgraph.html`, function
+  by function. A change to the layout there belongs in `graph.js` too.
 
 ## Database
 

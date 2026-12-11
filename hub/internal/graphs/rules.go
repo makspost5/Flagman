@@ -15,6 +15,10 @@ var (
 	idempotencyKey = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 )
 
+// ValidID reports whether id has the form of a graph id (protocol "Conventions"). The web
+// page of a graph, /g/{id}, is served only for such ids.
+func ValidID(id string) bool { return graphID.MatchString(id) }
+
 // write is what a PUT of a snapshot does (protocol "PUT snapshot").
 type write int
 

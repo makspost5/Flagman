@@ -49,6 +49,14 @@ All notable changes to Flagman are listed here. The format follows
   seconds keeps proxies from closing the stream, a person may have 20 streams open, a stream
   ends within a minute of its token or session being revoked (after 10 minutes behind the
   sign-in proxy), and a client that stops reading loses its stream after 30 seconds.
+- The graph's page on the hub (#62): `/g/{id}` shows the graph and the list as the local page
+  does, the owner, the tracker link, when the graph last changed, and a warning when the
+  owner's `fm` has not synced for 30 minutes. An item's card has its status, stages, question,
+  summary and its notes in time order; a teammate answers a `wait-me` question or comments
+  there, and the item shows "answered, waiting for the agent" while it waits on the same
+  question. The page follows the live stream. It builds every element in its script and puts
+  people's text in as text; a test opens a graph full of markup in a real browser and checks
+  that none of it runs.
 - Hub release pipeline (#71): a tag from `v2.0.0` on builds the binaries and a multi-arch
   image on `ghcr.io/makspost5/flagman-hub`, CycloneDX SBOMs, a vulnerability scan, cosign
   signatures, signed `SHA256SUMS` and an offline bundle that can be checked with openssl

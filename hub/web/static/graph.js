@@ -1,0 +1,1172 @@
+// The web page of a graph on the hub, /g/{id}: the graph and its list, the item card with
+// the item's journal, answers to wait-me questions and comments. Data comes from the
+// protocol (docs/hub/protocol.md): the stream for changes, GET for the snapshot.
+//
+// Everything a person wrote (titles, notes, questions, entries, names) is untrusted. This
+// file never parses text as HTML: it builds every element with createElement and sets text
+// with text nodes; links are made only from http and https URLs. hub/web/web_test.go fails
+// on innerHTML and its relatives.
+//
+// The layout of the graph is the one of the local page, plugin/page/taskgraph.html; it is
+// ported here function by function (layers by dependency depth, fewer crossings, one track
+// per bent arrow). A change to the layout there belongs here too.
+(function () {
+  "use strict";
+
+  const I18N = {
+    ru: {
+      title: "Граф",
+      state: { "wait-me": "Ждёт ответа", doing: "В работе", review: "На ревью", ready: "Можно начать", blocked: "Ждёт других", done: "Готово",
+        todo: "Не начата" },
+      answered: "Ответ получен, ждёт агента",
+      due: "срок",
+      count: function (n) { return "пунктов " + n; },
+      updated: function (ago) { return "обновлено " + ago; },
+      ago: function (min) {
+        return min < 1 ? "только что" : min < 60 ? min + " мин назад" : min < 1440 ? Math.floor(min / 60) + " ч назад" : Math.floor(min / 1440) + " дн назад";
+      },
+      span: function (min) { return min < 60 ? min + " мин" : min < 1440 ? Math.floor(min / 60) + " ч" : Math.floor(min / 1440) + " дн"; },
+      stale: function (span) { return "Хаб не получал обновлений от владельца " + span + ": граф может быть устаревшим."; },
+      conn: "Нет связи с хабом, переподключаюсь…",
+      gone: "Этого графа нет на хабе: его удалили или ссылка неверна.",
+      loading: "Загрузка…",
+      failed: function (m) { return "Не удалось загрузить граф: " + m; },
+      owner: "владелец",
+      signOut: "Выйти",
+      sessions: "Сессии", changes: "Последние изменения",
+      tabGraph: "Граф", tabList: "Список",
+      dirLr: "→ Слева направо", dirLrTip: "Зависимости слева направо",
+      dirTb: "↓ Сверху вниз", dirTbTip: "Зависимости сверху вниз",
+      zoomIn: "Приблизить", zoomOut: "Отдалить", fit: "Вписать", fitTip: "Показать весь граф",
+      help: "колесо — масштаб · зажать и тянуть — двигать · клик по пустому месту — снять выделение",
+      empty: "Пунктов пока нет.",
+      waiting: "Ждут ответа:", answeredList: "Ответ получен, ждут агента:", inReview: "На ревью:",
+      free: "Свободны и без сессии:", waitOthers: "Ждут других:",
+      conflict: "не стоит вести без договорённости:",
+      and: "и",
+      queue: "очередь:", noSession: "без сессии", session: "сессия",
+      ask: "Вопрос:", dependsOn: "Зависит от",
+      need: function (stage, part) { return "— нужно «" + stage + "»" + (part ? ", частично" : ""); },
+      dependents: "От него зависят", conflicts: "Конфликты", details: "Подробности", links: "Ссылки",
+      waitsFor: "ждёт: ",
+      notes: "Заметки", graphNotes: "Заметки ко всему графу", noNotes: "Заметок пока нет.",
+      pick: "Выберите пункт на графе или в списке, чтобы увидеть его карточку.",
+      kind: { decision: "решение", question: "вопрос", answer: "ответ", handoff: "передача", blocker: "блокер", comment: "комментарий" },
+      viaAgent: "через агента",
+      hiddenEntry: "Запись скрыта.",
+      replyTo: function (n) { return "в ответ на #" + n; },
+      aboutItem: function (id) { return "к пункту " + id; },
+      answerPh: "Ответ на вопрос или комментарий…", commentPh: "Комментарий…",
+      answerBtn: "Ответить", commentBtn: "Комментировать",
+      sending: "Отправляю…",
+      tooLong: function (n, max) { return n + " байт из " + max + ": сократите текст."; },
+      offline: "Не отправлено: нет связи с хабом. Текст на месте, попробуйте ещё раз.",
+      itemGone: "Этого пункта уже нет в графе: запись не отправлена.",
+      refused: function (m) { return "Хаб не принял запись: " + m; }
+    },
+    en: {
+      title: "Graph",
+      state: { "wait-me": "Waiting for an answer", doing: "In progress", review: "In review", ready: "Ready to start", blocked: "Waiting on others",
+        done: "Done", todo: "Not started" },
+      answered: "Answered, waiting for the agent",
+      due: "due",
+      count: function (n) { return n + " items"; },
+      updated: function (ago) { return "updated " + ago; },
+      ago: function (min) {
+        return min < 1 ? "just now" : min < 60 ? min + " min ago" : min < 1440 ? Math.floor(min / 60) + " h ago" : Math.floor(min / 1440) + " d ago";
+      },
+      span: function (min) { return min < 60 ? min + " min" : min < 1440 ? Math.floor(min / 60) + " h" : Math.floor(min / 1440) + " d"; },
+      stale: function (span) { return "The hub has had nothing from the owner for " + span + ": the graph may be out of date."; },
+      conn: "Lost the connection to the hub, reconnecting…",
+      gone: "There is no such graph on the hub: it was deleted, or the link is wrong.",
+      loading: "Loading…",
+      failed: function (m) { return "Could not load the graph: " + m; },
+      owner: "owner",
+      signOut: "Sign out",
+      sessions: "Sessions", changes: "Recent changes",
+      tabGraph: "Graph", tabList: "List",
+      dirLr: "→ Left to right", dirLrTip: "Dependencies left to right",
+      dirTb: "↓ Top to bottom", dirTbTip: "Dependencies top to bottom",
+      zoomIn: "Zoom in", zoomOut: "Zoom out", fit: "Fit", fitTip: "Show the whole graph",
+      help: "wheel — zoom · press and drag — move · click on empty space — clear selection",
+      empty: "No items yet.",
+      waiting: "Waiting for an answer:", answeredList: "Answered, waiting for the agent:", inReview: "In review:",
+      free: "Free and without a session:", waitOthers: "Waiting on others:",
+      conflict: "should not run without an agreement:",
+      and: "and",
+      queue: "queue:", noSession: "no session", session: "session",
+      ask: "Question:", dependsOn: "Depends on",
+      need: function (stage, part) { return "— needs “" + stage + "”" + (part ? ", partly" : ""); },
+      dependents: "Needed by", conflicts: "Conflicts", details: "Details", links: "Links",
+      waitsFor: "waits for: ",
+      notes: "Notes", graphNotes: "Notes on the whole graph", noNotes: "No notes yet.",
+      pick: "Pick an item in the graph or the list to see its card.",
+      kind: { decision: "decision", question: "question", answer: "answer", handoff: "handoff", blocker: "blocker", comment: "comment" },
+      viaAgent: "via agent",
+      hiddenEntry: "This entry was hidden.",
+      replyTo: function (n) { return "in reply to #" + n; },
+      aboutItem: function (id) { return "on item " + id; },
+      answerPh: "An answer to the question, or a comment…", commentPh: "A comment…",
+      answerBtn: "Answer", commentBtn: "Comment",
+      sending: "Sending…",
+      tooLong: function (n, max) { return n + " bytes of " + max + ": make it shorter."; },
+      offline: "Not sent: no connection to the hub. The text is still here; try again.",
+      itemGone: "This item is no longer in the graph: the note was not sent.",
+      refused: function (m) { return "The hub did not take it: " + m; }
+    }
+  };
+  const ORDER = ["wait-me", "doing", "review", "ready", "blocked", "done"];
+  const BAR_ORDER = ["done", "wait-me", "doing", "review", "ready", "blocked"];
+  const BODY_MAX = 4096; // bytes of UTF-8, protocol "Entry"
+  const STALE_MIN = 30; // minutes without the owner's fm before the page says so
+  const SVG = "http://www.w3.org/2000/svg";
+
+  // ---- DOM: elements from code, text from data, never HTML from strings ----
+
+  // h("div", {class: "x"}, child, "text", [more]) makes an element. Attribute names come
+  // from this file only; values are set with setAttribute, never parsed as markup.
+  function make(ns, tag, attrs, kids) {
+    const e = ns ? document.createElementNS(ns, tag) : document.createElement(tag);
+    if (attrs) {
+      Object.keys(attrs).forEach(function (k) {
+        const v = attrs[k];
+        if (v == null || v === false) return;
+        if (/^on/i.test(k) || /^(style|href|src|xlink:href|formaction)$/i.test(k)) throw new Error("attribute " + k + " is not set this way");
+        e.setAttribute(k, v === true ? "" : String(v));
+      });
+    }
+    add(e, kids);
+    return e;
+  }
+  function h(tag, attrs) { return make(null, tag, attrs, Array.prototype.slice.call(arguments, 2)); }
+  function s(tag, attrs) { return make(SVG, tag, attrs, Array.prototype.slice.call(arguments, 2)); }
+  function add(e, k) {
+    if (k == null || k === false) return;
+    if (Array.isArray(k)) { k.forEach(function (x) { add(e, x); }); return; }
+    e.appendChild(typeof k === "object" && k.nodeType ? k : document.createTextNode(String(k)));
+  }
+  function fill(e) { e.replaceChildren(); add(e, Array.prototype.slice.call(arguments, 1)); }
+  // A link only for an absolute http or https URL; anything else stays plain text.
+  function link(href, label) {
+    let u = null;
+    try { u = new URL(String(href)); } catch (e) { u = null; }
+    if (!u || (u.protocol !== "http:" && u.protocol !== "https:")) return h("span", null, label);
+    const a = h("a", { target: "_blank", rel: "noopener noreferrer" }, label);
+    a.href = u.href;
+    return a;
+  }
+  function ref(id) { return h("button", { type: "button", class: "ref", "data-go": id }, id); }
+  function refs(ids, sep) {
+    const out = [];
+    ids.forEach(function (id, i) { if (i) out.push(sep == null ? " " : sep); out.push(ref(id)); });
+    return out;
+  }
+  const $ = function (id) { return document.getElementById(id); };
+  const store = {
+    get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) { } }
+  };
+  // Tables keyed by ids from the graph: ids are any text, "__proto__" and "constructor" included.
+  const dict = function () { return Object.create(null); };
+  const own = function (o, k) { return o != null && Object.prototype.hasOwnProperty.call(o, k); };
+  const oneOf = function (v, allowed) { return allowed.indexOf(v) >= 0 ? v : null; };
+  function trunc(x, n) { x = String(x == null ? "" : x); return x.length > n ? x.slice(0, n - 1) + "…" : x; }
+  function minutesSince(iso) {
+    const t = Date.parse(iso || "");
+    return isNaN(t) ? null : Math.max(0, Math.floor((Date.now() - t) / 60000));
+  }
+  function clock(iso) {
+    const t = new Date(iso || "");
+    if (isNaN(t)) return "";
+    const pad = function (n) { return (n < 10 ? "0" : "") + n; };
+    const hm = pad(t.getHours()) + ":" + pad(t.getMinutes());
+    return t.toDateString() === new Date().toDateString() ? hm : t.getFullYear() + "-" + pad(t.getMonth() + 1) + "-" + pad(t.getDate()) + " " + hm;
+  }
+  function person(u) {
+    if (!u) return "";
+    return "@" + u.login + (u.name ? " (" + u.name + ")" : "");
+  }
+
+  // ---- state ----
+
+  const m = /^\/g\/([a-z0-9]{1,64})\/?$/.exec(location.pathname);
+  const graphId = m ? m[1] : null;
+  const api = function (rest) { return "/api/v1/graphs/" + graphId + (rest || ""); };
+  let hash = ""; try { hash = decodeURIComponent(location.hash.slice(1)); } catch (e) { }
+  const view = {
+    lang: oneOf(store.get("fm-lang"), ["ru", "en"]),
+    dir: oneOf(store.get("fm-dir"), ["lr", "tb"]) || "lr",
+    tab: oneOf(store.get("fm-tab"), ["graph", "list"]) || "graph",
+    sel: hash || null,
+    moved: false // the user panned or zoomed: a redraw keeps the viewBox
+  };
+  let tr = I18N.en;
+  let me = null, meta = null, snap = null, gone = false;
+  const entries = new Map(); // seq -> entry, hide records included
+  let maxSeq = 0;
+  let G = null, STAGES = [], LAST = -1, byId = dict(), sessById = dict(), groupIdx = dict(), dependents = dict(), counts = dict();
+  let depth = dict(), cols = [], answeredBy = dict();
+
+  function langOf() {
+    const l = view.lang || (G && G.lang);
+    return l === "ru" || l === "en" ? l : "en";
+  }
+  function applyStatic() {
+    const lang = langOf();
+    tr = I18N[lang];
+    document.documentElement.lang = lang;
+    document.querySelectorAll("[data-t]").forEach(function (e) { e.textContent = tr[e.dataset.t]; });
+    document.querySelectorAll("[data-tt]").forEach(function (e) { e.title = tr[e.dataset.tt]; });
+    document.querySelectorAll("[data-lang]").forEach(function (b) { b.classList.toggle("on", b.dataset.lang === lang); });
+  }
+  function setTitle() {
+    const T = (G && G.task) || {};
+    const n = G ? G.items.filter(function (it) { return it.state === "wait-me" && !it.answered; }).length : 0;
+    document.title = (n ? "(" + n + ") " : "") + (T.key ? T.key + " · " : "") + (T.title || tr.title) + " · Flagman";
+  }
+  function showError(text) { const e = $("err"); e.hidden = !text; e.textContent = text || ""; }
+
+  // ---- model, as in the local page ----
+
+  function depMet(d) {
+    const t = byId[d.id]; if (!t) return false;
+    const need = d.stage == null ? LAST : d.stage;
+    return t.status === "done" || t.stage >= need;
+  }
+  function stateOf(it) {
+    if (it.status === "done") return "done";
+    if (it.status === "wait-me") return "wait-me";
+    if (it.status === "doing") return "doing";
+    if (it.status === "review") return "review";
+    const hard = (it.deps || []).filter(function (d) { return d.kind !== "part"; });
+    return hard.every(depMet) ? "ready" : "blocked";
+  }
+  function sessionStateOf(x) {
+    const mine = G.items.filter(function (it) { return it.session === x.id; }).map(function (it) { return it.id; });
+    (x.queue || []).forEach(function (id) { if (byId[id] && mine.indexOf(id) < 0) mine.push(id); });
+    const got = mine.map(function (id) { return byId[id].state; });
+    const has = function (v) { return got.indexOf(v) >= 0; };
+    if (has("wait-me")) return "wait-me";
+    if (has("doing")) return "doing";
+    if (got.length && got.every(function (v) { return v === "done"; })) return "done";
+    if (has("review")) return "review";
+    return "todo";
+  }
+  function conflictsOf(id) { return (G.conflicts || []).filter(function (c) { return c.a === id || c.b === id; }); }
+  function stageName(n) { return n == null ? STAGES[LAST] : STAGES[n]; }
+  function stateLabel(it) { return it.answered ? tr.answered : tr.state[it.state]; }
+
+  function buildModel() {
+    G.items = G.items || [];
+    STAGES = G.stages || []; LAST = STAGES.length - 1;
+    byId = dict(); G.items.forEach(function (it, i) { it.idx = i; byId[it.id] = it; });
+    sessById = dict(); (G.sessions || []).forEach(function (x) { sessById[x.id] = x; });
+    groupIdx = dict(); (G.groups || []).forEach(function (g, i) { groupIdx[g.id] = i; });
+    G.items.forEach(function (it) { it.state = stateOf(it); });
+    (G.sessions || []).forEach(function (x) { x.state = sessionStateOf(x); });
+    dependents = dict(); G.items.forEach(function (it) { (it.deps || []).forEach(function (d) { (dependents[d.id] = dependents[d.id] || []).push({ id: it.id, dep: d }); }); });
+    counts = dict(); ORDER.forEach(function (x) { counts[x] = 0; }); G.items.forEach(function (it) { counts[it.state]++; });
+    depth = dict();
+    const depthOf = function (id, seen) {
+      if (depth[id] != null) return depth[id];
+      seen = seen || dict(); if (seen[id]) return 0; seen[id] = true;
+      const ds = (byId[id].deps || []).filter(function (d) { return byId[d.id]; });
+      depth[id] = ds.length ? 1 + Math.max.apply(null, ds.map(function (d) { return depthOf(d.id, seen); })) : 0;
+      return depth[id];
+    };
+    G.items.forEach(function (it) { depthOf(it.id); });
+    // The hub does not refuse dependency cycles: a cycle can leave a layer empty, so the layers
+    // are renumbered without gaps (an arrow of a cycle then runs backwards).
+    const used = Object.keys(depth).map(function (id) { return depth[id]; })
+      .filter(function (d, i, a) { return a.indexOf(d) === i; }).sort(function (a, b) { return a - b; });
+    Object.keys(depth).forEach(function (id) { depth[id] = used.indexOf(depth[id]); });
+    cols = [];
+    G.items.forEach(function (it) { (cols[depth[it.id]] = cols[depth[it.id]] || []).push(it); });
+    markAnswered();
+  }
+
+  // An entry answers the current question of item X when it is a visible web answer to X
+  // newer than wait_since[X] (protocol "Answers and wait-me").
+  function markAnswered() {
+    answeredBy = dict();
+    const since = (snap && snap.wait_since) || {};
+    entries.forEach(function (e) {
+      if (e.kind === "answer" && !e.hidden && e.via === "web" && e.item != null && since[e.item] != null && e.seq > since[e.item]) {
+        answeredBy[e.item] = true;
+      }
+    });
+    if (G) G.items.forEach(function (it) { it.answered = it.state === "wait-me" && !!answeredBy[it.id]; });
+  }
+
+  // ---- rendering ----
+
+  // Everything that comes from the snapshot; view state (dir, tab, selection, viewBox) is kept.
+  function render() {
+    if (!snap) return;
+    G = snap.snapshot;
+    applyStatic();
+    buildModel();
+    const listEl = $("list"), keep = listEl.scrollTop;
+    paintHeader();
+    paintProgress();
+    paintHints();
+    paintSessions();
+    paintChanges();
+    paintList();
+    renderGraph(view.dir);
+    paintSelection();
+    listEl.scrollTop = keep;
+    document.body.dataset.rev = String(snap.rev);
+  }
+  // What entries change: the answered marks, the hints, the list and the card.
+  function refresh() {
+    if (!G) return;
+    markAnswered();
+    setTitle();
+    paintHints();
+    paintList();
+    paintNodeStates();
+    paintSelection();
+  }
+  let refreshQueued = false;
+  function queueRefresh() {
+    if (refreshQueued) return;
+    refreshQueued = true;
+    setTimeout(function () { refreshQueued = false; refresh(); }, 0);
+  }
+
+  function paintHeader() {
+    const T = (G && G.task) || {};
+    fill($("title"), G ? [T.key ? T.key + " · " : "", T.title || ""] : tr.loading);
+    const parts = [];
+    if (meta && meta.owner) parts.push([tr.owner + " ", h("b", null, person(meta.owner))]);
+    (T.links || []).forEach(function (l) { parts.push(link(l.href, l.label || l.href)); });
+    if (T.due) parts.push(tr.due + " " + T.due);
+    const min = meta ? minutesSince(meta.updated_at) : null;
+    if (min != null) parts.push(h("span", { title: clock(meta.updated_at) }, tr.updated(tr.ago(min))));
+    if (G) parts.push(tr.count(G.items.length));
+    const sub = $("sub"); sub.replaceChildren();
+    parts.forEach(function (p, i) { if (i) add(sub, " · "); add(sub, p); });
+    const synced = meta ? minutesSince(meta.owner_synced_at) : null;
+    const stale = $("stale");
+    stale.hidden = synced == null || synced < STALE_MIN;
+    if (!stale.hidden) stale.textContent = tr.stale(tr.span(synced));
+    const who = $("who"); who.replaceChildren();
+    if (me) {
+      add(who, person(me));
+      // a plain form: the browser sends Origin with it, as the hub requires
+      const f = h("form", { method: "post", action: "/auth/signout" }, h("button", { type: "submit" }, tr.signOut));
+      add(who, f);
+    }
+    setTitle();
+  }
+
+  function paintProgress() {
+    const total = G.items.length, bar = $("bar");
+    bar.replaceChildren();
+    BAR_ORDER.forEach(function (x) {
+      if (!counts[x]) return;
+      const span = h("span", { class: "c-" + x, title: tr.state[x] + ": " + counts[x] });
+      span.style.width = (100 * counts[x] / total) + "%"; // CSSOM, which the CSP allows
+      bar.appendChild(span);
+    });
+    fill($("legend"), BAR_ORDER.map(function (x) {
+      return h("span", null, h("span", { class: "dot c-" + x }), tr.state[x] + ": ", h("b", null, String(counts[x])));
+    }));
+  }
+
+  function paintHints() {
+    const out = [];
+    const ids = function (f) { return G.items.filter(f).map(function (it) { return it.id; }); };
+    const waiting = ids(function (it) { return it.state === "wait-me" && !it.answered; });
+    if (waiting.length) out.push([h("b", null, tr.waiting), " ", refs(waiting)]);
+    const answered = ids(function (it) { return it.answered; });
+    if (answered.length) out.push([h("b", null, tr.answeredList), " ", refs(answered)]);
+    const review = ids(function (it) { return it.state === "review"; });
+    if (review.length) out.push([h("b", null, tr.inReview), " ", refs(review)]);
+    const free = ids(function (it) { return it.state === "ready" && !it.session; });
+    if (free.length) out.push([h("b", null, tr.free), " ", refs(free)]);
+    const live = function (id) { return byId[id] && byId[id].state !== "done"; };
+    (G.conflicts || []).filter(function (c) { return live(c.a) && live(c.b); }).forEach(function (c) {
+      out.push([h("span", { class: "warn" }, "⚠"), " ", ref(c.a), " " + tr.and + " ", ref(c.b), " ", tr.conflict, " ", c.why]);
+    });
+    const blocked = G.items.filter(function (it) { return it.state === "blocked"; });
+    if (blocked.length) {
+      const parts = [h("b", null, tr.waitOthers), " "];
+      blocked.forEach(function (it, i) {
+        if (i) parts.push(" · ");
+        const miss = (it.deps || []).filter(function (d) { return d.kind !== "part" && !depMet(d); }).map(function (d) { return d.id; });
+        parts.push(ref(it.id), " ← ", refs(miss));
+      });
+      out.push(parts);
+    }
+    fill($("hints"), out.map(function (x) { return h("li", null, x); }));
+  }
+
+  function stateMark(state, label) { return h("span", { class: "state" }, h("span", { class: "dot c-" + state }), label); }
+
+  function paintSessions() {
+    const rows = [];
+    (G.sessions || []).forEach(function (x) {
+      rows.push(h("b", null, x.name), stateMark(x.state, tr.state[x.state]),
+        h("span", { class: "muted" }, x.note || "", x.queue && x.queue.length ? [x.note ? " · " : "", tr.queue + " ", refs(x.queue, " → ")] : ""));
+    });
+    const loose = G.items.filter(function (it) { return !it.session && it.state !== "done"; }).map(function (it) { return it.id; });
+    if (loose.length) rows.push(h("b", null, tr.noSession), h("span"), h("span", null, refs(loose)));
+    fill($("sessions"), rows);
+    $("sessionsBox").hidden = !rows.length;
+  }
+
+  // The owner's own record of changes (history in the snapshot), newest first.
+  const CHANGES_SHOWN = 15;
+  function paintChanges() {
+    const rows = (Array.isArray(G.history) ? G.history : []).filter(function (x) { return x && typeof x.msg === "string"; });
+    $("changes").hidden = !rows.length;
+    const now = new Date(), pad = function (n) { return (n < 10 ? "0" : "") + n; };
+    const todayKey = now.getFullYear() + "-" + pad(now.getMonth() + 1) + "-" + pad(now.getDate());
+    fill($("changeList"), rows.slice(-CHANGES_SHOWN).reverse().map(function (x) {
+      const mm = /^(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d)/.exec(x.at || "");
+      const day = mm && mm[1] === todayKey ? "" : mm ? mm[1].slice(5) + " " : "";
+      const words = x.msg.split(" ");
+      const msg = words.length > 1 && own(byId, words[1]) ? [words[0], " ", ref(words[1]), " ", words.slice(2).join(" ")] : x.msg;
+      return h("li", null, h("span", { class: "when" }, mm ? day + mm[2] : ""), msg,
+        x.rev != null ? h("span", { class: "muted" }, " rev " + x.rev) : null);
+    }));
+  }
+  $("changes").open = store.get("fm-changes") === "1";
+  $("changes").addEventListener("toggle", function () { store.set("fm-changes", $("changes").open ? "1" : "0"); });
+
+  function paintList() {
+    const el = $("list");
+    if (!G.items.length) { fill(el, h("p", { class: "muted" }, tr.empty)); return; }
+    const out = [];
+    ORDER.filter(function (x) { return counts[x]; }).forEach(function (x) {
+      out.push(h("h2", null, tr.state[x] + " · " + counts[x]));
+      G.items.filter(function (it) { return it.state === x; }).forEach(function (it) {
+        let why = it.wait || "";
+        if (it.answered) why = tr.answered;
+        if (x === "blocked") why = tr.waitsFor + (it.deps || []).filter(function (d) { return d.kind !== "part" && !depMet(d); }).map(function (d) { return d.id + " (" + stageName(d.stage) + ")"; }).join(", ");
+        if (x === "ready") why = it.session ? tr.session + " " + it.session : tr.noSession;
+        out.push(h("button", { type: "button", class: "row" + (it.id === view.sel ? " sel" : ""), "data-go": it.id },
+          h("b", null, it.id), " · " + it.title, why ? h("span", { class: "why" }, " — " + trunc(why, 160)) : null));
+      });
+    });
+    fill(el, out);
+  }
+
+  // ---- the card: an item, or the whole graph when nothing is selected ----
+
+  const detail = $("detail");
+  const cardInfo = h("div"), cardNotes = h("div"), cardWrite = h("div");
+  detail.append(cardInfo, cardNotes, cardWrite);
+  let writeKey = null, writerBusy = false;
+
+  function paintSelection() {
+    const it = view.sel && own(byId, view.sel) ? byId[view.sel] : null;
+    if (view.sel && G && !it) { view.sel = null; setHash(null); }
+    highlight(view.sel);
+    document.querySelectorAll(".row").forEach(function (r) { r.classList.toggle("sel", r.dataset.go === view.sel); });
+    if (!G) return;
+    fill(cardInfo, it ? itemInfo(it) : [h("h3", null, tr.graphNotes), h("p", { class: "muted" }, tr.pick)]);
+    fill(cardNotes, it ? h("h4", null, tr.notes) : null, notesList(it ? it.id : null));
+    const key = (it ? it.id : "") + (it && it.state === "wait-me" ? ":ask" : "");
+    // a box that is sending stays until its answer comes, so the answer lands where it was sent
+    if (key !== writeKey && !writerBusy) { writeKey = key; fill(cardWrite, writer(it)); }
+  }
+
+  function itemInfo(it) {
+    const out = [h("h3", null, it.id + " · " + it.title)];
+    const sess = it.session ? tr.session + " " + (sessById[it.session] ? sessById[it.session].name : it.session) : tr.noSession;
+    out.push(h("div", null, stateMark(it.state, stateLabel(it)), h("span", { class: "meta" }, " · " + [it.group, sess].filter(Boolean).join(" · "))));
+    if (STAGES.length) {
+      const pipe = h("div", { class: "pipe" });
+      STAGES.forEach(function (x, i) {
+        if (i) add(pipe, " → ");
+        // `stage` is the last stage reached: it is done, the next one is in progress
+        const cls = i <= it.stage || it.status === "done" ? "done" : (i === it.stage + 1 ? "cur" : "");
+        add(pipe, h("span", { class: cls || null }, x));
+      });
+      out.push(pipe);
+    }
+    if (it.wait) {
+      out.push(h("div", { class: "ask" + (it.answered ? " answered" : "") }, h("b", null, tr.ask), " ", it.wait,
+        it.answered ? [h("br"), h("span", { class: "answeredNote" }, tr.answered)] : null));
+    } else if (it.answered) {
+      out.push(h("p", { class: "answeredNote" }, tr.answered));
+    }
+    if (it.summary) out.push(h("div", { class: "text" }, it.summary));
+    if (it.deps && it.deps.length) {
+      out.push(h("h4", null, tr.dependsOn), h("ul", null, it.deps.map(function (d) {
+        const t = byId[d.id];
+        return h("li", null, depMet(d) ? h("span", { class: "ok" }, "✓") : h("span", { class: "no" }, "✗"), " ", ref(d.id), " ",
+          t ? t.title : "?", h("span", { class: "muted" }, " " + tr.need(stageName(d.stage), d.kind === "part") + (d.note ? "; " + d.note : "")));
+      })));
+    }
+    const rev = dependents[it.id] || [];
+    if (rev.length) out.push(h("h4", null, tr.dependents), h("ul", null, rev.map(function (r) { return h("li", null, ref(r.id), " ", byId[r.id].title); })));
+    const cf = conflictsOf(it.id);
+    if (cf.length) {
+      out.push(h("h4", null, tr.conflicts), h("ul", null, cf.map(function (c) {
+        return h("li", null, h("span", { class: "warn" }, "⚠"), " ", ref(c.a === it.id ? c.b : c.a), " ", c.why);
+      })));
+    }
+    if (it.details && it.details.length) out.push(h("h4", null, tr.details), h("ul", null, it.details.map(function (d) { return h("li", { class: "text" }, d); })));
+    if (it.links && it.links.length) out.push(h("h4", null, tr.links), h("ul", null, it.links.map(function (l) { return h("li", null, link(l.href, l.label || l.href)); })));
+    return out;
+  }
+
+  // The entries of an item in time order; for the whole graph, the entries without an item
+  // and those whose item is gone from the snapshot.
+  function notesList(id) {
+    const mine = [];
+    entries.forEach(function (e) {
+      if (e.kind === "hide") return;
+      const mineToo = id == null ? (e.item == null || !own(byId, e.item)) : e.item === id;
+      if (mineToo) mine.push(e);
+    });
+    mine.sort(function (a, b) { return a.seq - b.seq; });
+    if (!mine.length) return h("p", { class: "muted" }, tr.noNotes);
+    return h("ol", { class: "journal" }, mine.map(function (e) {
+      const head = [h("b", null, person(e.author)), " · ",
+        h("span", { class: "kind k-" + e.kind }, own(tr.kind, e.kind) ? tr.kind[e.kind] : e.kind), " · ",
+        h("span", { title: e.created_at }, clock(e.created_at))];
+      if (e.via === "agent") head.push(" · " + tr.viaAgent);
+      if (id == null && e.item != null) head.push(" · " + tr.aboutItem(e.item));
+      if (e.reply_to != null) head.push(" · " + tr.replyTo(e.reply_to));
+      head.push(h("span", { class: "muted" }, " · #" + e.seq));
+      return h("li", { class: "entry" + (e.hidden ? " hidden" : ""), "data-seq": e.seq },
+        h("div", { class: "head" }, head),
+        h("div", { class: "text" }, e.hidden ? tr.hiddenEntry : e.body));
+    }));
+  }
+
+  // The writing box keeps its text through every redraw of the card: it is rebuilt only
+  // when the selection changes, and drafts are kept per item for the session of the tab.
+  const draftKey = "fm-draft-" + graphId + "-";
+  function draft(key, v) {
+    try {
+      if (v === undefined) return sessionStorage.getItem(draftKey + key) || "";
+      if (v) sessionStorage.setItem(draftKey + key, v); else sessionStorage.removeItem(draftKey + key);
+    } catch (e) { }
+    return "";
+  }
+  function writer(it) {
+    const key = it ? it.id : "";
+    const asks = !!it && it.state === "wait-me";
+    const ta = h("textarea", { rows: 3, placeholder: asks ? tr.answerPh : tr.commentPh, "aria-label": asks ? tr.answerBtn : tr.commentBtn });
+    ta.value = draft(key);
+    const answer = asks ? h("button", { type: "button", class: "primary", "data-kind": "answer" }, tr.answerBtn) : null;
+    const comment = h("button", { type: "button", class: asks ? null : "primary", "data-kind": "comment" }, tr.commentBtn);
+    const msg = h("span", { class: "msg", role: "status" });
+    const state = { busy: false, idem: null, kind: null }, lang = langOf();
+    const check = function () {
+      const n = new TextEncoder().encode(ta.value).length, empty = !ta.value.trim();
+      msg.classList.toggle("bad", n > BODY_MAX);
+      if (n > BODY_MAX) msg.textContent = tr.tooLong(n, BODY_MAX);
+      else if (msg.classList.contains("len")) msg.textContent = "";
+      msg.classList.toggle("len", n > BODY_MAX);
+      [answer, comment].forEach(function (b) { if (b) b.disabled = state.busy || empty || n > BODY_MAX; });
+    };
+    ta.addEventListener("input", function () { draft(key, ta.value); state.idem = null; msg.classList.remove("bad"); msg.textContent = ""; check(); });
+    const send = function (kind) {
+      const text = ta.value;
+      state.busy = true; writerBusy = true; check();
+      msg.classList.remove("bad"); msg.textContent = tr.sending;
+      // the same key while the text is the same: a retry after a lost answer adds nothing twice
+      if (state.kind !== kind) state.idem = null;
+      state.kind = kind;
+      state.idem = state.idem || newKey();
+      const body = { kind: kind, body: text };
+      if (it) body.item = it.id;
+      // When the answer comes: the selection or the language may have changed meanwhile, and
+      // the box was kept for it; now the card gets the box of what is on screen.
+      const settle = function () {
+        state.busy = false; writerBusy = false;
+        if (lang !== langOf()) writeKey = null;
+        setTimeout(paintSelection, 0);
+      };
+      call("POST", api("/entries"), body, { "Idempotency-Key": state.idem }).then(function (r) {
+        settle();
+        if (r.status === 201) {
+          state.idem = null;
+          if (ta.value === text) { ta.value = ""; draft(key, ""); }
+          msg.textContent = "";
+          addEntry(r.data);
+        } else if (r.status === 401) {
+          signIn();
+        } else {
+          msg.classList.add("bad");
+          const err = (r.data && r.data.error) || {};
+          msg.textContent = err.code === "invalid" && err.field === "item" ? tr.itemGone : tr.refused(err.message || ("HTTP " + r.status));
+        }
+        check();
+      }, function () {
+        settle();
+        msg.classList.add("bad"); msg.textContent = tr.offline;
+        check();
+      });
+    };
+    [answer, comment].forEach(function (b) { if (b) b.addEventListener("click", function () { send(b.dataset.kind); }); });
+    check();
+    return h("div", { class: "write" }, ta, h("div", { class: "actions" }, answer, comment, msg));
+  }
+  function newKey() {
+    const b = new Uint8Array(16);
+    crypto.getRandomValues(b);
+    return Array.prototype.map.call(b, function (x) { return (x < 16 ? "0" : "") + x.toString(16); }).join("");
+  }
+
+  // ---- the graph (layout ported from plugin/page/taskgraph.html) ----
+
+  const box = $("graph");
+  let natural = { w: 1, h: 1 }, vb = { x: 0, y: 0, w: 1, h: 1 };
+
+  // An orthogonal polyline through flow-coordinate points [u, v], corners rounded by up to R.
+  function ortho(pts, xy, R) {
+    const p = pts.filter(function (q, i) { return i === 0 || q[0] !== pts[i - 1][0] || q[1] !== pts[i - 1][1]; });
+    let d = "M" + xy(p[0][0], p[0][1]);
+    for (let i = 1; i < p.length; i++) {
+      const q = p[i];
+      if (i < p.length - 1) {
+        const a = p[i - 1], b = p[i + 1];
+        const l1 = Math.abs(q[0] - a[0]) + Math.abs(q[1] - a[1]), l2 = Math.abs(b[0] - q[0]) + Math.abs(b[1] - q[1]);
+        const r = Math.min(R, l1 / 2, l2 / 2);
+        const ux = Math.sign(q[0] - a[0]), uy = Math.sign(q[1] - a[1]), wx = Math.sign(b[0] - q[0]), wy = Math.sign(b[1] - q[1]);
+        d += " L" + xy(q[0] - ux * r, q[1] - uy * r) + " Q" + xy(q[0], q[1]) + " " + xy(q[0] + wx * r, q[1] + wy * r);
+      } else d += " L" + xy(q[0], q[1]);
+    }
+    return d;
+  }
+
+  // Track order in a gap for hops {v0, v1}: going down, the lower start takes the track nearer the start;
+  // going up, the upper one; the two groups go in whichever order crosses less. Sets h.t, returns the count.
+  function orderTracks(hs) {
+    const crossings = function (order) {
+      let n = 0;
+      order.forEach(function (a, i) {
+        const lo = Math.min(a.v0, a.v1), hi = Math.max(a.v0, a.v1);
+        order.forEach(function (b, j) {
+          if (j > i && b.v0 > lo && b.v0 < hi) n++;
+          if (j < i && b.v1 > lo && b.v1 < hi) n++;
+        });
+      });
+      return n;
+    };
+    const down = hs.filter(function (x) { return x.v1 > x.v0; }).sort(function (p, q) { return (q.v0 - p.v0) || (q.v1 - p.v1); });
+    const upw = hs.filter(function (x) { return x.v1 < x.v0; }).sort(function (p, q) { return (p.v0 - q.v0) || (p.v1 - q.v1); });
+    const a = down.concat(upw), b = upw.concat(down);
+    const order = crossings(b) < crossings(a) ? b : a;
+    order.forEach(function (x, i) { x.t = i; });
+    return order.length;
+  }
+
+  function renderGraph(dir) {
+    $("graphwrap").classList.toggle("empty", !G.items.length);
+    if (!G.items.length) {
+      natural = { w: 1, h: 1 };
+      fill(box, h("div", { class: "empty" }, tr.empty));
+      return;
+    }
+    const TB = dir === "tb";
+    // Layout runs in flow coordinates: u along the arrows, v across them; xy() turns them into screen x,y.
+    const FL = TB ? 50 : 168, CR = TB ? 156 : 50, NG = TB ? 14 : 12, LS = 12, PORT = 16;
+    const PRE = 46, POST = 16, PV = 16, M = 18, TS = 12, MINGAP = TB ? 36 : 40;
+    const xy = function (u, v) { return TB ? v + "," + u : u + "," + v; };
+    // Each layer holds nodes plus one narrow lane per arrow that skips that layer.
+    const L = cols.map(function (c) { return c.map(function (it) { return { id: it.id, it: it }; }); });
+    const up = dict(), dn = dict(), chain = dict();
+    const linkUp = function (a, b) { (dn[a] = dn[a] || []).push(b); (up[b] = up[b] || []).push(a); };
+    G.items.forEach(function (it) {
+      (it.deps || []).forEach(function (d) {
+        if (!byId[d.id]) return;
+        let prev = d.id; const ids = [];
+        for (let l = depth[d.id] + 1; l < depth[it.id]; l++) {
+          const lid = "~" + d.id + ">" + it.id + "@" + l;
+          L[l].push({ id: lid, lane: true, idx: 1e6 + L[l].length });
+          ids.push(lid); linkUp(prev, lid); prev = lid;
+        }
+        linkUp(prev, it.id); chain[d.id + ">" + it.id] = ids;
+      });
+    });
+    const sizeOf = function (x) {
+      if (x.lane) return LS;
+      const n = Math.max((up[x.id] || []).length, (dn[x.id] || []).length);
+      return Math.max(CR, (n - 1) * PORT + 24);
+    };
+    const spanOf = function (layer) { return layer.reduce(function (acc, x) { return acc + sizeOf(x); }, 0) + NG * Math.max(0, layer.length - 1); };
+    const maxSpan = Math.max.apply(null, L.map(spanOf));
+    const pos = dict(), center = dict();
+    const place = function (layer) {
+      let c = PV + (maxSpan - spanOf(layer)) / 2;
+      layer.forEach(function (x) { const sz = sizeOf(x); pos[x.id] = { v: c, cr: sz }; center[x.id] = c + sz / 2; c += sz + NG; });
+    };
+    const mean = function (ids, dflt) {
+      const v = (ids || []).filter(function (id) { return center[id] != null; }).map(function (id) { return center[id]; });
+      return v.length ? v.reduce(function (acc, x) { return acc + x; }, 0) / v.length : dflt;
+    };
+    const keyOf = function (x) { return x.it ? x.it.idx : x.idx; };
+    const sortBy = function (layer, nb) {
+      layer.forEach(function (x) { x.bary = mean(nb[x.id], center[x.id] != null ? center[x.id] : Infinity); });
+      layer.sort(function (a, b) { return (a.bary - b.bary) || (keyOf(a) - keyOf(b)); });
+    };
+    const gi = function (it) { return groupIdx[it.group] != null ? groupIdx[it.group] : 1e6; };
+    const sweep = function () {
+      L.forEach(function (layer, li) { if (li > 0) sortBy(layer, up); place(layer); });
+      for (let li = L.length - 2; li >= 0; li--) { sortBy(L[li], dn); place(L[li]); }
+      L.forEach(function (layer, li) { if (li > 0) sortBy(layer, up); place(layer); });
+    };
+    // Fewer crossings: move one node at a time to its best place, restart from seeded shuffles.
+    const pairs = L.map(function (layer, g) {
+      const ps = [];
+      if (g + 1 < L.length) layer.forEach(function (x) { (dn[x.id] || []).forEach(function (y) { ps.push([x.id, y]); }); });
+      return ps;
+    });
+    const at = dict();
+    const index = function (layer) { layer.forEach(function (x, i) { at[x.id] = i; }); };
+    const gapCross = function (g) {
+      const ps = pairs[g]; let n = 0;
+      for (let i = 0; i < ps.length; i++) {
+        for (let j = i + 1; j < ps.length; j++) if ((at[ps[i][0]] - at[ps[j][0]]) * (at[ps[i][1]] - at[ps[j][1]]) < 0) n++;
+      }
+      return n;
+    };
+    const t0 = Date.now(), late = function () { return Date.now() - t0 > 400; };
+    const improve = function () {
+      L.forEach(index);
+      let cur = 0;
+      for (let g = 0; g + 1 < L.length; g++) cur += gapCross(g);
+      for (let better = true; better && cur > 0 && !late();) {
+        better = false;
+        L.forEach(function (layer, l) {
+          const local = function () { return (l > 0 ? gapCross(l - 1) : 0) + gapCross(l); };
+          for (let i = 0; i < layer.length; i++) {
+            const base = local(), x = layer.splice(i, 1)[0];
+            let bestJ = i, bestC = base;
+            for (let j = 0; j <= layer.length; j++) {
+              if (j === i) continue;
+              layer.splice(j, 0, x); index(layer);
+              const c = local();
+              if (c < bestC) { bestC = c; bestJ = j; }
+              layer.splice(j, 1);
+            }
+            layer.splice(bestJ, 0, x); index(layer);
+            if (bestC < base) { cur -= base - bestC; better = true; }
+          }
+        });
+      }
+      return cur;
+    };
+    let seed = 1;
+    const rnd = function () { seed = seed * 16807 % 2147483647; return seed / 2147483647; };
+    L[0].sort(function (a, b) { return (gi(a.it) - gi(b.it)) || (a.it.idx - b.it.idx); });
+    L.forEach(place); sweep();
+    let bestOrder = null, bestCross = Infinity;
+    for (let r = 0; r < 20 && bestCross > 0 && (r === 0 || !late()); r++) {
+      if (r > 0) {
+        L.forEach(function (layer) {
+          for (let i = layer.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)), x = layer[i]; layer[i] = layer[j]; layer[j] = x; }
+        });
+      }
+      const c = improve();
+      if (c < bestCross) { bestCross = c; bestOrder = L.map(function (layer) { return layer.slice(); }); }
+    }
+    bestOrder.forEach(function (layer, l) { L[l] = layer; });
+
+    const edges = [], inc = dict(), out = dict();
+    G.items.forEach(function (it) {
+      (it.deps || []).forEach(function (d) {
+        if (!byId[d.id]) return;
+        const e = { a: d.id, b: it.id, d: d, lanes: chain[d.id + ">" + it.id] || [], inOff: 0, outOff: 0 };
+        edges.push(e); (inc[it.id] = inc[it.id] || []).push(e); (out[d.id] = out[d.id] || []).push(e);
+      });
+    });
+
+    // Routes every arrow for the current order: ports, one track per bent hop, gap widths, layer positions.
+    let U = [], gapW = [];
+    const layout = function () {
+      L.forEach(place);
+      const spread = function (list, keyFn, prop, size) {
+        list.sort(function (p, q) { return keyFn(p) - keyFn(q); });
+        const n = list.length, step = n > 1 ? Math.min(TB ? 34 : PORT, (size - 12) / (n - 1)) : 0;
+        list.forEach(function (e, i) { e[prop] = (i - (n - 1) / 2) * step; });
+      };
+      Object.keys(inc).forEach(function (id) { spread(inc[id], function (e) { return center[e.lanes.length ? e.lanes[e.lanes.length - 1] : e.a]; }, "inOff", pos[id].cr); });
+      Object.keys(out).forEach(function (id) { spread(out[id], function (e) { return center[e.lanes.length ? e.lanes[0] : e.b]; }, "outOff", pos[id].cr); });
+      const gaps = L.map(function () { return []; });
+      edges.forEach(function (e) {
+        e.pts = [{ l: depth[e.a], v: center[e.a] + e.outOff }]
+          .concat(e.lanes.map(function (lid, i) { return { l: depth[e.a] + 1 + i, v: center[lid], lane: true }; }))
+          .concat([{ l: depth[e.b], v: center[e.b] + e.inOff }]);
+        e.hops = [];
+        for (let i = 0; i + 1 < e.pts.length; i++) {
+          const hop = { g: e.pts[i].l, v0: e.pts[i].v, v1: e.pts[i + 1].v, t: -1 };
+          e.hops.push(hop); gaps[hop.g].push(hop);
+        }
+      });
+      const gapN = gaps.map(function (hs) { return orderTracks(hs.filter(function (x) { return Math.abs(x.v1 - x.v0) > 0.5; })); });
+      gapW = gapN.map(function (n) { return Math.max(MINGAP, 2 * M + (n - 1) * TS); });
+      U = [PRE];
+      for (let l = 1; l < L.length; l++) U[l] = U[l - 1] + FL + gapW[l - 1];
+      L.forEach(function (layer, l) { layer.forEach(function (x) { pos[x.id].u = U[l]; }); });
+      const trackU = function (g, t) { return U[g] + FL + (gapW[g] - (gapN[g] - 1) * TS) / 2 + t * TS; };
+      return edges.map(function (e) {
+        const pts = [[U[e.pts[0].l] + FL, e.pts[0].v]];
+        e.hops.forEach(function (hop, i) {
+          const next = e.pts[i + 1];
+          if (hop.t >= 0) { const tu = trackU(hop.g, hop.t); pts.push([tu, hop.v0], [tu, hop.v1]); }
+          pts.push([next.lane ? U[next.l] : U[next.l] - 1, hop.v1]);
+          if (next.lane) pts.push([U[next.l] + FL, next.v]);
+        });
+        return pts;
+      });
+    };
+
+    const routes = layout();
+    const svgU = U[L.length - 1] + FL + POST, svgV = maxSpan + 2 * PV;
+    natural = TB ? { w: svgV, h: svgU } : { w: svgU, h: svgV };
+
+    const marker = function (id, cls) {
+      return s("marker", { id: id, viewBox: "0 0 10 10", refX: "9.5", refY: "5", markerUnits: "userSpaceOnUse", markerWidth: "8", markerHeight: "8", orient: "auto" },
+        s("path", { class: cls, d: "M0,0L10,5L0,10z" }));
+    };
+    const svg = s("svg", null, s("defs", null, marker("am", "mk-met"), marker("au", "mk-unmet")));
+    // Each arrow over a halo in the canvas colour, so crossing arrows do not read as joined.
+    edges.forEach(function (e, k) {
+      const d = e.d, met = depMet(d), p = ortho(routes[k], xy, 6);
+      svg.append(s("path", { class: "halo", d: p }),
+        s("path", { class: "edge " + (met ? "met" : "unmet") + (d.kind === "part" ? " part" : ""), "data-a": e.a, "data-b": e.b,
+          "marker-end": "url(#" + (met ? "am" : "au") + ")", d: p }, s("title", null, e.a + " → " + e.b + ": " + (d.note || ""))));
+    });
+    // Conflicts: a mark on each item; the line shows only for the selected or hovered item.
+    const label = function (u, v) { const q = xy(u, v).split(","); return { x: +q[0] - 6, y: +q[1] + 4 }; };
+    (G.conflicts || []).forEach(function (c) {
+      const a = pos[c.a], b = pos[c.b]; if (!a || !b) return;
+      let p, lab;
+      if (a.u !== b.u) {
+        const f = a.u < b.u ? a : b, g = f === a ? b : a, E = TB ? 8 : 5;
+        const dv = g.v - f.v, upw = dv < 0;
+        const fv = upw ? E : f.cr - E;
+        const gv = Math.abs(dv) < Math.min(f.cr, g.cr) ? Math.min(fv, g.cr - E) : (upw ? g.cr - E : E);
+        const st = { u: f.u + FL, v: f.v + fv }, t = { u: g.u, v: g.v + gv };
+        p = "M" + xy(st.u, st.v) + " L" + xy(t.u, t.v);
+        lab = label((st.u + t.u) / 2, (st.v + t.v) / 2);
+      } else {
+        const va = a.v + a.cr / 2, vb2 = b.v + b.cr / 2, bend = Math.min(40, PRE - 6);
+        p = "M" + xy(a.u, va) + " C" + xy(a.u - bend, va) + " " + xy(b.u - bend, vb2) + " " + xy(b.u, vb2);
+        lab = label(a.u - bend * 0.75, (va + vb2) / 2);
+      }
+      svg.append(s("g", { class: "cfl", "data-a": c.a, "data-b": c.b }, s("path", { class: "cf", d: p }, s("title", null, c.why)),
+        s("text", { class: "cflabel", x: lab.x, y: lab.y }, "⚠")));
+    });
+    G.items.forEach(function (it) {
+      const p = pos[it.id], w = TB ? p.cr : FL, ht = TB ? FL : p.cr, cf = conflictsOf(it.id).length;
+      const g = s("g", { class: "node st-" + it.state, "data-id": it.id, transform: "translate(" + xy(p.u, p.v) + ")" },
+        s("title", { class: "ntip" }),
+        s("rect", { class: "box", width: w, height: ht, rx: 8 }), s("rect", { class: "tint", width: w, height: ht, rx: 8 }),
+        s("text", { class: "nid", x: 10, y: 16 }, it.id, cf ? s("tspan", { class: "cfmark", dx: 5 }, "⚠" + (cf > 1 ? cf : "")) : null),
+        s("text", { class: "nmeta", x: w - 8, y: 15, "text-anchor": "end" }, [it.group, it.session].filter(Boolean).join(" · ")),
+        s("text", { class: "ntitle", x: 10, y: 31 }, trunc(it.title, TB ? 23 : 25)));
+      STAGES.forEach(function (x, i) {
+        const on = it.status === "done" || i <= it.stage;
+        g.append(s("circle", { class: "sd" + (on ? " on" : ""), cx: 13 + i * 10, cy: ht - 9, r: 3 }, s("title", null, x)));
+      });
+      g.append(s("text", { class: "nmeta nstate", x: w - 8, y: ht - 6, "text-anchor": "end" }));
+      svg.append(g);
+    });
+    fill(box, svg);
+    paintNodeStates();
+    if (view.moved) applyVB(); else fit();
+  }
+
+  // The state label of each node: it changes with entries (answered) without a new layout.
+  function paintNodeStates() {
+    box.querySelectorAll(".node").forEach(function (n) {
+      if (!own(byId, n.dataset.id)) return;
+      const it = byId[n.dataset.id];
+      n.classList.toggle("answered", !!it.answered);
+      n.querySelector(".nstate").textContent = stateLabel(it);
+      n.querySelector(".ntip").textContent = it.id + " · " + it.title + " — " + stateLabel(it);
+    });
+  }
+
+  // Pan and zoom through the viewBox.
+  function applyVB() { const x = box.querySelector("svg"); if (x) x.setAttribute("viewBox", vb.x + " " + vb.y + " " + vb.w + " " + vb.h); }
+  function fit() {
+    view.moved = false;
+    const bw = box.clientWidth, bh = box.clientHeight;
+    if (!bw || !bh) { vb = { x: 0, y: 0, w: natural.w, h: natural.h }; applyVB(); return; }
+    const k = Math.min(bw / natural.w, bh / natural.h, 1);
+    vb = { w: bw / k, h: bh / k, x: 0, y: 0 };
+    vb.x = (natural.w - vb.w) / 2;
+    applyVB();
+  }
+  function zoomAt(mx, my, f) {
+    const bw = box.clientWidth, bh = box.clientHeight; if (!bw) return;
+    const k = bw / vb.w, nk = Math.max(0.2, Math.min(3, k * f));
+    const px = vb.x + mx / k, py = vb.y + my / k;
+    vb = { w: bw / nk, h: bh / nk, x: px - mx / nk, y: py - my / nk };
+    view.moved = true;
+    applyVB();
+  }
+  box.addEventListener("wheel", function (e) {
+    e.preventDefault();
+    const r = box.getBoundingClientRect();
+    zoomAt(e.clientX - r.left, e.clientY - r.top, Math.pow(1.0015, -e.deltaY));
+  }, { passive: false });
+  let drag = null, dragged = false;
+  box.addEventListener("pointerdown", function (e) {
+    if (e.button !== 0) return;
+    dragged = false;
+    drag = { x: e.clientX, y: e.clientY, vx: vb.x, vy: vb.y, moved: false };
+  });
+  window.addEventListener("pointermove", function (e) {
+    if (!drag) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+    if (!drag.moved) { drag.moved = true; view.moved = true; box.classList.add("grabbing"); }
+    const k = box.clientWidth / vb.w;
+    vb.x = drag.vx - dx / k; vb.y = drag.vy - dy / k; applyVB();
+  });
+  window.addEventListener("pointerup", function () { if (drag && drag.moved) dragged = true; drag = null; box.classList.remove("grabbing"); });
+  document.querySelectorAll("[data-zoom]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      const z = b.dataset.zoom;
+      if (z === "fit") fit(); else zoomAt(box.clientWidth / 2, box.clientHeight / 2, z === "in" ? 1.25 : 0.8);
+    });
+  });
+  window.addEventListener("resize", function () { fit(); });
+
+  // ---- selection ----
+
+  function setHash(id) {
+    try { history.replaceState(null, "", id ? "#" + encodeURIComponent(id) : location.pathname + location.search); } catch (e) { }
+  }
+  function select(id) {
+    if (!own(byId, id)) return;
+    view.sel = id;
+    setHash(id);
+    paintSelection();
+  }
+  function clearSelection() {
+    view.sel = null;
+    setHash(null);
+    paintSelection();
+  }
+  // The links of one item stay bright and its conflict lines show; everything else is dimmed.
+  function highlight(id) {
+    const it = id && own(byId, id) ? byId[id] : null, near = dict();
+    if (it) {
+      near[id] = true;
+      (it.deps || []).forEach(function (d) { near[d.id] = true; });
+      (dependents[id] || []).forEach(function (r) { near[r.id] = true; });
+      conflictsOf(id).forEach(function (c) { near[c.a] = true; near[c.b] = true; });
+    }
+    const mine = function (e) { return !!it && (e.dataset.a === id || e.dataset.b === id); };
+    box.querySelectorAll(".node").forEach(function (n) {
+      n.classList.toggle("sel", n.dataset.id === view.sel);
+      n.classList.toggle("dim", !!it && !near[n.dataset.id]);
+    });
+    box.querySelectorAll(".edge").forEach(function (e) { e.classList.toggle("dim", !!it && !mine(e)); e.classList.toggle("hl", mine(e)); });
+    box.querySelectorAll(".cfl").forEach(function (g) { g.classList.toggle("on", mine(g)); });
+  }
+  box.addEventListener("mouseover", function (e) {
+    if (drag) return;
+    const n = e.target.closest(".node");
+    highlight(n ? n.dataset.id : view.sel);
+  });
+  box.addEventListener("mouseleave", function () { highlight(view.sel); });
+  document.addEventListener("click", function (e) {
+    if (dragged) { dragged = false; return; }
+    const n = e.target.closest(".node"); if (n) { select(n.dataset.id); return; }
+    const c = e.target.closest("[data-go]");
+    if (c) { e.preventDefault(); if (!c.classList.contains("row")) setTab("graph"); select(c.dataset.go); return; }
+    if (e.target.closest("#graph")) clearSelection();
+  });
+
+  // ---- tabs, orientation, language ----
+
+  function setTab(t) {
+    view.tab = t;
+    document.querySelectorAll(".tabs button[data-tab]").forEach(function (b) { b.classList.toggle("on", b.dataset.tab === t); });
+    document.querySelectorAll(".tabs button[data-dir]").forEach(function (b) { b.hidden = t !== "graph"; });
+    $("graphwrap").hidden = t !== "graph";
+    $("list").hidden = t !== "list";
+    if (t === "graph") fit();
+    store.set("fm-tab", t);
+  }
+  document.querySelectorAll(".tabs button[data-tab]").forEach(function (b) { b.addEventListener("click", function () { setTab(b.dataset.tab); }); });
+  function setDir(d) {
+    view.dir = d;
+    view.moved = false;
+    document.querySelectorAll(".tabs button[data-dir]").forEach(function (b) { b.classList.toggle("on", b.dataset.dir === d); });
+    store.set("fm-dir", d);
+    if (G) { renderGraph(d); highlight(view.sel); }
+  }
+  document.querySelectorAll(".tabs button[data-dir]").forEach(function (b) { b.addEventListener("click", function () { setDir(b.dataset.dir); }); });
+  document.querySelectorAll("[data-lang]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      view.lang = b.dataset.lang;
+      store.set("fm-lang", view.lang);
+      if (!writerBusy) writeKey = null; // the writing box has words in it too; its text is kept as a draft
+      if (G) render(); else { applyStatic(); paintHeader(); }
+    });
+  });
+
+  // ---- data ----
+
+  // call returns {status, data}; a network failure rejects.
+  function call(method, path, body, headers) {
+    const opt = { method: method, credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } };
+    Object.keys(headers || {}).forEach(function (k) { opt.headers[k] = headers[k]; });
+    if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
+    return fetch(path, opt).then(function (r) {
+      const ra = parseInt(r.headers.get("Retry-After"), 10) || 0;
+      return r.json().then(function (data) { return { status: r.status, data: data, retryAfter: ra }; },
+        function () { return { status: r.status, data: null, retryAfter: ra }; });
+    });
+  }
+
+  // Signed out (the session ended): sign in again and come back. Not twice in a row, in case
+  // the hub keeps refusing the page's requests.
+  function signIn() {
+    let last = 0;
+    try { last = +sessionStorage.getItem("fm-signin") || 0; } catch (e) { }
+    if (Date.now() - last < 60000) { showError(tr.failed("401 unauthorized")); return; }
+    try { sessionStorage.setItem("fm-signin", String(Date.now())); } catch (e) { }
+    location.assign("/signin?next=" + encodeURIComponent(location.pathname + location.hash));
+  }
+  function graphGone() {
+    gone = true;
+    if (stream) { stream.close(); stream = null; }
+    $("conn").hidden = true;
+    showError(tr.gone);
+  }
+  // Answers other than 200 from a GET of the graph: what the page does about them.
+  function failed(r) {
+    if (r.status === 401) signIn();
+    else if (r.status === 404) graphGone();
+    else showError(tr.failed(((r.data && r.data.error && r.data.error.message) || "HTTP " + r.status)));
+  }
+
+  function addEntry(e) {
+    if (!e || typeof e.seq !== "number" || entries.has(e.seq)) return;
+    entries.set(e.seq, e);
+    if (e.seq > maxSeq) maxSeq = e.seq;
+    // a hide record: the hidden entry loses its text here too
+    if (e.kind === "hide" && e.reply_to != null && entries.has(e.reply_to)) {
+      const t = entries.get(e.reply_to);
+      t.hidden = true; t.body = null;
+    }
+    queueRefresh();
+  }
+
+  // How long to wait before trying again: Retry-After when the hub sent one, else the
+  // growing pause; with jitter, so the tabs of a team do not all come back at once.
+  function pause(r, delay) {
+    // at most two minutes, whatever a proxy on the way says
+    const base = r && r.retryAfter ? Math.min(r.retryAfter, 120) * 1000 : delay;
+    return base * (0.8 + Math.random() * 0.4);
+  }
+  const retryable = function (r) { return r.status === 429 || r.status >= 500; };
+
+  // The snapshot: one GET at a time, retried with a growing pause while the hub is
+  // unreachable or busy (one chain only: while it waits, new calls do nothing), and again
+  // while the stream announces a newer rev.
+  let wantRev = 0, pulling = false;
+  function pullSnapshot() {
+    if (pulling || gone) return;
+    pulling = true;
+    let delay = 3000;
+    const later = function (r) { setTimeout(attempt, pause(r, delay)); delay = Math.min(delay * 2, 60000); };
+    const attempt = function () {
+      if (gone) { pulling = false; return; }
+      const headers = snap ? { "If-None-Match": '"' + snap.rev + '"' } : {};
+      call("GET", api("/snapshot"), undefined, headers).then(function (r) {
+        if (retryable(r)) { later(r); return; }
+        pulling = false;
+        if (r.status === 200 && r.data) {
+          snap = r.data;
+          showError("");
+          render();
+        } else if (r.status !== 304) { failed(r); return; }
+        if (snap && snap.rev < wantRev) pullSnapshot();
+      }, function () { later(null); });
+    };
+    attempt();
+  }
+
+  // Entries over REST (after a reset, or while the hub refuses the stream): from the last
+  // one the page had when it started, page by page. The cursor is its own, retries included:
+  // entries that come over the stream meanwhile must not make it skip the ones between.
+  let paging = false;
+  function pullEntries() {
+    if (paging || gone) return;
+    paging = true;
+    let cursor = maxSeq, delay = 3000;
+    const later = function (r) { setTimeout(next, pause(r, delay)); delay = Math.min(delay * 2, 60000); };
+    const next = function () {
+      if (gone) { paging = false; return; }
+      call("GET", api("/entries?since=" + cursor + "&limit=500")).then(function (r) {
+        if (retryable(r)) { later(r); return; }
+        if (r.status !== 200 || !r.data) { paging = false; failed(r); return; }
+        delay = 3000;
+        r.data.entries.forEach(function (e) { addEntry(e); if (e.seq > cursor) cursor = e.seq; });
+        if (r.data.more && r.data.entries.length) next(); else paging = false;
+      }, function () { later(null); });
+    };
+    next();
+  }
+
+  // The stream: graph metadata, snapshot revisions and entries as they happen. The browser
+  // reconnects by itself after a network error, sending the last entry's seq; when the hub
+  // refuses the stream (401, 404, 429, 503) the browser gives up, and the page checks why and
+  // opens a new one later.
+  let stream = null, retry = 3000;
+  function connect() {
+    if (gone) return;
+    const es = new EventSource(api("/stream?since=" + maxSeq));
+    stream = es;
+    es.addEventListener("open", function () { $("conn").hidden = true; retry = 3000; });
+    es.addEventListener("graph", function (e) { meta = JSON.parse(e.data); paintHeader(); });
+    es.addEventListener("snapshot", function (e) {
+      const d = JSON.parse(e.data);
+      if (snap && d.rev === snap.rev) { snap.wait_since = d.wait_since; queueRefresh(); return; }
+      wantRev = Math.max(wantRev, d.rev);
+      pullSnapshot();
+    });
+    es.addEventListener("entry", function (e) { addEntry(JSON.parse(e.data)); });
+    es.addEventListener("reset", function () { wantRev = 0; if (snap) snap.rev = -1; pullSnapshot(); pullEntries(); });
+    es.addEventListener("deleted", function () { graphGone(); });
+    es.addEventListener("error", function () {
+      if (es !== stream) return;
+      $("conn").textContent = tr.conn;
+      $("conn").hidden = false;
+      if (es.readyState !== EventSource.CLOSED) return;
+      stream = null;
+      // refused (too many streams, the hub restarting): the page still loads what it can
+      pullSnapshot();
+      pullEntries();
+      call("GET", api()).then(function (r) {
+        if (r.status === 200) { meta = r.data; paintHeader(); } else if (r.status === 401 || r.status === 404) { failed(r); return; }
+        setTimeout(connect, pause(null, retry));
+        retry = Math.min(retry * 2, 60000);
+      }, function () { setTimeout(connect, pause(null, retry)); retry = Math.min(retry * 2, 60000); });
+    });
+  }
+
+  // ---- start ----
+
+  applyStatic();
+  setTab(view.tab);
+  setDir(view.dir);
+  paintHeader();
+  setInterval(function () { paintHeader(); }, 30000);
+  if (!graphId) { showError(tr.gone); return; }
+  call("GET", "/api/v1/me").then(function (r) {
+    if (r.status === 401) { signIn(); return; }
+    if (r.status === 200) { me = r.data; paintHeader(); }
+    try { sessionStorage.removeItem("fm-signin"); } catch (e) { }
+    pullSnapshot();
+    connect();
+  }, function () { pullSnapshot(); connect(); });
+})();

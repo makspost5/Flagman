@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"path"
 	"strings"
 	"time"
@@ -160,9 +161,36 @@ func handleStatic(web fs.FS) http.HandlerFunc {
 			api.Error(w, http.StatusNotFound, "not_found", "no such endpoint")
 			return
 		}
+		if r.URL.Path == "/"+graphPage {
+			http.NotFound(w, r) // only at /g/{id}, behind the sign-in
+			return
+		}
 		static.ServeHTTP(w, r)
 	}
 }
+
+// handleGraphPage serves the web page of a graph. It is the same file for every graph: its
+// script reads the id from the path and loads the graph through the protocol, so a graph that
+// does not exist is reported by the page. Someone who is not signed in goes to the sign-in
+// first and comes back here.
+func handleGraphPage(web fs.FS) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if !graphs.ValidID(id) {
+			writeText(w, http.StatusNotFound, "404 page not found\n")
+			return
+		}
+		if !auth.FromContext(r.Context()).SignedIn() {
+			http.Redirect(w, r, "/signin?next="+url.QueryEscape("/g/"+id), http.StatusSeeOther)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		http.ServeFileFS(w, r, web, graphPage)
+	}
+}
+
+// graphPage is the file of web/static that handleGraphPage serves.
+const graphPage = "graph.html"
 
 type info struct {
 	API        int      `json:"api"`
