@@ -142,3 +142,19 @@ type graph struct {
 	meta  metadata
 	waits map[string]wait
 }
+
+// listEntry is one graph of GET /api/v1/graphs (#101).
+type listEntry struct {
+	metadata
+	Key   *string   `json:"key"`
+	Title *string   `json:"title"`
+	Mine  bool      `json:"mine"`
+	Items itemCount `json:"items"`
+}
+
+// itemCount is how far a graph is: its items, those done, and those waiting on a person.
+type itemCount struct {
+	Total   int `json:"total"`
+	Done    int `json:"done"`
+	Waiting int `json:"waiting"`
+}

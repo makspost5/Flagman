@@ -3,6 +3,7 @@ package graphs
 // Pure rules of the snapshot channel: no HTTP, no database. Table tests in rules_test.go.
 
 import (
+	"encoding/json"
 	"regexp"
 	"strconv"
 	"time"
@@ -81,3 +82,44 @@ func syncedDue(last *string, now time.Time) bool {
 }
 
 func etag(rev int64) string { return `"` + strconv.FormatInt(rev, 10) + `"` }
+
+// summary is what the list of graphs shows of a snapshot.
+type summary struct {
+	key, title  *string
+	total, done int
+}
+
+// summarize reads the task's key and title and counts the items of a snapshot the hub
+// accepted, and those done. A snapshot it cannot read counts as empty, without a title.
+func summarize(body string) summary {
+	var snap struct {
+		Task *struct {
+			Key   *string `json:"key"`
+			Title *string `json:"title"`
+		} `json:"task"`
+		Items []struct {
+			Status string `json:"status"`
+		} `json:"items"`
+	}
+	var s summary
+	if err := json.Unmarshal([]byte(body), &snap); err != nil {
+		return s
+	}
+	if snap.Task != nil {
+		s.key, s.title = nonEmpty(snap.Task.Key), nonEmpty(snap.Task.Title)
+	}
+	s.total = len(snap.Items)
+	for _, it := range snap.Items {
+		if it.Status == "done" {
+			s.done++
+		}
+	}
+	return s
+}
+
+func nonEmpty(p *string) *string {
+	if p == nil || *p == "" {
+		return nil
+	}
+	return p
+}

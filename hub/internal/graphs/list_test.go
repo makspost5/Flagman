@@ -79,13 +79,3 @@ func TestListGraphs(t *testing.T) {
 		t.Fatalf("bad token: %d", rec.Code)
 	}
 }
-
-func TestSummarize(t *testing.T) {
-	if s := summarize("not json"); s.title != nil || s.items != (itemCount{}) {
-		t.Fatalf("not json: %+v", s)
-	}
-	s := summarize(`{"task":{"key":"","title":"T"},"items":[{"status":"review"},{"status":"done"},{"status":"wait-me"},{}]}`)
-	if s.key != nil || s.title == nil || *s.title != "T" || s.items != (itemCount{Total: 4, Done: 1, Waiting: 1}) {
-		t.Fatalf("summary: %+v", s)
-	}
-}

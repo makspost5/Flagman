@@ -180,3 +180,22 @@ func newGraphID() string {
 	}
 	return string(b)
 }
+
+// list returns the graphs who can open (today all of them), the most recently updated first.
+// The items waiting on a person come from the graph's stored waits (nextWaits), the rest from
+// its current snapshot.
+func (s *Service) list(ctx context.Context, who auth.Identity, base string) ([]listEntry, error) {
+	out := []listEntry{}
+	err := listGraphs(ctx, s.db, func(m metadata, waits, body string) error {
+		var w map[string]wait
+		if err := json.Unmarshal([]byte(waits), &w); err != nil {
+			return err
+		}
+		sum := summarize(body)
+		m.URL = base + "/g/" + m.ID
+		out = append(out, listEntry{metadata: m, Key: sum.key, Title: sum.title, Mine: m.Owner.ID == who.User.ID,
+			Items: itemCount{Total: sum.total, Done: sum.done, Waiting: len(w)}})
+		return nil
+	})
+	return out, err
+}

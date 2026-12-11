@@ -63,15 +63,18 @@
   }
   function fail(why) { const e = $("err"); e.textContent = tr.failed + why; e.hidden = false; }
 
+  function why(r) { return r.data && r.data.error && r.data.error.message ? r.data.error.message : String(r.status); }
+
   call("/api/v1/me").then(function (me) {
-    if (me.status !== 200 || !me.data) return; // not signed in: the page stays as it is
+    if (me.status === 401) return; // not signed in: the page stays as it is
+    if (me.status !== 200 || !me.data) { fail(why(me)); return; }
     document.documentElement.lang = ru ? "ru" : "en";
     $("guest").hidden = true;
     const tokens = h("a", null, tr.tokens);
     tokens.href = "/tokens";
     $("who").replaceChildren(document.createTextNode(tr.signedIn + " " + owner(me.data) + " · "), tokens);
     return call("/api/v1/graphs").then(function (r) {
-      if (r.status !== 200 || !r.data || !Array.isArray(r.data.graphs)) { fail(r.status); return; }
+      if (r.status !== 200 || !r.data || !Array.isArray(r.data.graphs)) { fail(why(r)); return; }
       const all = r.data.graphs;
       section("mine", tr.mine, all.filter(function (g) { return g.mine; }), all.length ? tr.noneMine : tr.none);
       section("all", tr.all, all, tr.none);

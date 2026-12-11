@@ -362,7 +362,7 @@ pointing at `/api/v1/graphs/{id}`.
 ### `GET /api/v1/graphs`
 
 The graphs the caller can open (today every graph of the installation), the most recently
-changed first. `200`:
+updated snapshot first (`updated_at`; answers and comments do not move a graph). `200`:
 
 ```json
 {
@@ -376,7 +376,7 @@ changed first. `200`:
       "updated_at": "2026-12-09T10:02:11.481Z",
       "owner_synced_at": "2026-12-09T10:02:11.481Z",
       "last_seq": 6,
-      "key": "ERS-123",
+      "key": "T-1",
       "title": "Payments retry",
       "mine": true,
       "items": {"total": 9, "done": 4, "waiting": 1}
@@ -388,7 +388,8 @@ changed first. `200`:
 - Each graph has the fields of the [graph metadata](#graph-metadata), and from its current
   snapshot:
   - `key`, `title`: the snapshot's `task.key` and `task.title`, `null` when missing or empty;
-  - `items`: how many items it has, how many are `done`, and how many are `wait-me`.
+  - `items`: how many items it has, how many are `done`, and how many wait on a person
+    (`wait-me`).
 - `mine`: the caller owns the graph.
 - An empty hub answers `{"graphs": []}`. The list has no paging in version 1.
 
