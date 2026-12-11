@@ -60,6 +60,7 @@ def is_url(value: str) -> bool:
 # an unpaired surrogate: fm check lets it through, but it cannot be encoded as UTF-8
 SURROGATE = re.compile("[\ud800-\udfff]")
 SNAPSHOT_BYTES = 1048576
+GRAPH_ID = re.compile(r"[a-z0-9]{1,64}")
 HOST_MIN = 4  # shorter host names are not replaced: they match ordinary words
 ENTRY_KINDS = ("decision", "question", "answer", "handoff", "blocker", "comment")
 CHANNEL_KINDS = {"agent": {"decision", "question", "answer", "handoff", "blocker"},
@@ -133,6 +134,8 @@ def snapshot_problems(snap, prefix: str = "snapshot") -> list[tuple]:
             elif len(value) < node.get("min", 0):
                 problems.append(("invalid", path, None))
             elif node.get("url") and not is_url(value):
+                problems.append(("invalid", path, None))
+            elif node.get("format") == "graph-id" and not GRAPH_ID.fullmatch(value):
                 problems.append(("invalid", path, None))
             elif node.get("ref") and value not in ids.get(node["ref"], set()):
                 problems.append(("invalid", path, None))
@@ -255,6 +258,8 @@ def prepare(local: dict, context: dict, base_rev: int | None = None) -> dict:
                 raise PrepareError("invalid", path)
             if len(value) > node.get("max", len(value)):
                 raise PrepareError("too_long", path)
+            if node.get("format") == "graph-id" and not GRAPH_ID.fullmatch(value):
+                raise PrepareError("invalid", path)
             return value
         low, high = node.get("min"), node.get("max")
         if ("enum" in node and value not in node["enum"]) \

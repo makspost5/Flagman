@@ -41,7 +41,8 @@ as `{"$ref": "name"}`. A node has a `type` and rules by type:
 - **`string`**: `min` and `max` bound the length in characters (Unicode code points): over
   `max` is `too_long`, under `min` is `invalid`. `enum` lists the allowed values. `ref`
   names a top-level list (`items`, `groups`, `sessions`) whose element ids the value must
-  be one of. `url: true` means a URL of this form, case-insensitive:
+  be one of. `format: "graph-id"` means the value has the form of a graph id, `^[a-z0-9]{1,64}$`.
+  `url: true` means a URL of this form, case-insensitive:
   `http` or `https`, then `://`; a host, either an ASCII letter or digit followed by ASCII
   letters, digits, `.` and `-` (an international name in its `xn--` form), or a valid IPv6
   address in brackets that is not a plain IPv4 address (`[::1]`, `[::ffff:1.2.3.4]`, not

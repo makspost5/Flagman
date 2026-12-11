@@ -17,6 +17,8 @@ from pathlib import Path
 
 FIELDS_FILE = Path(__file__).resolve().parent / "snapshot-fields.json"
 SNAPSHOT_BYTES = 1048576
+# the form of a hub graph id (protocol "Conventions"); fullmatch, so a trailing newline fails
+GRAPH_ID = re.compile(r"[a-z0-9]{1,64}")
 ENTRY_BODY_BYTES = 4096
 HOST_MIN = 4  # shorter host names are not replaced: they match ordinary words
 
@@ -276,6 +278,8 @@ def prepare(local: dict, context: dict, base_rev: int | None = None) -> dict:
                 raise PrepareError("invalid", path)
             if len(value) > node.get("max", len(value)):
                 raise PrepareError("too_long", path)
+            if node.get("format") == "graph-id" and not GRAPH_ID.fullmatch(value):
+                raise PrepareError("invalid", path)
             return value
         low, high = node.get("min"), node.get("max")
         if ("enum" in node and value not in node["enum"]) \

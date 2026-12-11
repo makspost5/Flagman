@@ -31,6 +31,7 @@ type node struct {
 	UniqueKey string           `json:"unique_key"`
 	Enum      []any            `json:"enum"`
 	URL       bool             `json:"url"`
+	Format    string           `json:"format"`
 	RefList   string           `json:"ref"`
 	Stage     string           `json:"stage"`
 	Cut       bool             `json:"cut"`
@@ -296,6 +297,8 @@ func (v *validator) check(n *node, value any, path string) {
 		case n.Min != nil && length < *n.Min:
 			v.fail("invalid", path, 0)
 		case n.URL && !isURL(s):
+			v.fail("invalid", path, 0)
+		case n.Format == "graph-id" && !ValidID(s):
 			v.fail("invalid", path, 0)
 		case n.RefList != "" && !v.ids[n.RefList][s]:
 			v.fail("invalid", path, 0)

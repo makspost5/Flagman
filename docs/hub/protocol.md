@@ -448,7 +448,7 @@ follow it exactly. In short:
 | `task` | `key`, `title`, `links`, `due`, `updated`, `rev` |
 | `groups[]` | `id`, `title`, `estimate` |
 | `sessions[]` | `id`, `name`, `note`, `queue` |
-| `items[]` | `id`, `title`, `group`, `session`, `stage`, `status`, `wait`, `deps`, `summary`, `details`, `links` |
+| `items[]` | `id`, `title`, `group`, `session`, `stage`, `status`, `wait`, `deps`, `sub`, `summary`, `details`, `links` |
 | `items[].deps[]` | `id`, `stage`, `kind`, `note` |
 | `links[]` | `label`, `href` (`http` or `https`, no user name or password) |
 | `conflicts[]` | `a`, `b`, `why` |
@@ -463,7 +463,9 @@ The hub checks, besides the allow-list: types, the `enum` of each field, text an
 limits, that every `href` is an absolute `http` or `https` URL by the grammar in the
 [fixtures README](fixtures/README.md) (an ASCII host, no user name or password), that ids are unique within `groups`, `sessions` and `items`, that every
 reference (an item's `group` and `session`, a dependency, a queue entry, a conflict) names an
-existing id, and that stage numbers are in range. It does not check for dependency cycles.
+existing id, and that stage numbers are in range. An item's `sub` is the id of the hub graph whose
+progress the item shows; it must have the form of a graph id, but the hub does not check that the
+graph exists, that the caller can read it, or that the graphs do not form a cycle. It does not check for dependency cycles.
 
 Every graph that passes `fm check` must, once the client has prepared it as described in
 [What the client must do before sending](#what-the-client-must-do-before-sending), either
