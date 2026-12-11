@@ -1,6 +1,7 @@
 """The `fm` command: one short command per graph update, one short line of output."""
 from __future__ import annotations
 
+import functools
 import html
 import json
 import re
@@ -375,9 +376,16 @@ def _cmd_dep(folder: Path, args: list[str]):
     return store.update(folder, change)
 
 
-def _cmd_sub(folder: Path, args: list[str]):
+def _cmd_sub(folder: Path, args: list[str], err=None):
     pos, _ = _parse_args(args, set(), min_pos=2, max_pos=2, cmd="sub")
     iid, target = pos
+    if target != "-":
+        # the hub is asked before the graph is locked: a slow hub must not hold up other writers
+        _find_item(store.load(folder), iid)
+        warning = subgraphs.check_hub(folder, subgraphs.parse_target(target, folder),
+                                      "flagman-fm/%s" % _plugin_version())
+        if warning and err is not None:
+            err.write("warning: %s\n" % warning)
 
     def change(graph: dict) -> str:
         it = _find_item(graph, iid)
@@ -636,6 +644,8 @@ def _run(argv: list[str], cwd: str, out, err) -> int:
         err.write("\n".join(problems) + "\n")
         return 1
     handler = _cmd_init if command == "init" else _UPDATE_COMMANDS[command]
+    if command == "sub":
+        handler = functools.partial(_cmd_sub, err=err)
     try:
         graph, msg = handler(folder, rest)
     except LinkedItem as exc:

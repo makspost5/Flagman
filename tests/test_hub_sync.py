@@ -680,6 +680,8 @@ class SubgraphSyncTests(SyncTestCase):
         self.assertEqual(self.puts(), [], "nothing moved: nothing written or sent")
 
     def test_a_subgraph_the_hub_does_not_have_keeps_the_status(self):
+        # linked while the hub could not say (it would refuse a graph it does not have)
+        self.fake.answer("GET /api/v1/graphs/zz9q4m1x0c2b", error(503, "unavailable"))
         self.assertEqual(self.fm("sub", "3", "zz9q4m1x0c2b")[0], 0)
         self.publish()
         hubstate.mark(self.folder)
@@ -800,6 +802,74 @@ class SubgraphSyncTests(SyncTestCase):
         self.assertIsNone(self.state()["problem"])
 
 
+class SubTargetCheckTests(SyncTestCase):
+    """`fm sub` asks the hub once whether a hub graph exists, and refuses this graph itself."""
+
+    def gets(self, gid: str) -> list:
+        return [r for r in self.fake.requests if r["route"] == "GET /api/v1/graphs/%s" % gid]
+
+    def sub(self):
+        return store.load(self.folder)["items"][2].get("sub")
+
+    def test_a_graph_the_hub_has_is_linked(self):
+        self.graph_hub.graphs["abc123"] = {"rev": 1, "owner": "maria", "snapshot": {}}
+        code, _, err = self.fm("sub", "3", self.fake.url + "/g/abc123")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.sub(), {"hub": "abc123"})
+        self.assertEqual(len(self.gets("abc123")), 1)
+
+    def test_a_graph_the_hub_does_not_have_is_refused(self):
+        before = (self.folder / store.FILE).read_bytes()
+        code, _, err = self.fm("sub", "3", "abc123")
+        self.assertEqual(code, 1)
+        self.assertIn("the hub has no graph abc123", err)
+        self.assertEqual((self.folder / store.FILE).read_bytes(), before)
+
+    def test_a_hub_that_cannot_answer_only_warns(self):
+        self.fake.answer("GET /api/v1/graphs/abc123", error(503, "unavailable"))
+        code, _, err = self.fm("sub", "3", "abc123")
+        self.assertEqual(code, 0)
+        self.assertIn("warning: could not check graph abc123 on the hub", err)
+        self.assertEqual(self.sub(), {"hub": "abc123"})
+
+    def test_an_unreachable_hub_only_warns(self):
+        config = hubhome.load_config()
+        config["hub"] = "http://127.0.0.1:9"  # nothing listens there
+        hubhome.save_config(config)
+        hubhome.save_credentials(config["hub"], {"id": "u_1", "login": "ivan", "name": None},
+                                 TOKENS[1], TOKENS[0], time.time() + 3000)
+        code, _, err = self.fm("sub", "3", "abc123")
+        self.assertEqual(code, 0)
+        self.assertIn("warning: could not check graph abc123 on the hub", err)
+        self.assertEqual(self.sub(), {"hub": "abc123"})
+
+    def test_not_signed_in_links_without_asking(self):
+        hubhome.credentials_path().unlink()
+        code, _, err = self.fm("sub", "3", "abc123")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.gets("abc123"), [])
+
+    def test_the_graph_itself_is_refused_offline(self):
+        self.publish()
+        gid = self.entry()["id"]
+        self.fake.requests.clear()
+        for target in (gid, self.fake.url + "/g/" + gid):
+            code, _, err = self.fm("sub", "3", target)
+            self.assertEqual(code, 1, target)
+            self.assertIn("cannot link to its own graph", err)
+        self.assertEqual(self.gets(gid), [])
+        self.assertIsNone(self.sub())
+
+    def test_a_sibling_folder_is_not_asked_about(self):
+        folder = self.folder.parent / "SIB"
+        folder.mkdir()
+        (folder / store.FILE).write_text(model.dump(helpers.make_graph()), encoding="utf-8",
+                                         newline="\n")
+        code, _, err = self.fm("sub", "3", "SIB")
+        self.assertEqual((code, err), (0, ""))
+        self.assertFalse([r for r in self.fake.requests if r["route"].startswith("GET /api/v1/graphs/")])
+
+
 class HubAddressOnPageTests(SyncTestCase):
     """The hub address reaches the local page through the page copy, never the graph file:
     the task folder may be kept in git and opened on machines with another hub or none."""
@@ -812,6 +882,7 @@ class HubAddressOnPageTests(SyncTestCase):
 
     def test_the_graph_file_never_holds_the_hub_address(self):
         base = self.fake.url.rstrip("/")
+        self.graph_hub.graphs["abc123"] = {"rev": 1, "owner": "maria", "snapshot": {}}
         code, _, err = self.fm("sub", "3", "abc123")
         self.assertEqual((code, err), (0, ""))
         self.assertNotIn(base, self.raw())

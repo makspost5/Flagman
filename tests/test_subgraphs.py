@@ -3,13 +3,33 @@ item's status by hand."""
 from __future__ import annotations
 
 import io
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tests import helpers
 from tests.helpers import make_graph
 from taskgraph import cli, model, store, subgraphs
+
+
+_HOME: list = []
+
+
+def setUpModule():
+    # a home of its own: the user's ~/.flagman (a hub, published graphs, subgraph state)
+    # must neither change these tests nor be changed by them
+    home = tempfile.TemporaryDirectory()
+    env = mock.patch.dict(os.environ, {"HOME": home.name, "USERPROFILE": home.name})
+    env.start()
+    _HOME.extend([env, home])
+
+
+def tearDownModule():
+    env, home = _HOME
+    env.stop()
+    home.cleanup()
 
 
 def run(argv, cwd=None):

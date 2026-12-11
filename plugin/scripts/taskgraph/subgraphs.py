@@ -94,6 +94,37 @@ def check_cycle(folder: Path, sub: dict) -> None:
     walk(start.resolve(), 1)
 
 
+def check_hub(folder: Path, sub: dict, user_agent: str) -> str | None:
+    """Refuse a hub link to this graph itself (its published id, from the registry: no
+    network) or to a graph the hub says it does not have. The hub is asked once, only for a
+    link with no local folder and only while the hub is on and someone is signed in; when it
+    cannot answer the link is kept, and the returned warning says it was not checked."""
+    gid = sub.get("hub")
+    if not gid:
+        return None
+    if gid == _published_id(folder):
+        raise GraphError("item cannot link to its own graph (hub graph %s)" % gid)
+    if sub.get("task") or not store.hub_on():
+        return None  # a sibling folder exists locally; with the hub off fm stays offline
+    from . import hubclient, hubhome, hubsync
+    try:
+        config = hubhome.load_config() or {}
+        if not config.get("hub") or hubhome.load_credentials() is None:
+            return None  # not signed in: nothing to ask
+        sess = hubsync._session(config, user_agent, hubsync.COMMAND_TIMEOUT)
+        sess.request("GET", "/api/v1/graphs/%s" % gid)
+    except hubclient.HubError as exc:
+        if exc.status == 404:
+            raise GraphError("the hub has no graph %s (or it is not shared with you); "
+                             "check the id or link" % gid) from None
+        return "could not check graph %s on the hub (%s); linked anyway" \
+            % (gid, hubclient.clean(str(exc)))
+    except (hubclient.HubFailure, hubhome.HomeError) as exc:
+        return "could not check graph %s on the hub (%s); linked anyway" \
+            % (gid, hubclient.clean(str(exc) or type(exc).__name__))
+    return None
+
+
 # ------------------------------------------------------------ local status
 
 def has_local_links(graph: dict) -> bool:

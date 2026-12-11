@@ -11,7 +11,9 @@ All notable changes to Flagman are listed here. The format follows
 
 - Subgraphs: an item of a graph can stand for another graph. `fm TASK sub ID TARGET|-` links
   it to a sibling task folder, a hub graph id or a hub link; the item's status and stage are then
-  computed from that graph (and refused when set by hand), `fm show` prints how far the subgraph
+  computed from that graph (and refused when set by hand); a link to the graph itself is
+  refused, and so is a hub graph the hub says it does not have (asked once while signed in),
+  `fm show` prints how far the subgraph
   is, and the hub snapshot carries only the hub graph id. The hub keeps the parents of a graph
   current (`/subgraphs`, `/parents`, the `subgraph` live event) and its page shows the subgraph
   and the way back; the local page shows the subgraph on the item's card, as a link to the hub
