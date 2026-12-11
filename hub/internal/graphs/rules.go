@@ -123,3 +123,53 @@ func nonEmpty(p *string) *string {
 	}
 	return p
 }
+
+// subItem is what the status rule reads of an item of a subgraph.
+type subItem struct {
+	Status string
+	Stage  int
+}
+
+// subSummary is the state of a subgraph as its parent's item shows it.
+type subSummary struct {
+	Status  string `json:"status"`
+	Total   int    `json:"total"`
+	Done    int    `json:"done"`
+	Waiting int    `json:"waiting"`
+}
+
+// subStatus is the status of a subgraph from its items (shared fixture subgraph-status.json,
+// the same rule as sub_status in fm): no items or nothing started is todo; all done is done;
+// all done or review with at least one review is review; anything else started is doing.
+// A todo item with a stage of 0 or more counts as started. wait-me items are only counted:
+// a parent never gets wait-me from a subgraph.
+func subStatus(items []subItem) subSummary {
+	s := subSummary{Total: len(items)}
+	review, started := 0, false
+	for _, it := range items {
+		switch it.Status {
+		case "done":
+			s.Done++
+		case "review":
+			review++
+		case "wait-me":
+			s.Waiting++
+		}
+		if it.Status != "todo" || it.Stage >= 0 {
+			started = true
+		}
+	}
+	switch {
+	case s.Total == 0:
+		s.Status = "todo"
+	case s.Done == s.Total:
+		s.Status = "done"
+	case s.Done+review == s.Total:
+		s.Status = "review"
+	case started:
+		s.Status = "doing"
+	default:
+		s.Status = "todo"
+	}
+	return s
+}

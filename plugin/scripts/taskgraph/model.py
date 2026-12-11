@@ -17,6 +17,7 @@ HISTORY_MAX = 100      # entries kept in `history`; older ones are dropped
 HISTORY_MSG_MAX = 200  # characters of one entry's message
 
 
+SUB_DEPTH = 8  # how deep a subgraph is followed; deeper (or a cycle) is taken as recorded
 VERSION = 1  # taskgraph.js format; 1.x releases read it, new fields stay optional
 
 
@@ -408,3 +409,28 @@ def summary_lines(graph: dict) -> list[str]:
         lines.append("sessions: " + _ids(["%s %s" % (s.get("name") or s["id"], ses_states[s["id"]])
                                           for s in sessions]))
     return lines[:MAX_SUMMARY_LINES]
+
+
+def sub_status(items: list[dict]) -> dict:
+    """The status of a subgraph from its items (hub rule, fixture subgraph-status.json).
+
+    No items or nothing started is todo; all done is done; all done or review with at least
+    one review is review; anything else started is doing. A todo item with a stage of 0 or
+    more counts as started (a missing stage is -1). wait-me items are only counted: a parent
+    never gets wait-me from a subgraph."""
+    total = len(items)
+    done = sum(1 for i in items if i.get("status") == "done")
+    review = sum(1 for i in items if i.get("status") == "review")
+    waiting = sum(1 for i in items if i.get("status") == "wait-me")
+    started = any(i.get("status") != "todo" or i.get("stage", -1) >= 0 for i in items)
+    if total == 0:
+        status = "todo"
+    elif done == total:
+        status = "done"
+    elif done + review == total:
+        status = "review"
+    elif started:
+        status = "doing"
+    else:
+        status = "todo"
+    return {"status": status, "total": total, "done": done, "waiting": waiting}

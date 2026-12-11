@@ -1,0 +1,10 @@
+[
+ {"name": "no items", "items": [], "want": {"status": "todo", "total": 0, "done": 0, "waiting": 0}},
+ {"name": "all untouched", "items": [{"status": "todo", "stage": -1}, {"status": "todo", "stage": -1}], "want": {"status": "todo", "total": 2, "done": 0, "waiting": 0}},
+ {"name": "a todo item with a stage is started", "items": [{"status": "todo", "stage": 0}], "want": {"status": "doing", "total": 1, "done": 0, "waiting": 0}},
+ {"name": "all done", "items": [{"status": "done"}, {"status": "done"}], "want": {"status": "done", "total": 2, "done": 2, "waiting": 0}},
+ {"name": "done and review", "items": [{"status": "done"}, {"status": "review", "stage": 1}], "want": {"status": "review", "total": 2, "done": 1, "waiting": 0}},
+ {"name": "done, review and untouched", "items": [{"status": "done"}, {"status": "review", "stage": 1}, {"status": "todo", "stage": -1}], "want": {"status": "doing", "total": 3, "done": 1, "waiting": 0}},
+ {"name": "wait-me counts as doing", "items": [{"status": "wait-me", "stage": 0}], "want": {"status": "doing", "total": 1, "done": 0, "waiting": 1}},
+ {"name": "doing and wait-me", "items": [{"status": "doing"}, {"status": "wait-me"}], "want": {"status": "doing", "total": 2, "done": 0, "waiting": 1}}
+]
