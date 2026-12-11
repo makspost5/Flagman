@@ -213,60 +213,101 @@ func (s *Service) list(ctx context.Context, who auth.Identity, base string) ([]l
 	return out, err
 }
 
-// maxSubDepth is how many levels of subgraphs a summary follows (design "Levels and cycles").
-const maxSubDepth = 8
+// Bounds of the subgraph summary walk (design "Levels and cycles"): how many levels it
+// follows, and how many graphs one request may load. Snapshots of anyone may link to anything,
+// so without the second bound a few graphs whose many items link to the same next graph, level
+// after level, would make one request read the database for minutes.
+const (
+	maxSubDepth = 8
+	maxSubLoads = 500
+)
+
+// subWalk is the state of one request's walk down the subgraphs.
+type subWalk struct {
+	seen   map[string]bool         // the graphs on the way down from the parent
+	memo   map[string]subgraphPart // graphs whose summary does not depend on the way to them
+	loaded int                     // graphs loaded so far, against maxSubLoads
+}
+
+// subgraphPart is what childSummary found for one graph.
+type subgraphPart struct {
+	sum              subSummary
+	available, cycle bool
+}
+
+func newSubWalk(parent string) *subWalk {
+	return &subWalk{seen: map[string]bool{parent: true}, memo: map[string]subgraphPart{}}
+}
+
+// stop reports whether a link to id is not followed: it comes back to a graph on the way down,
+// goes deeper than maxSubDepth, or the walk has loaded its share of graphs.
+func (w *subWalk) stop(id string, depth int) bool {
+	return w.seen[id] || depth > maxSubDepth || w.loaded >= maxSubLoads
+}
 
 // childSummary is the state of graph id as an item of its parent shows it: the status rule over
 // its current snapshot, where an item linked to a subgraph of its own counts with that
 // subgraph's computed status, so a deep hierarchy is fresh even while owners in between are
-// offline. seen holds the graphs on the way down from the parent. A link that comes back to
-// one of them, or goes deeper than maxSubDepth, is not followed: that item counts as recorded,
-// and cycle is true. When id itself is such a graph, all its items count as recorded. available
-// is false when the graph does not exist (any more). The walk follows the path, not every graph
-// it met: two items reaching the same subgraph are not a cycle.
-func (s *Service) childSummary(ctx context.Context, q store.Queryer, id string, seen map[string]bool, depth int) (sum subSummary, available, cycle bool, err error) {
+// offline. A link that w does not follow (subWalk.stop) counts as recorded, and cycle is true;
+// when id itself is such a graph, all its items count as recorded. available is false when the
+// graph does not exist (any more). The walk follows the path, not every graph it met: two items
+// reaching the same subgraph are not a cycle. A summary without cycle depends on nothing above
+// it, so it is kept in w.memo and each graph is read once.
+func (s *Service) childSummary(ctx context.Context, q store.Queryer, w *subWalk, id string, depth int) (subgraphPart, error) {
+	if p, ok := w.memo[id]; ok {
+		return p, nil
+	}
+	w.loaded++
 	g, err := loadGraph(ctx, q, id)
 	if errors.Is(err, ErrNotFound) {
-		return subSummary{}, false, false, nil
+		w.memo[id] = subgraphPart{}
+		return subgraphPart{}, nil
 	}
 	if err != nil {
-		return subSummary{}, false, false, err
+		return subgraphPart{}, err
 	}
 	body, err := snapshotBody(ctx, q, id, g.meta.Rev)
 	if errors.Is(err, ErrNotFound) { // replaced or deleted meanwhile
-		return subSummary{}, false, false, nil
+		return subgraphPart{}, nil
 	}
 	if err != nil {
-		return subSummary{}, false, false, err
+		return subgraphPart{}, err
 	}
 	items := snapItems(body)
 	list := make([]subItem, len(items))
 	for i, it := range items {
 		list[i] = it.subItem
 	}
-	if seen[id] || depth > maxSubDepth {
-		return subStatus(list), true, true, nil
+	if w.seen[id] || depth > maxSubDepth {
+		return subgraphPart{sum: subStatus(list), available: true, cycle: true}, nil
 	}
-	seen[id] = true
-	defer delete(seen, id)
+	w.seen[id] = true
+	defer delete(w.seen, id)
+	cycle := false
+	here := map[string]subgraphPart{} // the same link twice in one snapshot is followed once
 	for i, it := range items {
 		if it.Sub == "" {
 			continue
 		}
-		if seen[it.Sub] || depth+1 > maxSubDepth {
-			cycle = true
-			continue
+		child, ok := here[it.Sub]
+		if !ok {
+			if _, known := w.memo[it.Sub]; !known && w.stop(it.Sub, depth+1) {
+				child = subgraphPart{available: false, cycle: true} // counts as recorded
+			} else if child, err = s.childSummary(ctx, q, w, it.Sub, depth+1); err != nil {
+				return subgraphPart{}, err
+			}
+			here[it.Sub] = child
 		}
-		child, ok, deeper, err := s.childSummary(ctx, q, it.Sub, seen, depth+1)
-		if err != nil {
-			return subSummary{}, false, false, err
-		}
-		cycle = cycle || deeper
-		if ok {
-			list[i].Status = child.Status
+		cycle = cycle || child.cycle
+		if child.available {
+			list[i].Status = child.sum.Status
 		}
 	}
-	return subStatus(list), true, cycle, nil
+	p := subgraphPart{sum: subStatus(list), available: true, cycle: cycle}
+	if !cycle {
+		w.memo[id] = p
+	}
+	return p, nil
 }
 
 // subgraphs lists the items of graph g that link to a subgraph, in the order of its snapshot,
@@ -277,15 +318,17 @@ func (s *Service) subgraphs(ctx context.Context, g graph, base string) ([]subgra
 		return nil, err
 	}
 	out := []subgraphInfo{}
+	walk := newSubWalk(g.meta.ID)
 	for _, it := range snapItems(body) {
 		if it.Sub == "" {
 			continue
 		}
 		info := subgraphInfo{Item: it.ID, Graph: it.Sub}
-		sum, ok, cycle, err := s.childSummary(ctx, s.db, it.Sub, map[string]bool{g.meta.ID: true}, 1)
+		part, err := s.childSummary(ctx, s.db, walk, it.Sub, 1)
 		if err != nil {
 			return nil, err
 		}
+		sum, ok, cycle := part.sum, part.available, part.cycle
 		var child graph
 		if ok {
 			child, err = loadGraph(ctx, s.db, it.Sub)
