@@ -48,6 +48,12 @@ go test ./...
 CI (`.github/workflows/hub.yml`) runs them on the same three systems when `hub/` changes,
 then builds the container image and starts it with a read-only root filesystem.
 
+The end-to-end test (`tests/test_hub_e2e.py`) runs `fm` against a real hub that signs people
+in through Keycloak. It is skipped unless `FLAGMAN_E2E_HUB` (a built `flagman-hub`) and
+`FLAGMAN_E2E_KEYCLOAK` (Keycloak with the realm in `hub/testdata/keycloak`) are set; the
+docstring at the top of the file has the commands. CI (`.github/workflows/e2e.yml`) runs it on
+Linux and Windows when `hub/` or `plugin/scripts/` changes.
+
 Read [hub/ARCHITECTURE.md](hub/ARCHITECTURE.md) before changing the hub. It covers which
 package holds what, where SQL, rules and handlers go, how errors and logs work, and the
 steps to add an endpoint. `go test ./...` checks the package import rules.

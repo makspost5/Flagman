@@ -109,6 +109,11 @@ All notable changes to Flagman are listed here. The format follows
   connections, roles, threats, what the hub does not control), and
   [`plugin-mirror.md`](docs/hub/plugin-mirror.md) (the plugin from an internal git mirror,
   pinned to a release). `SECURITY.md` covers the hub. The offline bundle carries `hub/deploy`.
+- End-to-end tests of `fm` against a real hub (#69): `tests/test_hub_e2e.py` starts
+  `flagman-hub` with the Keycloak test realm and runs `fm` as a separate process through
+  sign-in with the device flow, publish, a snapshot conflict resolved with `--overwrite`, a note
+  confirmed from a draft, a web answer that the prompt hook pulls and that moves the item out of
+  `wait-me`, and sign-out. CI (`.github/workflows/e2e.yml`) runs it on Linux and on Windows.
 
 ### Changed
 
