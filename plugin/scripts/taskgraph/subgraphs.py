@@ -1,5 +1,6 @@
-"""Linking an item to a subgraph: parsing the target of `fm TASK sub ID TARGET` and the cycle
-check over local graphs. No network: a hub graph is only recorded by its id."""
+"""Linking an item to a subgraph: parsing the target of `fm TASK sub ID TARGET`, the cycle
+check over local graphs, and keeping linked items current: local folders on every write (no
+network), hub graphs in `fm hub sync` (refresh_hub, with the sync's session)."""
 from __future__ import annotations
 
 import copy
@@ -159,11 +160,13 @@ def unavailable(folder: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _remember(folder: Path, missing: set) -> None:
-    """Keep the "unavailable since" dates: set for new misses, cleared for returned ones."""
+def _remember(folder: Path, missing: set, keep: set = frozenset()) -> None:
+    """Keep the "unavailable since" dates: set for new misses, cleared for returned ones.
+    `keep`: items the other kind of link answers for (local or hub), left as they are."""
     old = unavailable(folder)
     today = time.strftime("%Y-%m-%d")
     new = {i: old.get(i) or today for i in missing}
+    new.update({i: v for i, v in old.items() if i in keep and i not in new})
     if new == old:
         return
     path = _state_file(folder)
@@ -201,7 +204,7 @@ def refresh_local(graph: dict, folder: Path, seen: frozenset = frozenset(),
         if apply(it, summary, last):
             changed.append(it["id"])
     if missing or unavailable_exists(folder):
-        _remember(folder, missing)
+        _remember(folder, missing, set(hub_links(graph)))
     return changed
 
 
@@ -212,44 +215,267 @@ def unavailable_exists(folder: Path) -> bool:
         return False
 
 
-def notes(graph: dict, ids: list[str]) -> list[str]:
-    """History lines for the changed items: "A3: done <- подграф PAY-RETRY"."""
+def notes(graph: dict, ids: list[str], names: dict | None = None) -> list[str]:
+    """History lines for the changed items: "A3: done <- подграф PAY-RETRY". `names`: item
+    id -> what to call its subgraph (the hub graph's title), else the folder or the id."""
     by_id = {it.get("id"): it for it in graph.get("items") or []}
-    return ["%s: %s ← подграф %s" % (i, by_id[i].get("status"), by_id[i]["sub"]["task"])
+    names = names or {}
+    return ["%s: %s ← подграф %s" % (i, by_id[i].get("status"), names.get(i)
+                                     or by_id[i]["sub"].get("task") or by_id[i]["sub"]["hub"])
             for i in ids]
 
 
+# ------------------------------------------------------------ hub status
+
+_STATUSES = ("todo", "doing", "review", "done")
+
+
+def hub_links(graph: dict) -> dict:
+    """item id -> hub graph id of the items that follow a graph on the hub. An item that
+    also has a local folder (`task`) follows the folder: it is fresher than its hub copy,
+    and two sources would overwrite the status in turn."""
+    return {it["id"]: it["sub"]["hub"] for it in graph.get("items") or []
+            if isinstance(it.get("sub"), dict) and it["sub"].get("hub")
+            and not it["sub"].get("task") and it.get("id") is not None}
+
+
+def _task_links(graph: dict) -> set:
+    return {it["id"] for it in graph.get("items") or []
+            if isinstance(it.get("sub"), dict) and it["sub"].get("task")
+            and it.get("id") is not None}
+
+
+def fill_hub_ids(graph: dict, folder: Path) -> list[str]:
+    """Write `sub.hub` into the items linked to a sibling folder that is published now (in
+    place); returns their ids. Only an id goes to the hub snapshot, never a folder name."""
+    filled = []
+    for it in graph.get("items") or []:
+        sub = it.get("sub")
+        if not isinstance(sub, dict) or not sub.get("task") or sub.get("hub"):
+            continue
+        child = sibling(folder, sub["task"])
+        gid = _published_id(child) if child is not None else None
+        if gid:
+            sub["hub"] = gid
+            filled.append(it["id"])
+    return filled
+
+
+def local_parents(folder: Path) -> list[Path]:
+    """The task folders next to `folder` with an item linked to it by `task`."""
+    folder = Path(folder)
+    found = []
+    try:
+        cands = sorted(p for p in folder.parent.iterdir() if p.is_dir() and p != folder)
+    except OSError:
+        return []
+    for cand in cands:
+        if not (cand / store.FILE).is_file():
+            continue
+        try:
+            items = store.load(cand).get("items") or []
+        except GraphError:
+            continue
+        if any(isinstance(it.get("sub"), dict) and it["sub"].get("task") == folder.name
+               for it in items):
+            found.append(cand)
+    return found
+
+
+def _transient(exc) -> bool:
+    """Worth asking again later (the sync's rule): 408, 429, 5xx, or not the hub's answer."""
+    return exc.status in (408, 429) or exc.status >= 500 or \
+        exc.code in ("bad_response", "redirect")
+
+
+def _hub_summary(entry) -> dict | None:
+    """A summary from one /subgraphs entry, or None when it is not one fm can use."""
+    items = entry.get("items") if isinstance(entry, dict) else None
+    if not isinstance(items, dict) or entry.get("status") not in _STATUSES:
+        return None
+    counts = {k: items.get(k) for k in ("total", "done", "waiting")}
+    if not all(isinstance(v, int) and not isinstance(v, bool) for v in counts.values()):
+        return None
+    title = entry.get("title") if isinstance(entry.get("title"), str) else None
+    return dict(counts, status=entry["status"], cycle=entry.get("cycle") is True,
+                title=title, graph=entry.get("graph"))
+
+
+def _snapshot_summary(sess, child: str) -> dict | None:
+    """The summary of a hub graph from its snapshot, its items as recorded. None when the
+    hub does not have it (or will not show it); a hub that cannot answer now raises."""
+    from .hubclient import HubError
+    try:
+        body = sess.request("GET", "/api/v1/graphs/%s/snapshot" % child)[1]
+    except HubError as exc:
+        if _transient(exc):
+            raise
+        return None
+    snap = (body or {}).get("snapshot") if isinstance(body, dict) else None
+    if not isinstance(snap, dict) or not isinstance(snap.get("items"), list):
+        return None
+    summary = model.sub_status([it for it in snap["items"] if isinstance(it, dict)])
+    task = snap.get("task") if isinstance(snap.get("task"), dict) else {}
+    title = task.get("title") or task.get("key")
+    summary.update(cycle=False, graph=child, title=title if isinstance(title, str) else None)
+    return summary
+
+
+def hub_summaries(sess, links: dict, gid: str | None) -> tuple[dict, set]:
+    """({item id: summary}, {item ids whose graph the hub does not have}) for `links` (item
+    id -> hub graph id). A published graph asks once for /subgraphs; a link the hub does not
+    know yet (the snapshot with it is not sent yet), and every link of a graph that is not
+    published, is read from the subgraph's snapshot. Raises HubUnreachable, NotSignedIn and
+    a HubError worth repeating: the sync pauses on them as on any request."""
+    from .hubclient import HubError
+    sums, missing = {}, set()
+    rest = dict(links)
+    if gid and links:
+        try:
+            body = sess.request("GET", "/api/v1/graphs/%s/subgraphs" % gid)[1]
+        except HubError as exc:
+            if _transient(exc):
+                raise
+            body = None  # a hub without subgraphs, or the graph is gone: read each one
+        entries = (body or {}).get("subgraphs") if isinstance(body, dict) else None
+        for entry in entries if isinstance(entries, list) else []:
+            iid = entry.get("item") if isinstance(entry, dict) else None
+            if iid not in rest or entry.get("graph") != rest[iid]:
+                continue
+            if entry.get("available") is False:
+                missing.add(iid)
+                del rest[iid]
+                continue
+            summary = _hub_summary(entry)
+            if summary is not None:
+                sums[iid] = summary
+                del rest[iid]
+    for iid, child in rest.items():
+        summary = _snapshot_summary(sess, child)
+        if summary is None:
+            missing.add(iid)
+        else:
+            sums[iid] = summary
+    return sums, missing
+
+
+def apply_hub(graph: dict, sums: dict) -> list[str]:
+    """Set the items still linked to the same hub graph from `sums` (in place); the ids
+    that changed."""
+    last = len(graph.get("stages") or []) - 1
+    links = hub_links(graph)
+    changed = []
+    for it in graph.get("items") or []:
+        iid = it.get("id")
+        if iid in sums and links.get(iid) == sums[iid].get("graph") \
+                and apply(it, sums[iid], last):
+            changed.append(iid)
+    return changed
+
+
+def refresh_hub(sess, graph: dict, folder: Path, gid: str | None,
+                sums: dict | None = None) -> list[str]:
+    """Recompute the items linked to hub graphs from the hub (in place) and remember which
+    are unavailable since when; returns the ids that changed. Items with a local `task`
+    are left alone. `sums` collects id -> summary. No request without hub links."""
+    links = hub_links(graph)
+    got, missing = hub_summaries(sess, links, gid) if links else ({}, set())
+    if sums is not None:
+        sums.update(got)
+    changed = apply_hub(graph, got)
+    if missing or unavailable_exists(folder):
+        _remember(folder, missing, _task_links(graph))
+    _remember_hub(folder, got)
+    return changed
+
+
+def _hub_file(folder: Path) -> Path:
+    return _state_file(folder).with_name("hub.json")
+
+
+def hub_seen(folder: Path) -> dict:
+    """{item id: summary} as the last sync got them from the hub, for `fm show`."""
+    try:
+        data = json.loads(_hub_file(folder).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _remember_hub(folder: Path, sums: dict) -> None:
+    if sums == hub_seen(folder):
+        return
+    path = _hub_file(folder)
+    try:
+        if sums:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(sums, ensure_ascii=False, sort_keys=True),
+                            encoding="utf-8", newline="\n")
+        elif path.exists():
+            path.unlink()
+    except OSError:
+        pass  # a hint for fm show only
+
+
+# ------------------------------------------------------------ fm show
+
+def _counts(s: dict) -> str:
+    text = "%d из %d" % (s["done"], s["total"])
+    if s.get("waiting"):
+        text += " · ждут: %d" % s["waiting"]
+    if s.get("cycle"):
+        text += " · цикл"
+    return text
+
+
 def show_lines(graph: dict, folder: Path, only: list | None = None) -> list[str]:
-    """The subgraph line of each linked item for `fm show`; refreshes (and, only when
-    something changed, rewrites) the graph first. Returns the lines; the graph passed in
-    is updated in place when it was rewritten."""
-    if not has_local_links(graph):
+    """The subgraph line of each linked item for `fm show`; refreshes local links (and,
+    only when something changed, rewrites) the graph first. Hub links show what the last
+    sync got (no network here). Returns the lines; the graph passed in is updated in place
+    when it was rewritten."""
+    hub = hub_links(graph)
+    if not has_local_links(graph) and not hub:
         return []
     sums: dict = {}
-    probe = copy.deepcopy(graph)
-    if refresh_local(probe, folder, sums=sums):
-        try:
-            graph.clear()
-            graph.update(store.update(folder, lambda g: "")[0])
-        except GraphError:
-            graph.clear()
-            graph.update(probe)  # unwritable: still show the fresh state
+    if has_local_links(graph):
+        probe = copy.deepcopy(graph)
+        if refresh_local(probe, folder, sums=sums):
+            try:
+                graph.clear()
+                graph.update(store.update(folder, lambda g: "")[0])
+            except GraphError:
+                graph.clear()
+                graph.update(probe)  # unwritable: still show the fresh state
     since = unavailable(folder)
+    seen = hub_seen(folder) if hub else {}
+    published = None  # asked only when a local link has no hub id
     lines = []
     for it in graph.get("items") or []:
         sub = it.get("sub")
         iid = it.get("id")
-        if not isinstance(sub, dict) or not sub.get("task") or (only and iid not in only):
+        if not isinstance(sub, dict) or (only and iid not in only):
             continue
-        s = sums.get(iid)
-        head = "%s ▸ подграф %s: " % (iid, sub["task"])
-        if s is None:
-            lines.append(head + "недоступен с %s" % (since.get(iid) or time.strftime("%Y-%m-%d")))
+        if sub.get("task"):
+            head = "%s ▸ подграф %s: " % (iid, sub["task"])
+            s = sums.get(iid)
+            text = "недоступен с %s" % (since.get(iid) or time.strftime("%Y-%m-%d")) \
+                if s is None else _counts(s)
+            if not sub.get("hub"):
+                if published is None:
+                    published = _published_id(folder) is not None
+                if published:
+                    text += " · подграф не опубликован"
+            lines.append(head + text)
             continue
-        text = "%d из %d" % (s["done"], s["total"])
-        if s["waiting"]:
-            text += " · ждут: %d" % s["waiting"]
-        if s.get("cycle"):
-            text += " · цикл"
-        lines.append(head + text)
+        s = seen.get(iid) if isinstance(seen.get(iid), dict) else None
+        if s is not None and s.get("graph") != sub["hub"]:
+            s = None
+        name = (s or {}).get("title") or sub["hub"]
+        if iid in since:
+            lines.append("%s ▸ подграф %s: недоступен с %s" % (iid, name, since[iid]))
+        elif s is not None:
+            try:
+                lines.append("%s ▸ подграф %s: %s" % (iid, name, _counts(s)))
+            except (KeyError, TypeError):
+                pass
     return lines

@@ -32,7 +32,7 @@ REGISTRY_VERSION = 1
 LOCK_STALE = 180.0  # a lock not touched for this long belongs to a process that died
 FM_PY = Path(__file__).resolve().parent.parent / "fm.py"
 # a stored problem that stops snapshots of the graph until the person acts
-BLOCKING = ("conflict", "refused", "gone", "owner", "key_reused", "expired")
+BLOCKING = ("conflict", "refused", "gone", "owner", "key_reused", "expired", "old_hub")
 GRAPH_ID = re.compile(r"^[a-z0-9]{1,64}\Z")
 # names Windows will not create as folders; a graph id becomes state/<id>
 _RESERVED = re.compile(r"^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])\Z")
@@ -300,6 +300,9 @@ def describe_problem(problem: dict, task: str) -> str:
         who = problem.get("owner")
         return ("the graph belongs to %s now; this machine no longer sends it"
                 % ("@" + who if who else "someone else"))
+    if code == "old_hub":
+        return ("хаб старше плагина: обновите хаб (он не принимает подграфы; снимки %s не "
+                "отправляются, пока не обновят хаб или плагин)" % task)
     if code == "expired":
         return ("an earlier publish got no answer for 7 days; run fm hub publish %s to "
                 "publish again or fm hub unpublish %s to drop it" % (task, task))

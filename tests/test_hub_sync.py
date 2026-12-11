@@ -13,13 +13,17 @@ from pathlib import Path
 from unittest import mock
 
 from tests import helpers
-from tests.fakehub import error
+from tests.fakehub import error, serve_subgraphs
 from tests.test_hub_client import TOKENS, HubTestCase, run
 from taskgraph import cli, hubclient, hubhome, hubprep, hubstate, hubsync, model, store
 
 FIXTURES = helpers.ROOT / "docs" / "hub" / "fixtures"
 UA = "flagman-fm/test"
 GITHUB = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"  # made up, the shape of a token
+
+
+def load_info() -> dict:
+    return json.loads(json.dumps(load("responses.json")["GET /api/v1/info"]["body"]))
 
 
 def load(name: str):
@@ -38,6 +42,7 @@ class GraphHub:
         fake.handle("PUT", r"/api/v1/graphs/([a-z0-9]+)/snapshot", self.put)
         fake.handle("GET", r"/api/v1/graphs/([a-z0-9]+)", self.get)
         fake.handle("DELETE", r"/api/v1/graphs/([a-z0-9]+)", self.delete)
+        serve_subgraphs(fake, self.graphs)
 
     def meta(self, gid: str) -> dict:
         g = self.graphs[gid]
@@ -617,6 +622,151 @@ class SyncTests(SyncTestCase):
         self.assertIsNone(self.state()["problem"])
 
 
+class SubgraphSyncTests(SyncTestCase):
+    """Items linked to graphs on the hub follow them in `fm hub sync`, before the snapshot."""
+    CHILD = "c00000000001"
+
+    def hub_graph(self, gid: str, statuses: list, title: str = "Payments retry") -> dict:
+        g = {"rev": 1, "owner": "maria", "snapshot": {
+            "version": 1, "lang": "en", "task": {"key": "T-2", "title": title},
+            "stages": ["plan", "code"],
+            "items": [{"id": "A%d" % n, "title": "x", "stage": -1 if s == "todo" else 0,
+                       "status": s} for n, s in enumerate(statuses, 1)]}}
+        self.graph_hub.graphs[gid] = g
+        return g
+
+    def sibling(self, name: str = "SIB") -> Path:
+        graph = helpers.make_graph()
+        graph["task"]["key"] = name
+        folder = self.folder.parent / name
+        folder.mkdir()
+        (folder / store.FILE).write_text(model.dump(graph), encoding="utf-8", newline="\n")
+        return folder
+
+    def hub_item(self, gid: str, n: int = 2) -> dict:
+        return self.graph_hub.graphs[gid]["snapshot"]["items"][n]
+
+    def test_a_hub_subgraph_moves_its_item_before_the_snapshot_goes(self):
+        child = self.hub_graph(self.CHILD, ["done", "doing"])
+        self.assertEqual(self.fm("sub", "3", self.CHILD)[0], 0)
+        self.publish()
+        gid = self.entry()["id"]
+        self.assertEqual(store.load(self.folder)["items"][2]["status"], "doing",
+                         "publish follows the link first")
+        self.assertEqual((self.hub_item(gid)["status"], self.hub_item(gid)["sub"]),
+                         ("doing", self.CHILD))
+        child["snapshot"]["items"][1]["status"] = "done"
+        child["rev"] += 1
+        hubstate.mark(self.folder)
+        self.fake.requests.clear()
+        self.sync()
+        graph = store.load(self.folder)
+        item = graph["items"][2]
+        self.assertEqual(item["status"], "done")
+        self.assertEqual(item["stage"], len(graph["stages"]) - 1)
+        self.assertEqual(item["sub"]["stage_before"], -1)
+        self.assertIn("3: done ← подграф Payments retry", graph["history"][-1]["msg"])
+        self.assertEqual(self.hub_item(gid)["status"], "done", "the snapshot carries it")
+        routes = self.fake.routes()
+        self.assertEqual(routes.count("GET /api/v1/graphs/%s/subgraphs" % gid), 1)
+        self.assertNotIn("GET /api/v1/graphs/%s/snapshot" % self.CHILD, routes)
+        self.assertEqual(len(self.puts()), 1, "one snapshot, with the new status")
+        self.assertFalse(hubstate.sync_pending(self.folder))
+        _, out, _ = self.fm("show")
+        self.assertIn("3 ▸ подграф Payments retry: 2 из 2", out)
+        self.fake.requests.clear()
+        hubstate.mark(self.folder)
+        self.sync()
+        self.assertEqual(self.puts(), [], "nothing moved: nothing written or sent")
+
+    def test_a_subgraph_the_hub_does_not_have_keeps_the_status(self):
+        self.assertEqual(self.fm("sub", "3", "zz9q4m1x0c2b")[0], 0)
+        self.publish()
+        hubstate.mark(self.folder)
+        self.sync()
+        self.assertEqual(store.load(self.folder)["items"][2]["status"], "todo")
+        _, out, _ = self.fm("show")
+        self.assertIn("3 ▸ подграф zz9q4m1x0c2b: недоступен с ", out)
+        self.hub_graph("zz9q4m1x0c2b", ["review"])
+        hubstate.mark(self.folder)
+        self.sync()
+        self.assertEqual(store.load(self.folder)["items"][2]["status"], "review")
+        _, out, _ = self.fm("show")
+        self.assertNotIn("недоступен", out)
+
+    def test_a_local_subgraph_goes_to_the_hub_once_published(self):
+        sib = self.sibling()
+        self.assertEqual(self.fm("sub", "3", "SIB")[0], 0)
+        self.publish()
+        gid = self.entry()["id"]
+        self.assertNotIn("sub", self.hub_item(gid))
+        _, out, _ = self.fm("show")
+        self.assertIn("3 ▸ подграф SIB: 1 из 4 · ждут: 1 · подграф не опубликован", out)
+        code, _, err = run(["hub", "publish", str(sib)])
+        self.assertEqual((code, err), (0, ""))
+        sib_id = hubstate.find(hubstate.load_registry(), sib)["id"]
+        self.assertTrue(hubstate.sync_pending(self.folder), "its parent is asked to sync")
+        self.sync()
+        self.assertEqual(store.load(self.folder)["items"][2]["sub"],
+                         {"task": "SIB", "hub": sib_id})
+        self.assertEqual(self.hub_item(gid)["sub"], sib_id)
+        _, out, _ = self.fm("show")
+        self.assertNotIn("не опубликован", out)
+
+    def test_a_local_link_wins_over_the_hub(self):
+        sib = self.sibling()
+        run(["hub", "publish", str(sib)])
+        sib_id = hubstate.find(hubstate.load_registry(), sib)["id"]
+        for it in self.graph_hub.graphs[sib_id]["snapshot"]["items"]:
+            it["status"] = "done"  # an older or other copy on the hub
+        self.fm("sub", "3", "SIB")
+        self.publish()
+        hubstate.mark(self.folder)
+        self.sync()
+        item = store.load(self.folder)["items"][2]
+        self.assertEqual((item["status"], item["sub"]), ("doing", {"task": "SIB", "hub": sib_id}))
+        self.assertEqual(self.hub_item(self.entry()["id"])["status"], "doing")
+
+    def old_hub(self, gid: str) -> None:
+        self.fake.answer("PUT /api/v1/graphs/%s/snapshot" % gid, (400, {"error": {
+            "code": "unknown_field", "message": "the hub does not know this field",
+            "field": "snapshot.items[2].sub", "details": None}}))
+
+    def test_an_old_hub_stops_the_graph_until_the_hub_or_the_plugin_changes(self):
+        self.hub_graph(self.CHILD, ["doing"])
+        self.publish()
+        gid = self.entry()["id"]
+        self.old_hub(gid)
+        self.fm("sub", "3", self.CHILD)
+        self.sync()
+        self.assertEqual(self.state()["problem"]["code"], "old_hub")
+        self.assertIsNone(self.state()["put"])
+        self.assertIn("хаб старше плагина: обновите хаб", run(["hub", "status"])[1])
+        self.assertIn("хаб старше плагина: обновите хаб", self.fm("show")[1])
+        n = len(self.puts())
+        self.fm("set", "3", "summary=again")
+        self.sync()
+        self.sync()
+        self.assertEqual(len(self.puts()), n, "the same hub and plugin: not sent again")
+        self.assertFalse(hubstate.in_backoff())
+        hubstate.mark(self.folder)
+        hubsync.run_sync("flagman-fm/9.9.9")  # a new plugin tries again
+        self.assertEqual(len(self.puts()), n + 1)
+        self.assertIsNone(self.state()["problem"])
+        self.assertEqual(self.hub_item(gid)["sub"], self.CHILD)
+
+        self.old_hub(gid)
+        self.fm("set", "3", "summary=once more")
+        self.sync()
+        self.assertEqual(self.state()["problem"]["code"], "old_hub")
+        info = dict(load_info(), hub_version="2.0.1")
+        self.fake.answer("GET /api/v1/info", (200, info))
+        self.fm("set", "3", "summary=the hub was updated")
+        self.sync()
+        self.assertEqual(len(self.puts()), n + 3)
+        self.assertIsNone(self.state()["problem"])
+
+
 class HubOffTests(HubTestCase):
     def test_writes_with_the_hub_off_touch_nothing(self):
         folder = helpers.make_task(self.tmp / "work", helpers.make_graph())
@@ -693,6 +843,18 @@ class PrepareTests(unittest.TestCase):
             case = load("snapshot/" + name)
             with self.subTest(name):
                 self.assertEqual(hubprep.prepare(case["local"], case["context"]), case["sent"])
+
+    def test_only_the_hub_id_of_a_subgraph_is_sent(self):
+        g = helpers.make_graph()
+        g["items"][0]["sub"] = {"hub": "abc123", "stage_before": 2}
+        g["items"][1]["sub"] = {"task": "SIB"}
+        g["items"][2]["sub"] = {"task": "SIB", "hub": "def456"}
+        snap = hubprep.prepare(g, hubprep.local_context())
+        self.assertEqual([it.get("sub") for it in snap["items"]],
+                         ["abc123", None, "def456", None])
+        self.assertNotIn("SIB", json.dumps(snap))
+        self.assertEqual(g["items"][0]["sub"], {"hub": "abc123", "stage_before": 2},
+                         "the local graph is left as it was")
 
     def test_prepare_refuses(self):
         for case in load("snapshot/refused.json"):

@@ -214,6 +214,25 @@ def _check_secret(value: str, path: str) -> None:
         raise PrepareError("secret", path, found)
 
 
+def hub_links(local: dict) -> dict:
+    """The local graph with each item's `sub` object replaced by the hub graph id it holds
+    (snapshot field `sub`), or removed when it holds none: a folder name never goes to the
+    hub. A shallow copy; the graph passed in is not changed."""
+    items = local.get("items")
+    if not isinstance(items, list) or not any(
+            isinstance(it, dict) and "sub" in it for it in items):
+        return local
+    out = []
+    for it in items:
+        if isinstance(it, dict) and "sub" in it:
+            it = dict(it)
+            sub = it.pop("sub")
+            if isinstance(sub, dict) and isinstance(sub.get("hub"), str):
+                it["sub"] = sub["hub"]
+        out.append(it)
+    return dict(local, items=out)
+
+
 def prepare(local: dict, context: dict, base_rev: int | None = None) -> dict:
     """The snapshot fm sends for a local graph, or PrepareError. base_rev None measures the
     body of POST /graphs; a number, the body of a PUT."""
@@ -287,7 +306,7 @@ def prepare(local: dict, context: dict, base_rev: int | None = None) -> dict:
             return None
         return value
 
-    out = walk(fields()["snapshot"], local, "")
+    out = walk(fields()["snapshot"], hub_links(local), "")
     if out is None:
         raise PrepareError("invalid", "")
     body = {"snapshot": out} if base_rev is None else {"base_rev": base_rev, "snapshot": out}
