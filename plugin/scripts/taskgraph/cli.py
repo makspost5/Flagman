@@ -389,7 +389,8 @@ def _cmd_sub(folder: Path, args: list[str]):
         sub = subgraphs.parse_target(target, folder)
         subgraphs.check_cycle(folder, sub)
         it["sub"] = sub
-        return "%s: подграф → %s" % (iid, sub.get("task") or sub["hub"])
+        # the history goes to the hub with the snapshot: a hub id, never a folder name
+        return "%s: подграф → %s" % (iid, sub.get("hub") or "локальная папка")
 
     return store.update(folder, change)
 

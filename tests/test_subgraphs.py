@@ -103,8 +103,8 @@ class SubCommandTests(unittest.TestCase):
         self.assertIn("ok:", out)
         self.assertEqual(self.item("3")["sub"], {"task": "SIB"})
         hist = store.load(self.me)["history"][-1]["msg"]
-        self.assertIn("3", hist)
-        self.assertIn("SIB", hist)
+        self.assertIn("3: подграф → локальная папка", hist)
+        self.assertNotIn("SIB", hist, "the history goes to the hub; folder names never do")
 
     def test_link_hub_url(self):
         self.link(target="https://hub.example/g/abc123")
@@ -232,7 +232,9 @@ class LocalStatusTests(unittest.TestCase):
         it = self.item("3")
         self.assertEqual((it["status"], it["stage"]), ("done", 5))
         self.assertEqual(it["sub"]["stage_before"], -1)
-        self.assertIn("3: done ← подграф PAY", store.load(self.me)["history"][-1]["msg"])
+        msg = store.load(self.me)["history"][-1]["msg"]
+        self.assertIn("3: done ← подграф", msg)
+        self.assertNotIn("PAY", msg, "the history goes to the hub; folder names never do")
         # reopened: doing again, stage back, dependent item blocked again
         write_graph(self.tmp, "PAY", sub_graph(["done", "doing"]))
         self.show()

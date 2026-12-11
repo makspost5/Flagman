@@ -216,12 +216,13 @@ def unavailable_exists(folder: Path) -> bool:
 
 
 def notes(graph: dict, ids: list[str], names: dict | None = None) -> list[str]:
-    """History lines for the changed items: "A3: done <- подграф PAY-RETRY". `names`: item
-    id -> what to call its subgraph (the hub graph's title), else the folder or the id."""
+    """History lines for the changed items: "A3: done <- подграф". `names`: item id -> the
+    hub graph's title or id, as the hub gave it. Never the folder name: the history goes to
+    the hub with the snapshot, and folder names never do."""
     by_id = {it.get("id"): it for it in graph.get("items") or []}
     names = names or {}
-    return ["%s: %s ← подграф %s" % (i, by_id[i].get("status"), names.get(i)
-                                     or by_id[i]["sub"].get("task") or by_id[i]["sub"]["hub"])
+    return ["%s: %s ← подграф%s" % (i, by_id[i].get("status"),
+                                    " " + names[i] if names.get(i) else "")
             for i in ids]
 
 
@@ -478,4 +479,19 @@ def show_lines(graph: dict, folder: Path, only: list | None = None) -> list[str]
                 lines.append("%s ▸ подграф %s: %s" % (iid, name, _counts(s)))
             except (KeyError, TypeError):
                 pass
+        elif not _registered(folder):
+            lines.append("%s ▸ подграф %s: статус обновится, когда граф опубликуют"
+                         % (iid, name))
     return lines
+
+
+def _registered(folder: Path) -> bool:
+    """This graph is published (or its publish is on the way): the sync follows its hub
+    links. Not published, nothing does yet."""
+    if not store.hub_on():
+        return False
+    try:
+        from . import hubstate
+        return hubstate.find(hubstate.load_registry(), folder) is not None
+    except Exception:
+        return False

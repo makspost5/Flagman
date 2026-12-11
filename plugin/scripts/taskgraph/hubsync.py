@@ -297,9 +297,9 @@ def _follow_subgraphs(sess: hubclient.Session, entry: dict) -> None:
         if not moved and not filled:
             raise _NoChange()
         by_id = {it.get("id"): it for it in g.get("items") or []}
+        # no folder name in the history: it goes to the hub with the snapshot
         return "; ".join(subgraphs.notes(g, moved, names) + [
-            "%s: подграф %s → хаб %s" % (i, by_id[i]["sub"]["task"], by_id[i]["sub"]["hub"])
-            for i in filled])
+            "%s: подграф → хаб %s" % (i, by_id[i]["sub"]["hub"]) for i in filled])
     try:
         store.update(folder, change)
     except (_NoChange, GraphError):

@@ -635,9 +635,9 @@ class SubgraphSyncTests(SyncTestCase):
         self.graph_hub.graphs[gid] = g
         return g
 
-    def sibling(self, name: str = "SIB") -> Path:
+    def sibling(self, name: str = "SIB", key: str | None = None) -> Path:
         graph = helpers.make_graph()
-        graph["task"]["key"] = name
+        graph["task"]["key"] = key or name
         folder = self.folder.parent / name
         folder.mkdir()
         (folder / store.FILE).write_text(model.dump(graph), encoding="utf-8", newline="\n")
@@ -712,6 +712,39 @@ class SubgraphSyncTests(SyncTestCase):
         self.assertEqual(self.hub_item(gid)["sub"], sib_id)
         _, out, _ = self.fm("show")
         self.assertNotIn("не опубликован", out)
+
+    def test_no_folder_name_reaches_the_hub(self):
+        sib = self.sibling("PAY-FOLDER", key="T-9")
+        self.assertEqual(self.fm("sub", "3", "PAY-FOLDER")[0], 0)
+        self.publish()
+        graph = store.load(sib)
+        for it in graph["items"]:
+            it["status"] = "done"
+        (sib / store.FILE).write_text(model.dump(graph), encoding="utf-8", newline="\n")
+        self.fm("show")  # the local link moves item 3: a write, and a sync
+        self.sync()
+        self.assertEqual(self.hub_item(self.entry()["id"])["status"], "done")
+        code, _, err = run(["hub", "publish", str(sib)])
+        self.assertEqual((code, err), (0, ""))
+        self.sync()  # the hub id is written back and sent
+        sib_id = hubstate.find(hubstate.load_registry(), sib)["id"]
+        self.assertEqual(self.hub_item(self.entry()["id"])["sub"], sib_id)
+        sent = [r["body"] for r in self.fake.requests if r["body"] is not None
+                and r["route"].split()[0] in ("PUT", "POST")]
+        self.assertGreaterEqual(len(sent), 4)
+        self.assertNotIn("PAY-FOLDER", json.dumps(sent, ensure_ascii=False))
+        self.assertIn("3: подграф → хаб %s" % sib_id,
+                      store.load(self.folder)["history"][-1]["msg"])
+
+    def test_a_graph_never_published_says_when_its_hub_links_move(self):
+        self.hub_graph(self.CHILD, ["doing"])
+        self.fm("sub", "3", self.CHILD)
+        _, out, _ = self.fm("show")
+        self.assertIn("3 ▸ подграф %s: статус обновится, когда граф опубликуют" % self.CHILD,
+                      out)
+        self.publish()
+        _, out, _ = self.fm("show")
+        self.assertNotIn("опубликуют", out)
 
     def test_a_local_link_wins_over_the_hub(self):
         sib = self.sibling()
