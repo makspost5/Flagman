@@ -182,6 +182,10 @@ The hub applies its schema migrations at start; the start line of the log says h
 migrated database does not go back: to return to the older version, run it on the backup
 made before the upgrade.
 
+Update the hub before the team updates the plugin. A plugin newer than the hub keeps working,
+but a graph with an item linked to a hub graph (a subgraph) stops syncing: `fm show` says the
+hub is older than the plugin. It syncs again by itself once the hub is updated.
+
 ## Taking access away
 
 - **A person leaves.** Remove them from the IdP or its group: they cannot sign in to the web

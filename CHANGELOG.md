@@ -12,13 +12,22 @@ All notable changes to Flagman are listed here. The format follows
 - Subgraphs: an item of a graph can stand for another graph. `fm TASK sub ID TARGET|-` links
   it to a sibling task folder, a hub graph id or a hub link; the item's status and stage are then
   computed from that graph (and refused when set by hand); a link to the graph itself is
-  refused, and so is a hub graph the hub says it does not have (asked once while signed in),
-  `fm show` prints how far the subgraph
-  is, and the hub snapshot carries only the hub graph id. The hub keeps the parents of a graph
-  current (`/subgraphs`, `/parents`, the `subgraph` live event) and its page shows the subgraph
-  and the way back; the local page shows the subgraph on the item's card, as a link to the hub
-  page when the item is linked to a hub graph. The hub address goes into the page copy that
-  `fm open` writes, taken from `~/.flagman/config.json`; the graph file gets nothing about the hub.
+  refused, and so is a hub graph the hub says it does not have (asked once while signed in);
+  `fm show` prints how far the subgraph is (its lines and the history notes about subgraphs
+  are in the graph's language), and the hub snapshot carries only the hub graph id. The hub
+  keeps the parents of a graph current (`/subgraphs`, `/parents`, the `subgraph` live event)
+  and its page shows the subgraph and the way back; the local page shows the subgraph on the
+  item's card, as a link to the hub page when the item is linked to a hub graph. The hub
+  address goes into the page copy that `fm open` writes, taken from `~/.flagman/config.json`;
+  the graph file gets nothing about the hub.
+
+  **Upgrade order: update the hub before the plugin.** A hub from before subgraphs refuses a
+  snapshot with an item linked to a hub graph (`unknown_field`). The plugin then stops
+  sending that graph instead of sending it again after every write: `fm show` and
+  `fm hub status` say "the hub is older than this plugin and does not take subgraphs". The
+  stop clears itself once the hub is updated (the next sync sees another hub version and
+  sends the snapshot), after a plugin update, or with `fm hub publish TASK`. Graphs without
+  such a link are not affected.
 - Graph list on the hub (#101): `GET /api/v1/graphs` lists the graphs a signed-in person can
   open, each with its title, owner, progress (items done of all) and the items waiting on a
   person. The hub's main page shows them as "My graphs" and "All graphs on the hub"; until now
