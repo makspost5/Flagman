@@ -64,6 +64,13 @@ jobs:
           echo "VERSION=0.0.0-dev.${GITHUB_SHA::12}" >> "$GITHUB_ENV"
           echo "KEY_ARGS=--key $RUNNER_TEMP/cosign.key --public-key $RUNNER_TEMP/cosign.pub" >> "$GITHUB_ENV"
 
+      # The signing config a real release uses (Rekor v2): fetched from Sigstore's TUF root,
+      # nothing written anywhere. The rest of the dry run signs without a public log.
+      - name: Signing config
+        run: |
+          python3 tools/hub_release.py signing-config --version "$VERSION" --image "$IMAGE"
+          cat dist/hub/work/signing-config.json
+
       - name: Build
         run: python3 tools/hub_release.py build --version "$VERSION" --image "$IMAGE" --registry-http
 

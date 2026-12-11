@@ -73,8 +73,9 @@ docker push registry.example.internal/flagman-hub:X.Y.Z
 
 With network access and [cosign](https://docs.sigstore.dev/cosign/system_config/installation/)
 3.x. Releases are signed with cosign 3, which stores image signatures as sigstore bundles;
-cosign 2.x does not read them by default. Signatures of a release are also recorded in the
-public Rekor transparency log, which these commands check.
+cosign 2.x does not read them by default. Signatures of a release are also recorded in
+Sigstore's public Rekor v2 transparency log, with a signed timestamp from Sigstore's timestamp
+authority; these commands check the log entry.
 
 ```
 cosign verify --key cosign.pub ghcr.io/makspost5/flagman-hub:X.Y.Z

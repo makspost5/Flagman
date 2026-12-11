@@ -9,6 +9,7 @@ import base64
 import hashlib
 import importlib.util
 import io
+import json
 import tarfile
 import tempfile
 import unittest
@@ -220,6 +221,65 @@ class DeployFilesTest(unittest.TestCase):
         finally:
             leftover.unlink()
         self.assertNotIn("deploy/k8s/zz-untracked-test.key", names)
+
+
+class SigningConfigTests(unittest.TestCase):
+    V1 = {"url": "https://rekor.sigstore.dev", "majorApiVersion": 1}
+    V2 = {"url": "https://log2025-1.rekor.sigstore.dev", "majorApiVersion": 2}
+    TSA = [{"url": "https://timestamp.sigstore.dev/api/v1/timestamp", "majorApiVersion": 1}]
+
+    def test_keeps_rekor_v2_alone_and_the_rest(self):
+        config = {"caUrls": [{"url": "https://fulcio.sigstore.dev"}], "rekorTlogUrls": [self.V2, self.V1],
+                  "rekorTlogConfig": {"selector": "ANY"}, "tsaUrls": self.TSA}
+        got = hub_release.rekor_v2_only(config)
+        self.assertEqual(got["rekorTlogUrls"], [self.V2])
+        self.assertEqual(got["tsaUrls"], self.TSA)
+        self.assertEqual(got["caUrls"], config["caUrls"])
+        self.assertEqual(config["rekorTlogUrls"], [self.V2, self.V1])  # the input is left as it was
+
+    def test_selector_is_any_of_what_is_left(self):
+        config = {"rekorTlogUrls": [self.V2, self.V1], "rekorTlogConfig": {"selector": "EXACT", "count": 2},
+                  "tsaUrls": self.TSA}
+        self.assertEqual(hub_release.rekor_v2_only(config)["rekorTlogConfig"], {"selector": "ANY"})
+
+    def test_signing_config_made_once_and_filtered(self):
+        calls = []
+        default = {"rekorTlogUrls": [self.V2, self.V1], "tsaUrls": self.TSA}
+
+        def fake_run(*args, **kwargs):
+            calls.append(args)
+            Path(args[args.index("--out") + 1]).write_text(json.dumps(default), encoding="utf-8")
+            return ""
+
+        with tempfile.TemporaryDirectory() as tmp:
+            r = hub_release.Release.__new__(hub_release.Release)
+            r.work = Path(tmp) / "work"
+            r.tlog, r.registry_http = True, False
+            saved = hub_release.run, hub_release.tool
+            hub_release.run, hub_release.tool = fake_run, lambda name: name
+            try:
+                flags = r.cosign_flags()
+                self.assertEqual(r.cosign_flags(), flags)
+            finally:
+                hub_release.run, hub_release.tool = saved
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0][:4], ("cosign", "signing-config", "create", "--with-default-rekor-v2"))
+            self.assertEqual(flags[0], "--signing-config")
+            made = json.loads(Path(flags[1]).read_text(encoding="utf-8"))
+            self.assertEqual(made["rekorTlogUrls"], [self.V2])
+
+    def test_no_signing_config_without_tlog(self):
+        r = hub_release.Release.__new__(hub_release.Release)
+        r.tlog, r.registry_http = False, False
+        self.assertNotIn("--signing-config", r.cosign_flags())
+
+    def test_refuses_without_rekor_v2_or_timestamps(self):
+        with self.assertRaisesRegex(ReleaseError, "no Rekor v2"):
+            hub_release.rekor_v2_only({"rekorTlogUrls": [self.V1], "tsaUrls": self.TSA})
+        with self.assertRaisesRegex(ReleaseError, "no Rekor v2"):
+            hub_release.rekor_v2_only({"tsaUrls": self.TSA})
+        with self.assertRaisesRegex(ReleaseError, "timestamp authority"):
+            hub_release.rekor_v2_only({"rekorTlogUrls": [self.V2]})
 
 
 if __name__ == "__main__":

@@ -59,7 +59,8 @@ All notable changes to Flagman are listed here. The format follows
   that none of it runs.
 - Hub release pipeline (#71): a tag from `v2.0.0` on builds the binaries and a multi-arch
   image on `ghcr.io/makspost5/flagman-hub`, CycloneDX SBOMs, a vulnerability scan, cosign
-  signatures, signed `SHA256SUMS` and an offline bundle that can be checked with openssl
+  signatures recorded in the Rekor v2 transparency log with a signed timestamp, signed
+  `SHA256SUMS` and an offline bundle that can be checked with openssl
   alone; see [`docs/hub/releases.md`](docs/hub/releases.md). Every change to it runs as a dry
   run against a local registry.
 - `fm hub publish`, `link`, `status` and `unpublish` (#65): publish a graph to the hub and
