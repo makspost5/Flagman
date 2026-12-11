@@ -173,3 +173,20 @@ func subStatus(items []subItem) subSummary {
 	}
 	return s
 }
+
+// subLinks is the subgraph links of snap: item id to the hub graph id in its sub field. Items
+// without a usable sub are left out.
+func subLinks(snap any) map[string]string {
+	out := map[string]string{}
+	obj, _ := snap.(map[string]any)
+	items, _ := obj["items"].([]any)
+	for _, it := range items {
+		m, _ := it.(map[string]any)
+		id, _ := m["id"].(string)
+		sub, _ := m["sub"].(string)
+		if id != "" && sub != "" {
+			out[id] = sub
+		}
+	}
+	return out
+}

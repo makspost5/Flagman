@@ -61,6 +61,9 @@ func (s *Service) publish(ctx context.Context, who auth.Identity, snap any, key 
 		if err := insertSnapshot(ctx, tx, g.id, 1, canonical(snap), at); err != nil {
 			return err
 		}
+		if err := replaceLinks(ctx, tx, g.id, subLinks(snap)); err != nil {
+			return err
+		}
 		fresh, err := loadGraph(ctx, tx, g.id)
 		if err != nil {
 			return err
@@ -147,6 +150,9 @@ func (s *Service) put(ctx context.Context, who auth.Identity, id string, baseRev
 		rev := cur.meta.Rev + 1
 		waits := nextWaits(cur.waits, snap, cur.meta.LastSeq)
 		if err := insertSnapshot(ctx, tx, id, rev, sent, now); err != nil {
+			return err
+		}
+		if err := replaceLinks(ctx, tx, id, subLinks(snap)); err != nil {
 			return err
 		}
 		if err := pruneSnapshots(ctx, tx, id, rev); err != nil {
