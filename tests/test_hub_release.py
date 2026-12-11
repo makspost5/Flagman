@@ -222,5 +222,28 @@ class DeployFilesTest(unittest.TestCase):
         self.assertNotIn("deploy/k8s/zz-untracked-test.key", names)
 
 
+class SigningConfigTests(unittest.TestCase):
+    V1 = {"url": "https://rekor.sigstore.dev", "majorApiVersion": 1}
+    V2 = {"url": "https://log2025-1.rekor.sigstore.dev", "majorApiVersion": 2}
+    TSA = [{"url": "https://timestamp.sigstore.dev/api/v1/timestamp", "majorApiVersion": 1}]
+
+    def test_keeps_rekor_v2_alone_and_the_rest(self):
+        config = {"caUrls": [{"url": "https://fulcio.sigstore.dev"}], "rekorTlogUrls": [self.V2, self.V1],
+                  "rekorTlogConfig": {"selector": "ANY"}, "tsaUrls": self.TSA}
+        got = hub_release.rekor_v2_only(config)
+        self.assertEqual(got["rekorTlogUrls"], [self.V2])
+        self.assertEqual(got["tsaUrls"], self.TSA)
+        self.assertEqual(got["caUrls"], config["caUrls"])
+        self.assertEqual(config["rekorTlogUrls"], [self.V2, self.V1])  # the input is left as it was
+
+    def test_refuses_without_rekor_v2_or_timestamps(self):
+        with self.assertRaisesRegex(ReleaseError, "no Rekor v2"):
+            hub_release.rekor_v2_only({"rekorTlogUrls": [self.V1], "tsaUrls": self.TSA})
+        with self.assertRaisesRegex(ReleaseError, "no Rekor v2"):
+            hub_release.rekor_v2_only({"tsaUrls": self.TSA})
+        with self.assertRaisesRegex(ReleaseError, "timestamp authority"):
+            hub_release.rekor_v2_only({"rekorTlogUrls": [self.V2]})
+
+
 if __name__ == "__main__":
     unittest.main()

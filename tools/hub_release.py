@@ -172,6 +172,16 @@ def existing_digest(returncode: int, stdout: str, stderr: str) -> str | None:
     raise ReleaseError(f"cannot tell whether the tag exists: {stderr.strip()[-300:]}")
 
 
+def rekor_v2_only(config: dict) -> dict:
+    """A cosign signing config that logs to Rekor v2 only, with a timestamp authority."""
+    logs = [u for u in config.get("rekorTlogUrls") or [] if u.get("majorApiVersion") == 2]
+    if not logs:
+        raise ReleaseError("cosign's signing config names no Rekor v2 log")
+    if not config.get("tsaUrls"):
+        raise ReleaseError("cosign's signing config names no timestamp authority, which Rekor v2 needs")
+    return {**config, "rekorTlogUrls": logs}
+
+
 def signature_from_bundle(bundle: dict) -> bytes:
     """The raw signature in a sigstore bundle (what `openssl dgst -verify` checks)."""
     try:
@@ -285,9 +295,29 @@ class Release:
             # A test run: nothing goes to the public transparency log. (Deprecated in cosign 3
             # in favour of a signing config file; the workflow pins the cosign version.)
             flags += ["--tlog-upload=false", "--use-signing-config=false"]
+        else:
+            flags += ["--signing-config", str(self.signing_config())]
         if registry and self.registry_http:
             flags += ["--allow-http-registry", "--allow-insecure-registry"]
         return flags
+
+    def signing_config(self) -> Path:
+        """Sigstore's services from its TUF root, with Rekor v2 as the transparency log.
+
+        cosign's default signing config names only Rekor v1, and the one with Rekor v2 still
+        lists v1 beside it: rekor_v2_only keeps v2 alone. Rekor v2 also needs a signed
+        timestamp, which the same config takes from Sigstore's timestamp authority. The URLs
+        come from TUF, so a new yearly Rekor v2 log needs no change here. Verification needs
+        nothing extra: cosign's trusted root holds the keys of both logs."""
+        path = self.work / "signing-config.json"
+        if not path.is_file():
+            self.work.mkdir(parents=True, exist_ok=True)
+            made = self.work / "signing-config.default.json"
+            run(tool("cosign"), "signing-config", "create", "--with-default-rekor-v2",
+                "--out", str(made))
+            config = rekor_v2_only(json.loads(made.read_text(encoding="utf-8")))
+            path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+        return path
 
     def verify_flags(self, registry: bool = True) -> list[str]:
         flags = [] if self.tlog else ["--insecure-ignore-tlog=true"]
