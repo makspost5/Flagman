@@ -536,6 +536,39 @@ func TestSubgraphPageInBrowser(t *testing.T) {
 	}
 	mu.Unlock()
 
+	// The owner records A3 done, then B is reopened: A3 follows B back to in progress, and A4,
+	// whose dependency A3's recorded last stage would still meet, waits for it again.
+	reopen := []struct {
+		login, id string
+		rev       int
+		snap      map[string]any
+	}{
+		{"maria", a, 1, map[string]any{
+			"version": 1, "lang": "ru",
+			"task":   map[string]any{"key": "T-1", "title": "Payments " + xss("parent")},
+			"stages": []any{"plan", "code"},
+			"items": []any{
+				map[string]any{"id": "A3", "title": "Retry " + xss("a3"), "stage": 1, "status": "done", "sub": b},
+				map[string]any{"id": "A4", "title": "After", "stage": -1, "status": "todo",
+					"deps": []any{map[string]any{"id": "A3"}}},
+			},
+		}},
+		{"ivan", b, 2, subSnap("todo")},
+	}
+	for _, p := range reopen {
+		body := map[string]any{"base_rev": p.rev, "snapshot": p.snap}
+		if code, out, err := th.send(p.login, "PUT", "/api/v1/graphs/"+p.id+"/snapshot", body); err != nil || code != http.StatusOK {
+			t.Fatalf("reopen: %s: %d %s %v", p.id, code, out, err)
+		}
+	}
+	reopened := open("/g/"+a+"#A3", false)
+	if got := node(reopened, "A3"); got != "doing" {
+		t.Errorf("after B is reopened, A3 is %q, want the computed doing", got)
+	}
+	if got := node(reopened, "A4"); got != "blocked" {
+		t.Errorf("after B is reopened, A4 is %q, want blocked again", got)
+	}
+
 	// B's header: both parents, each a link to its graph.
 	sub := open("/g/"+b, false)
 	nav := regexp.MustCompile(`(?s)<nav class="parents" id="parents"[^>]*>.*?</nav>`).FindString(sub)
@@ -557,7 +590,7 @@ func TestSubgraphPageInBrowser(t *testing.T) {
 	if len(got) > 0 {
 		t.Errorf("markup from a graph ran in the page: /xss-hit?%s", strings.Join(got, ", /xss-hit?"))
 	}
-	for _, html := range []string{before, after, sub} {
+	for _, html := range []string{before, after, reopened, sub} {
 		if regexp.MustCompile(`<(?:img|script)[^>]*xss-hit`).MatchString(html) {
 			t.Error("markup from a graph became elements")
 		}

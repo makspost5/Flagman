@@ -248,6 +248,9 @@
   function depMet(d) {
     const t = byId[d.id]; if (!t) return false;
     const need = d.stage == null ? LAST : d.stage;
+    // The owner recorded the item done (at the last stage), but its subgraph was reopened since:
+    // that stage is stale, so only the live status counts and the dependents wait again.
+    if (t.recorded === "done" && t.status !== "done") return false;
     return t.status === "done" || t.stage >= need;
   }
   function stateOf(it) {
