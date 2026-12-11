@@ -113,3 +113,49 @@ h2 {
 .tokens form {
   margin: 0;
 }
+
+.graphs {
+  list-style: none;
+  padding: 0;
+}
+
+.graphs li {
+  padding: 0.6rem 0;
+  border-bottom: 1px solid rgba(127, 127, 127, 0.3);
+}
+
+.graphs li.waits {
+  border-left: 3px solid #e67e22;
+  padding-left: 0.6rem;
+}
+
+.graphs a {
+  font-weight: 600;
+}
+
+.progress {
+  height: 4px;
+  margin: 0.35rem 0;
+  max-width: 20rem;
+  background: rgba(127, 127, 127, 0.25);
+  border-radius: 2px;
+}
+
+.progress .fill {
+  display: block;
+  height: 100%;
+  background: #27ae60;
+  border-radius: 2px;
+}
+
+.fill.w0 { width: 0; }
+.fill.w1 { width: 10%; }
+.fill.w2 { width: 20%; }
+.fill.w3 { width: 30%; }
+.fill.w4 { width: 40%; }
+.fill.w5 { width: 50%; }
+.fill.w6 { width: 60%; }
+.fill.w7 { width: 70%; }
+.fill.w8 { width: 80%; }
+.fill.w9 { width: 90%; }
+.fill.w10 { width: 100%; }

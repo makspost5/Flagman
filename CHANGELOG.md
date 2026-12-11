@@ -133,6 +133,10 @@ All notable changes to Flagman are listed here. The format follows
   - Transactions go through one helper.
 - CI actions and the hub's base images are pinned by digest, with Dependabot proposing
   updates (#71); the hub CI runs `govulncheck` on every change and weekly.
+- Graph list on the hub (#101): `GET /api/v1/graphs` lists the graphs a signed-in person can
+  open, each with its title, owner, progress (items done of all) and the items waiting on a
+  person. The hub's main page shows them as "My graphs" and "All graphs on the hub"; until now
+  a graph could be opened only by the link its owner shared.
 
 ### Fixed
 

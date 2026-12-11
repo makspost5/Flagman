@@ -147,3 +147,37 @@ func sweepReplies(ctx context.Context, q store.Queryer, before string) error {
 	_, err := q.ExecContext(ctx, "DELETE FROM idempotency_keys WHERE created_at <= ?", before)
 	return err
 }
+
+// listedGraph is one graph of the list: its row, its owner and the body of its current snapshot.
+type listedGraph struct {
+	meta metadata
+	body string
+}
+
+// listGraphs returns every graph with its current snapshot, the newest change first.
+func listGraphs(ctx context.Context, q store.Queryer) ([]listedGraph, error) {
+	rows, err := q.QueryContext(ctx, `SELECT g.id, g.created_at, g.rev, g.updated_at, g.owner_synced_at, g.last_seq,
+		u.id, u.login, u.name, s.body FROM graphs g JOIN users u ON u.id = g.owner_id
+		JOIN snapshots s ON s.graph_id = g.id AND s.rev = g.rev ORDER BY g.updated_at DESC, g.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []listedGraph
+	for rows.Next() {
+		var l listedGraph
+		var name, synced sql.NullString
+		if err := rows.Scan(&l.meta.ID, &l.meta.CreatedAt, &l.meta.Rev, &l.meta.UpdatedAt, &synced, &l.meta.LastSeq,
+			&l.meta.Owner.ID, &l.meta.Owner.Login, &name, &l.body); err != nil {
+			return nil, err
+		}
+		if name.Valid && name.String != "" {
+			l.meta.Owner.Name = &name.String
+		}
+		if synced.Valid {
+			l.meta.OwnerSyncedAt = &synced.String
+		}
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}

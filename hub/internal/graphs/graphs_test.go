@@ -83,6 +83,7 @@ func newHub(t *testing.T) *hub {
 	svc := New(st.DB, Config{BaseURL: base, Now: now, Log: log, Identify: authn.Identify})
 	h.svc = svc
 	t.Cleanup(svc.Stop)
+	mux.HandleFunc("GET /api/v1/graphs", svc.List)
 	mux.HandleFunc("POST /api/v1/graphs", svc.Create)
 	mux.HandleFunc("GET /api/v1/graphs/{id}", svc.Get)
 	mux.HandleFunc("DELETE /api/v1/graphs/{id}", svc.Delete)
