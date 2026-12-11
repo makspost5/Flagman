@@ -161,8 +161,8 @@ People who sign in through OIDC and through the trusted proxy are different peop
 stores only a hash of its token. Requests that change something from the web must carry the
 hub's own `Origin`. When the browser sends `Origin: null` or none (an extension can make it),
 `Sec-Fetch-Site: same-origin` stands in for it; browsers send that header only to HTTPS and
-`localhost`. The hub's pages use `Referrer-Policy: same-origin`. Each sign-in and sign-out is in the [audit](#audit); failed sign-ins are
-on stdout only.
+`localhost`. The hub's pages use `Referrer-Policy: same-origin`. Each sign-in and sign-out is
+in the [audit](#audit); failed sign-ins are on stdout only.
 
 **Sign-in of fm.** `fm hub login URL` uses the device flow: `fm` shows a code, the person opens
 `/device`, signs in through SSO (OIDC or the trusted proxy), checks the code, the time, the
