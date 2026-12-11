@@ -344,6 +344,37 @@ func TestParentStreamWakesOnSubgraph(t *testing.T) {
 	streams[b.ID].quiet(200 * time.Millisecond)
 }
 
+func TestParentStreamWakesOnSubgraphDelete(t *testing.T) {
+	h := newHub(t)
+	ivan := h.person("ivan")
+	b := h.publish(ivan, subSnap("Bee", subItemJSON("B1", "done", 1, "")))
+	a := h.publish(ivan, subSnap("Ay", subItemJSON("A3", "todo", -1, b.ID)))
+	g := h.publish(ivan, subSnap("Grand", subItemJSON("G1", "todo", -1, a.ID)))
+	other := h.publish(ivan, subSnap("Other", subItemJSON("O1", "todo", -1, "")))
+	srv := h.serve(nil)
+
+	streams := map[string]*stream{}
+	for _, m := range []metadata{a, g, other} {
+		streams[m.ID] = open(t, srv, m.ID, "", http.StatusOK, web("maria"))
+		streams[m.ID].start(m.ID, 1)
+	}
+	// B is deleted: its parent and the graph above it read their summaries again (B is now
+	// unavailable there), though neither snapshot changed; a graph not above B hears nothing.
+	if rec := h.call("DELETE", "/api/v1/graphs/"+b.ID, "", bearer(ivan)); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete: %d %s", rec.Code, rec.Body)
+	}
+	for _, id := range []string{a.ID, g.ID} {
+		if e := streams[id].expect("subgraph"); e.data != "{}" {
+			t.Fatalf("subgraph event data %q", e.data)
+		}
+		streams[id].quiet(200 * time.Millisecond)
+	}
+	streams[other.ID].quiet(200 * time.Millisecond)
+	if got := h.subgraphs(a.ID, bearer(ivan)); len(got.Subgraphs) != 1 || got.Subgraphs[0].Available {
+		t.Fatalf("after the delete, A's subgraphs = %+v, want B unavailable", got.Subgraphs)
+	}
+}
+
 func TestSnapItems(t *testing.T) {
 	for _, c := range []struct {
 		body string
