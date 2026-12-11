@@ -40,7 +40,7 @@ class ValidateSubTests(unittest.TestCase):
 
     def test_invalid(self):
         for sub in ({}, "x", {"stage_before": 1}, {"task": "a/b"}, {"task": "a\\b"},
-                    {"task": ".."}, {"task": "x..y"}, {"task": ""}, {"hub": "ABC"},
+                    {"task": ".."}, {"task": "C:foo"}, {"task": "a:b"}, {"task": "x..y"}, {"task": ""}, {"hub": "ABC"},
                     {"hub": "a" * 65}, {"hub": 5}, {"task": "S", "stage_before": "1"},
                     {"task": "S", "stage_before": True}):
             problems = self.check(sub)
@@ -59,6 +59,8 @@ class ParseTargetTests(unittest.TestCase):
         self.assertEqual(subgraphs.sibling(self.me, "SIB"), self.me.parent / "SIB")
         self.assertIsNone(subgraphs.sibling(self.me, "NOPE"))
         self.assertIsNone(subgraphs.sibling(self.me, "../T"))
+        for bad in ("C:foo", "a:b"):
+            self.assertIsNone(subgraphs.sibling(self.me, bad))
         (self.me.parent / "EMPTY").mkdir()
         self.assertIsNone(subgraphs.sibling(self.me, "EMPTY"))
 

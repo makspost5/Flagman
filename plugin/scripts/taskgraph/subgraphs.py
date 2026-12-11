@@ -15,10 +15,11 @@ _HUB_ID = model.SUB_HUB_ID
 def sibling(folder: Path, name: str) -> Path | None:
     """The task folder `name` next to `folder` (same .tasks directory), if it holds a graph.
     Only a plain folder name qualifies; a path never leaves the .tasks directory."""
-    if not isinstance(name, str) or not name or name in (".", "..") \
-            or any(c in name for c in "/\\") or ".." in name:
+    if not model.is_folder_name(name):
         return None
     cand = Path(folder).parent / name
+    if cand.resolve().parent != Path(folder).parent.resolve():
+        return None
     return cand if (cand / store.FILE).is_file() else None
 
 

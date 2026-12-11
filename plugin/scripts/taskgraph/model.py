@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path, PureWindowsPath
 
 STATUSES = ("todo", "doing", "wait-me", "review", "done")
 LANGS = ("ru", "en")
@@ -105,6 +106,13 @@ def _is_id(value) -> bool:
 SUB_HUB_ID = re.compile(r"^[a-z0-9]{1,64}\Z")
 
 
+def is_folder_name(name) -> bool:
+    """A plain folder name: no path, no drive (`C:foo` leaves the directory on Windows)."""
+    return (isinstance(name, str) and name not in ("", ".", "..") and ".." not in name
+            and not any(c in name for c in "/\\:") and Path(name).name == name
+            and PureWindowsPath(name).drive == "")
+
+
 def _sub_problems(iid: str, sub) -> list[str]:
     """The link of an item to a subgraph: {task?, hub?, stage_before?}, at least one of
     task and hub. `task` is a folder name next to this graph's folder, never a path."""
@@ -114,8 +122,7 @@ def _sub_problems(iid: str, sub) -> list[str]:
     task, hub = sub.get("task"), sub.get("hub")
     if "task" not in sub and "hub" not in sub:
         out.append("item '%s': sub needs task or hub" % iid)
-    if "task" in sub and not (isinstance(task, str) and task and ".." not in task
-                              and "/" not in task and "\\" not in task):
+    if "task" in sub and not is_folder_name(task):
         out.append("item '%s': sub.task must be a folder name, not a path" % iid)
     if "hub" in sub and not (isinstance(hub, str) and SUB_HUB_ID.match(hub)):
         out.append("item '%s': sub.hub must be a graph id (a-z, 0-9, up to 64)" % iid)

@@ -27,7 +27,8 @@ usage: fm [--root DIR] TASK COMMAND [ARGS]   (arguments are key=value)
          [detail=TEXT]... [file=PATH]... [link=LABEL|HREF]...
   rm ID
   sub ID TARGET|-         link an item to a subgraph (a task folder next to this one, a hub
-         graph URL or id); its status then follows the subgraph. sub ID -  unlinks
+         graph URL or id); its status then follows the subgraph (no manual status or
+         stage). sub ID -  unlinks
   dep ID (+DEP | -DEPID)... [note=TEXT]      DEP is ID[@STAGE][:part]
   group ID [title=] [estimate=]
   session ID [name= dir= note= queue=a,b,c]
