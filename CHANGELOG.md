@@ -134,6 +134,12 @@ All notable changes to Flagman are listed here. The format follows
 - CI actions and the hub's base images are pinned by digest, with Dependabot proposing
   updates (#71); the hub CI runs `govulncheck` on every change and weekly.
 
+### Fixed
+
+- Hub web forms in browsers that send `Origin: null` (#98): with strict privacy settings
+  Microsoft Edge could not confirm an `fm hub login` code on `/device`. When `Origin` is
+  `null` or missing, the hub now accepts `Sec-Fetch-Site: same-origin`, which pages cannot set.
+
 ## [1.0.0] - 2026-11-17
 
 The first public release. Earlier builds were published as 0.2.0 without tags; this entry

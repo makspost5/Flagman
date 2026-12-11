@@ -725,6 +725,32 @@ func TestSessions(t *testing.T) {
 	if rec := h.do("POST", "/whoami", "", withCookies(s), withHeader("Origin", base)); rec.Code != http.StatusOK {
 		t.Fatalf("POST from the hub: %d", rec.Code)
 	}
+	// a browser that sends Origin "null" or none (strict privacy, #98): Sec-Fetch-Site decides
+	for _, c := range []struct {
+		origin, site string
+		want         int
+	}{
+		{"null", "same-origin", http.StatusOK},
+		{"", "same-origin", http.StatusOK},
+		{"null", "cross-site", http.StatusForbidden},
+		{"null", "same-site", http.StatusForbidden},
+		{"null", "none", http.StatusForbidden},
+		{"null", "", http.StatusForbidden},
+		{"", "cross-site", http.StatusForbidden},
+		// an Origin that is there decides alone, whatever Sec-Fetch-Site says
+		{"https://evil.example", "same-origin", http.StatusForbidden},
+	} {
+		opts := []reqOpt{withCookies(s)}
+		if c.origin != "" {
+			opts = append(opts, withHeader("Origin", c.origin))
+		}
+		if c.site != "" {
+			opts = append(opts, withHeader("Sec-Fetch-Site", c.site))
+		}
+		if rec := h.do("POST", "/whoami", "", opts...); rec.Code != c.want {
+			t.Fatalf("POST with Origin %q and Sec-Fetch-Site %q: %d, want %d", c.origin, c.site, rec.Code, c.want)
+		}
+	}
 	if rec := h.do("POST", "/api/v1/x", "", withCookies(s)); rec.Code != http.StatusForbidden ||
 		!strings.Contains(rec.Body.String(), `"bad_origin"`) {
 		t.Fatalf("API POST without Origin: %d %s", rec.Code, rec.Body)

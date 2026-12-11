@@ -259,9 +259,19 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 
 func safeMethod(m string) bool { return m == http.MethodGet || m == http.MethodHead }
 
+// sameOrigin tells whether a web request came from the hub's own pages. The Origin decides when
+// the browser sends one. Some browsers send "null" or none on a same-origin form under strict
+// privacy settings (#98); then Sec-Fetch-Site must say "same-origin". Browsers set that header
+// themselves and pages cannot, so a form on another site still fails. The same rule as Go's
+// http.CrossOriginProtection.
 func (s *Service) sameOrigin(r *http.Request) bool {
-	o := r.Header.Get("Origin")
-	return s.origin != "" && o != "" && strings.EqualFold(o, s.origin)
+	if s.origin == "" {
+		return false
+	}
+	if o := r.Header.Get("Origin"); o != "" && o != "null" {
+		return strings.EqualFold(o, s.origin)
+	}
+	return r.Header.Get("Sec-Fetch-Site") == "same-origin"
 }
 
 // Identify finds who sent r, as the middleware does. A long response (the live stream) calls

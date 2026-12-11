@@ -159,7 +159,8 @@ People who sign in through OIDC and through the trusted proxy are different peop
 **Sessions.** A browser stays signed in for 12 hours. The session cookie is `HttpOnly`,
 `SameSite=Lax`, and `Secure` with the `__Host-` prefix when the base URL is `https`; the hub
 stores only a hash of its token. Requests that change something from the web must carry the
-hub's own `Origin`. Each sign-in and sign-out is in the [audit](#audit); failed sign-ins are
+hub's own `Origin`; a browser that sends `Origin: null` or none, as some do under strict privacy
+settings, must send `Sec-Fetch-Site: same-origin` instead. Each sign-in and sign-out is in the [audit](#audit); failed sign-ins are
 on stdout only.
 
 **Sign-in of fm.** `fm hub login URL` uses the device flow: `fm` shows a code, the person opens
