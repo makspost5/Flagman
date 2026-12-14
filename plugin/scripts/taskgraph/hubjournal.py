@@ -2,13 +2,14 @@
 the background sync into ~/.flagman/state/<graph id>/inbox.jsonl, and what `fm show` and the
 prompt hook make of it.
 
-- `absorb`: store pulled entries, drop the text of hidden ones, and move an item from
-  `wait-me` to `doing` when a web answer answers its current question (protocol "Answers and
-  wait-me").
+- `absorb`: store pulled entries, drop the text of hidden ones, move an item from `wait-me`
+  to `doing` when a web answer answers its current question (protocol "Answers and
+  wait-me"), and apply web moves of an item's status and stage while the local item is as
+  the mover saw it (protocol "Moves from the web").
 - `show_lines`: entries for `fm show`, other people's text framed as data from its author,
   control characters stripped.
-- `notice`: the one line the prompt hook gives a session about new answers, comments and
-  blockers from others on its items, never their text; `reported-<sid>.json` remembers what
+- `notice`: the one line the prompt hook gives a session about new answers, comments,
+  blockers and moves from others on its items, never their text; `reported-<sid>.json` remembers what
   each session was told.
 
 No network here, and cheap to import: the prompt hook loads it.
@@ -21,10 +22,10 @@ import re
 import time
 from pathlib import Path
 
-from . import hubhome, hubstate, store
+from . import hubhome, hubstate, model, store
 
 INBOX = "inbox.jsonl"
-REPORT_KINDS = ("answer", "comment", "blocker")
+REPORT_KINDS = ("answer", "comment", "blocker", "move")
 FIRST_LOOK = 86400   # a session new to a graph hears about entries received this recently
 SHOW_RECENT = 5      # entries `fm show` lists without item ids
 SHOW_PER_ITEM = 20   # entries `fm show ID` lists per item, the newest
@@ -85,6 +86,22 @@ def inbox_path(graph_id: str) -> Path:
     return hubstate.state_dir(graph_id) / INBOX
 
 
+def _place(raw) -> dict | None:
+    """{"status", "stage"} of a move, as fm keeps it, or None."""
+    if isinstance(raw, dict) and raw.get("status") in model.STATUSES \
+            and _is_int(raw.get("stage")) and -1 <= raw["stage"] < 1000:
+        return {"status": raw["status"], "stage": raw["stage"]}
+    return None
+
+
+def _move(raw) -> dict | None:
+    """The move field of a move entry, or None when it is not one fm can use."""
+    if not isinstance(raw, dict) or not _is_int(raw.get("rev")):
+        return None
+    frm, to = _place(raw.get("from")), _place(raw.get("to"))
+    return {"from": frm, "to": to, "rev": raw["rev"]} if frm and to else None
+
+
 def normalize(raw) -> dict | None:
     """An entry as the hub sent it, reduced to what fm keeps, or None when it has no usable
     `seq`. Unknown kinds stay: fm shows them as plain text."""
@@ -94,7 +111,8 @@ def normalize(raw) -> dict | None:
     kind = raw.get("kind") if isinstance(raw.get("kind"), str) else ""
     body = _cut_bytes(raw["body"], BODY_BYTES) if isinstance(raw.get("body"), str) else None
     item = raw.get("item")
-    hidden = raw.get("hidden") is True or (body is None and kind != "hide")
+    # a hide record has no body, nor has a move without a note
+    hidden = raw.get("hidden") is True or (body is None and kind not in ("hide", "move"))
     return {
         "seq": raw["seq"],
         "item": item if isinstance(item, str) and len(item) <= 64 else None,
@@ -106,6 +124,7 @@ def normalize(raw) -> dict | None:
         "via": raw["via"] if raw.get("via") in ("web", "agent") else None,
         "created_at": raw["created_at"][:40] if isinstance(raw.get("created_at"), str) else None,
         "hidden": hidden,
+        "move": _move(raw.get("move")) if kind == "move" else None,
     }
 
 
@@ -152,8 +171,8 @@ class _NoChange(Exception):
 
 def absorb(graph_id: str, state: dict, raw_entries: list, folder, context: dict,
            me: str | None, now: float | None = None) -> list:
-    """Store entries pulled after state["seq"] and move the items their answers answer.
-    Saves `state` with the new cursor. Returns the ids of the items moved to doing."""
+    """Store entries pulled after state["seq"], move the items their answers answer and apply
+    their moves. Saves `state` with the new cursor. Returns the ids of the items changed."""
     now = time.time() if now is None else now
     entries = [e for e in (normalize(r) for r in raw_entries) if e is not None]
     if not entries:
@@ -171,7 +190,7 @@ def absorb(graph_id: str, state: dict, raw_entries: list, folder, context: dict,
         e["received"] = now
         e["mine"] = bool(me) and e["author"].get("id") == me
         fresh.append(e)
-    moved = _apply_answers(state, fresh, folder, context)
+    moved = _apply(state, fresh, folder, context)
     if hides & {e["seq"] for e in stored if not e.get("hidden")}:
         for e in stored:  # a hidden text must not stay on this machine
             if e["seq"] in hides:
@@ -196,50 +215,133 @@ def answers_current(entry: dict, wait_since: dict) -> bool:
             and not entry.get("hidden") and _is_int(since) and entry["seq"] > since)
 
 
-def _apply_answers(state: dict, fresh: list, folder, context: dict) -> list:
-    """Move each item a fresh web answer answers from wait-me to doing in the local graph,
-    while it is still wait-me with the question the hub's wait_since was received for."""
-    problem = (state.get("problem") or {}).get("code")
-    if problem in hubstate.BLOCKING or folder is None:
-        return []  # the hub holds another version: its wait_since says nothing about ours
+def _web_moves(fresh: list) -> list:
+    """The moves of fresh to apply: from the web, not hidden, and the latest of their item in
+    this pull; the earlier ones are marked superseded."""
+    moves = [e for e in fresh if e["kind"] == "move" and e.get("via") == "web" and e.get("move")
+             and not e.get("hidden") and isinstance(e.get("item"), str)]
+    latest = {e["item"]: e["seq"] for e in moves}  # fresh is in seq order
+    for e in moves:
+        if latest[e["item"]] != e["seq"]:
+            e["move_result"] = "superseded"
+    return [e for e in moves if "move_result" not in e]
+
+
+def _not_applied(entry: dict, item, why: str) -> None:
+    entry.update(move_result="not_applied", move_why=why,
+                 move_now={"status": item.get("status"), "stage": item.get("stage", -1)}
+                 if isinstance(item, dict) else None)
+
+
+def wait_text(graph: dict, author, iid: str) -> str:
+    """The fixed text a move to wait-me puts into the item's wait: who asked, and where to
+    read the question. The question itself never goes into the graph."""
+    who = login(author)
+    if graph.get("lang") == "ru":
+        return "вопрос от @%s на хабе, см. fm show %s" % (who, iid)
+    return "question from @%s on the hub, see fm show %s" % (who, iid)
+
+
+def _stage_name(graph: dict, n) -> str:
+    stages = graph.get("stages") or []
+    return stages[n] if _is_int(n) and 0 <= n < len(stages) else "-"
+
+
+def _apply(state: dict, fresh: list, folder, context: dict) -> list:
+    """Apply what fresh entries ask of the local graph, in seq order and in one change: a web
+    answer moves its item from wait-me to doing while it is still wait-me with the question
+    the hub's wait_since was received for; a web move sets the status and stage it asks for
+    while the local item is exactly its `from`. Otherwise the local graph wins."""
+    if folder is None:
+        return []
+    moves = _web_moves(fresh)
+    if (state.get("problem") or {}).get("code") in hubstate.BLOCKING:
+        # the hub holds another version: neither its wait_since nor a move's `from` says
+        # anything about ours
+        if moves:
+            try:
+                items = {it.get("id"): it for it in store.load(Path(folder)).get("items") or []}
+            except Exception:
+                items = {}
+            for e in moves:
+                _not_applied(e, items.get(e["item"]), "conflict")
+        return []
     wait_since = state.get("wait_since") if isinstance(state.get("wait_since"), dict) else {}
     answers = {}
     for e in fresh:
         if answers_current(e, wait_since):
             answers.setdefault(e["item"], e)
-    if not answers:
+    if not answers and not moves:
         return []
-    from . import hubprep  # only when an answer came: the hook never gets here
-    moved: list = []
+    todo = sorted(list(answers.values()) + moves, key=lambda x: x["seq"])
+    results: dict = {}  # seq -> what happened; kept only when the graph was written
+    changed: list = []
 
     def change(graph: dict) -> str:
-        try:
-            sent = hubprep.prepare(graph, context)
-        except hubprep.PrepareError:
-            raise _NoChange() from None  # cannot tell what the hub would see; stays wait-me
-        waits = {it.get("id"): it.get("wait") or "" for it in sent.get("items") or []}
-        for it in graph.get("items") or []:
-            iid = it.get("id")
-            if iid in answers and it.get("status") == "wait-me" \
-                    and waits.get(iid) == wait_since[iid].get("wait"):
-                it["status"] = "doing"
+        results.clear()
+        changed.clear()
+        waits = None
+        if answers:
+            from . import hubprep  # only when an answer came: the hook never gets here
+            try:
+                sent = hubprep.prepare(graph, context)
+                waits = {it.get("id"): it.get("wait") or "" for it in sent.get("items") or []}
+            except hubprep.PrepareError:
+                pass  # cannot tell what the hub would see: answers move nothing
+        items = {it.get("id"): it for it in graph.get("items") or [] if isinstance(it, dict)}
+        msgs = []
+        for e in todo:
+            iid, it = e["item"], items.get(e["item"])
+            if e["kind"] == "answer":
+                if waits is not None and it is not None and it.get("status") == "wait-me" \
+                        and waits.get(iid) == wait_since[iid].get("wait"):
+                    it["status"] = "doing"
+                    it["wait"] = ""
+                    results[e["seq"]] = ("moved",)
+                    changed.append(iid)
+                    msgs.append("%s doing: answered on the hub by @%s" % (iid, login(e["author"])))
+                continue
+            frm, to = e["move"]["from"], e["move"]["to"]
+            if it is None:
+                results[e["seq"]] = ("not_applied", None, "missing")
+                continue
+            now = {"status": it.get("status"), "stage": it.get("stage", -1)}
+            if now != frm:
+                results[e["seq"]] = ("not_applied", it, "changed")
+                continue
+            if not -1 <= to["stage"] < len(graph.get("stages") or []):
+                results[e["seq"]] = ("not_applied", it, "stage")
+                continue
+            if it.get("status") == "wait-me" and to["status"] != "wait-me":
                 it["wait"] = ""
-                moved.append(iid)
-        if not moved:
+            elif to["status"] == "wait-me" and it.get("status") != "wait-me":
+                it["wait"] = wait_text(graph, e["author"], iid)
+            it["status"], it["stage"] = to["status"], to["stage"]
+            results[e["seq"]] = ("applied",)
+            changed.append(iid)
+            msgs.append("%s %s, stage %s: moved on the hub by @%s"
+                        % (iid, to["status"], _stage_name(graph, to["stage"]), login(e["author"])))
+        if not changed:
             raise _NoChange()
-        return "; ".join("%s doing: answered on the hub by @%s"
-                         % (iid, login(answers[iid]["author"]))
-                         for iid in moved)
+        return "; ".join(msgs)
 
     try:
         store.update(Path(folder), change)
     except _NoChange:
+        pass
+    except Exception:  # a broken local graph: the entries are still stored and reported
         return []
-    except Exception:  # a broken local graph: the entry is still stored and reported
-        return []
-    for iid in moved:
-        answers[iid]["moved"] = True
-    return moved
+    for e in todo:
+        got = results.get(e["seq"])
+        if got is None:
+            continue
+        if got[0] == "moved":
+            e["moved"] = True
+        elif got[0] == "applied":
+            e["move_result"] = "applied"
+        else:
+            _not_applied(e, got[1], got[2])
+    return list(dict.fromkeys(changed))
 
 
 # ---------------------------------------------------------------- fm show
@@ -250,16 +352,65 @@ def _when(entry: dict) -> str:
     return clean_word(at, 40)[:16].replace("T", " ") if isinstance(at, str) else "?"
 
 
-def entry_lines(entry: dict) -> list:
+_WHY = {"changed": "changed locally", "conflict": "the hub holds another version",
+        "missing": "not in the local graph", "stage": "no such stage in the local graph"}
+
+
+def _change_words(frm: dict, to: dict, stages: list) -> str:
+    """'doing → done', 'stage plan → code', or both."""
+    name = lambda n: clean_word(stages[n]) if 0 <= n < len(stages) else "-"  # noqa: E731
+    words = []
+    if frm["status"] != to["status"]:
+        words.append("%s → %s" % (frm["status"], to["status"]))
+    if frm["stage"] != to["stage"]:
+        words.append("stage %s → %s" % (name(frm["stage"]), name(to["stage"])))
+    return ", ".join(words) or "no change"
+
+
+def _move_head(entry: dict, who: str, stages: list) -> str:
+    """The head line of a move: what it asks for, by whom, and what fm did with it."""
+    about = clean_word(entry["item"]) if entry.get("item") else "graph"
+    m = entry.get("move")
+    head = "  #%d %s move %s" % (entry["seq"], _when(entry), about)
+    if m:
+        head += " " + _change_words(m["from"], m["to"], stages)
+    head += ", %s" % who
+    if entry.get("via"):
+        head += " via %s" % entry["via"]
+    result = entry.get("move_result")
+    if result == "applied":
+        head += ", applied"
+    elif result == "superseded":
+        head += ", superseded"
+    elif result == "not_applied":
+        head += ", not applied: %s" % _WHY.get(entry.get("move_why"), "changed locally")
+        now = _place(entry.get("move_now"))
+        if now and m:
+            words = [now["status"]] if now["status"] != m["from"]["status"] else []
+            if now["stage"] != m["from"]["stage"]:
+                n = now["stage"]
+                words.append("stage %s" % (clean_word(stages[n]) if 0 <= n < len(stages) else "-"))
+            if words:
+                head += " (now %s)" % ", ".join(words)
+    return head
+
+
+def entry_lines(entry: dict, stages: list | None = None) -> list:
     """One entry for fm show. Other people's text is framed as data from its author; outside
-    the frame only what the hub sets in a fixed form (the login, not the display name)."""
+    the frame only what the hub sets in a fixed form (the login, not the display name).
+    `stages` names the stages of a move."""
     name = login(entry.get("author"))
     who = "you" if entry.get("mine") else "@" + name
     about = clean_word(entry["item"]) if entry.get("item") else "graph"
-    head = "  #%d %s %s, %s, %s" % (entry["seq"], _when(entry), clean_word(entry.get("kind"), 32),
-                                    about, who)
-    if entry.get("via"):
-        head += " via %s" % entry["via"]
+    if entry.get("kind") == "move":
+        head = _move_head(entry, who, stages or [])
+        if not entry.get("hidden") and not isinstance(entry.get("body"), str):
+            return [head]  # a move without a note
+    else:
+        head = "  #%d %s %s, %s, %s" % (entry["seq"], _when(entry),
+                                        clean_word(entry.get("kind"), 32), about, who)
+        if entry.get("via"):
+            head += " via %s" % entry["via"]
     if entry.get("moved"):
         head += ", moved it to doing"
     if entry.get("hidden") or not isinstance(entry.get("body"), str):
@@ -282,13 +433,20 @@ def show_lines(folder, ids: list | None = None) -> list:
         stored = load_inbox(entry["id"])
     except (hubhome.HomeError, OSError, ValueError):
         return []
+    stages: list = []
+    if any(e.get("kind") == "move" for e in stored):
+        try:
+            got = store.load(Path(folder)).get("stages")
+            stages = got if isinstance(got, list) else []
+        except Exception:
+            pass  # moves then show stage numbers as "-"
     if ids is None:
         shown = [e for e in stored if e.get("kind") != "hide"][-SHOW_RECENT:]
         if not shown:
             return []
         lines = ["journal, the last %d of %d entries:" % (len(shown), len(stored))]
         for e in shown:
-            lines += entry_lines(e)
+            lines += entry_lines(e, stages)
         return lines
     lines = []
     for iid in ids:
@@ -300,7 +458,7 @@ def show_lines(folder, ids: list | None = None) -> list:
         older = len(mine) - len(shown)
         lines.append("%s journal%s:" % (iid, " (%d older not shown)" % older if older else ""))
         for e in shown:
-            lines += entry_lines(e)
+            lines += entry_lines(e, stages)
     return lines
 
 
