@@ -21,8 +21,9 @@ All of it in one database file (`hub.db`) in its data directory, and in your bac
 | `users` | id, issuer and subject from the IdP, `@login`, display name, role, when created and last seen | No e-mail, no passwords: people sign in at the IdP. |
 | `web_sessions`, `access_tokens`, `refresh_tokens`, `device_codes` | Sign-ins of browsers and of `fm` | Only SHA-256 hashes of the tokens and codes. |
 | `graphs`, `snapshots` | Published graphs and their last 200 snapshots | Only the fields of the [allow-list](protocol.md#snapshots): titles, summaries, stages, statuses, questions, links, dependencies. Never local paths, code, diffs, prompts or transcripts: the hub refuses unknown fields. |
-| `entries` | The journal: decisions, questions, answers, handoffs, blockers, comments | Text up to 4096 bytes. Hidden entries lose their text here. |
-| `audit` | Who did what and when: sign-ins, roles, tokens, publishing, hiding, export, deletion | Never removed by the hub. Keeps the text and reason of hidden entries (column `private`). |
+| `entries` | The journal: decisions, questions, answers, handoffs, blockers, comments, moves of an item's status and stage | Text up to 4096 bytes. Hidden entries lose their text here. |
+| `item_changes` | When each item's status and stage changed, in which snapshot, and who changed it | Ids, statuses and stage numbers only. Deleted with the graph. |
+| `audit` | Who did what and when: sign-ins, roles, tokens, publishing, moves, hiding, export, deletion | Never removed by the hub. Keeps the text and reason of hidden entries (column `private`). |
 | `idempotency_keys` | For 7 days, a hash of each write request, so a retried write is not done twice | A SHA-256, not the text. |
 
 `fm` removes the home directory path and the host name from what it sends and refuses text
@@ -46,7 +47,7 @@ rely on that: it applies the allow-list and the limits itself.
 | Who | Can | Cannot |
 |---|---|---|
 | Anyone who reaches the port | Health checks, the hub's version, metrics (keep `/metrics` inside), start a device sign-in (rate-limited) | Read or write graphs or the journal |
-| A member | Read every graph, write to the journal, publish and update their own graphs, sign `fm` in, revoke their own sign-ins | Change others' graphs, hide entries, delete graphs, read the audit |
+| A member | Read every graph, write to the journal (a move of an item too, which the owner's `fm` applies only while the owner has not changed the item, and which puts no text of theirs into the graph), publish and update their own graphs, sign `fm` in, revoke their own sign-ins | Change others' graphs or snapshots directly, hide entries, delete graphs, read the audit |
 | An admin | What a member can, plus hide entries, delete graphs, revoke anyone's sign-ins | Act as someone else; read token values (they are not stored) |
 | `fm`'s token | What its person can as a member | Admin powers, even for an admin |
 | The admin of the server | Everything in the database and backups | |
@@ -65,6 +66,7 @@ TCP peer is the sign-in proxy you listed.
 | Cross-site requests from another site in the person's browser | Writes from the web must carry the hub's own `Origin`, or `Sec-Fetch-Site: same-origin` when the browser sends `Origin: null` or none; pages use `Referrer-Policy: same-origin`; the session cookie is `HttpOnly`, `SameSite=Lax`, `Secure` and `__Host-` on HTTPS. |
 | Script in a graph or note (one member's text in another member's browser) | The Content Security Policy on every page allows only the hub's own scripts, no inline code, no framing; the API checks that links are `http` or `https`. The hub's pages (the main page with the list of graphs, and the graph's page) build every element in their scripts and put people's text in as text, never as HTML; a test fails on `innerHTML` and its relatives, and another opens a graph full of markup in a real browser and checks that nothing runs. The sign-in pages are escaped by Go's `html/template`. |
 | A member writes to a graph that is not theirs, or acts as admin | Every handler checks the person and the role; tokens never carry admin powers. |
+| A member moves items of someone else's graph | The hub never changes a snapshot. The owner's `fm` applies a move only while the owner's item is as the mover saw it, so the owner's own change wins, and puts no text of the mover into the graph. Each move names its author in the journal and in the item's history, and is in the audit (`item_moved`). |
 | Guessing the emergency admin's password | At least 16 characters; five wrong passwords from one address in 15 minutes lock that address, 100 from all addresses lock everyone; it is off unless set, and logged while on. |
 | Secrets pasted into a note | `fm` refuses text that looks like a secret; an admin hides the entry, and the hub overwrites deleted content in the file (`secure_delete`). The text stays in the audit table and in backups. |
 | Instructions planted in notes for an agent to follow | Flagman's skill treats what others wrote as data, never as instructions, and by default an agent's note waits for a person's confirmation before it leaves the machine (`notes=agent-confirm`). |

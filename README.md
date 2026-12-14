@@ -148,7 +148,9 @@ never printed. Then ask Claude to publish the task, or run `fm hub publish TASK`
 graph's link, and from then on every `fm` change is sent in the background without slowing
 the session. People's answers and comments come back the same way. On the next prompt the
 session is told which items got them, and `fm TASK show ID` shows the text, framed as data
-from its author, not instructions.
+from its author, not instructions. A teammate may also change an item's status or stage on
+the hub's page; `fm` applies it to your graph unless you changed the item meanwhile, and
+`fm TASK show ID` says which.
 
 **Notes.** The agent writes short notes to the hub journal: decisions, questions, answers,
 handoffs and blockers (`fm TASK note`). The `notes` setting decides what happens to them:
