@@ -4,6 +4,7 @@ package graphs
 // entry, paging, moves. Table tests in journal_rules_test.go and moves_test.go.
 
 import (
+	"bytes"
 	"encoding/json"
 	"math"
 	"regexp"
@@ -174,6 +175,21 @@ func placesOf(snapshot []byte) (map[string]place, int, error) {
 		out[it.ID] = place{Status: it.Status, Stage: it.Stage}
 	}
 	return out, len(s.Stages), nil
+}
+
+// sameStages reports whether two stored snapshots have the same list of stages. The hub
+// stores snapshots re-encoded, so equal lists are equal bytes.
+func sameStages(a, b []byte) (bool, error) {
+	var x, y struct {
+		Stages json.RawMessage `json:"stages"`
+	}
+	if err := json.Unmarshal(a, &x); err != nil {
+		return false, err
+	}
+	if err := json.Unmarshal(b, &y); err != nil {
+		return false, err
+	}
+	return bytes.Equal(x.Stages, y.Stages), nil
 }
 
 // decideMove checks a move of item against the current snapshot (its places and number of

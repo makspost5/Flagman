@@ -50,9 +50,28 @@ func itemChanges(old, cur map[string]place) []diff {
 	return out
 }
 
-// movedBy reports whether d, stored as snapshot rev, is what move m asked for.
-func movedBy(m moveInfo, d diff, rev int64) bool {
-	return d.from != nil && d.to != nil && *d.from == m.From && *d.to == m.To && m.Rev < rev
+// moveOpen reports whether move m can still be taken by a change: no change took it, and
+// its item has not changed on the hub since the snapshot it was checked against
+// (lastChange is the rev of the item's newest change, 0 when it has none).
+func moveOpen(m moveInfo, taken bool, lastChange int64) bool {
+	return !taken && lastChange <= m.Rev
+}
+
+// movedBy reports whether d, stored as snapshot rev, is what open move m asked for;
+// lastChange is the rev of the item's newest change before this one.
+func movedBy(m moveInfo, d diff, rev, lastChange int64) bool {
+	return d.from != nil && d.to != nil && *d.from == m.From && *d.to == m.To && m.Rev < rev &&
+		moveOpen(m, false, lastChange)
+}
+
+// staleMoveOK reports whether a move based on an older snapshot (then) may still be taken
+// against the current one (now): the stages are the same (sameStages), so a stage number
+// names the stage it named then, and the item is in both, as it was, and has not changed on
+// the hub since (changedSince). Then its from is what the person saw.
+func staleMoveOK(then, now map[string]place, item string, sameStages, changedSince bool) bool {
+	a, inThen := then[item]
+	b, inNow := now[item]
+	return sameStages && inThen && inNow && a == b && !changedSince
 }
 
 // historyLimit reads limit of GET history; given says whether it was in the query.

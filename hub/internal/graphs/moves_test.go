@@ -140,10 +140,14 @@ func TestMoveEntry(t *testing.T) {
 	if *e.Move != (moveInfo{From: place{"review", 1}, To: place{"wait-me", 1}, Rev: 2}) || orEmpty(e.Body) != "Which policy?" || e.Via != "web" {
 		t.Fatalf("move on rev 2: %+v %+v", e, e.Move)
 	}
-	// a move based on the old snapshot is refused with the current rev
-	rec := h.move(g.ID, map[string]any{"item": "A2", "stage": 0, "base_rev": 1}, web("maria"))
+	// a move based on an older snapshot is refused with the current rev when its item changed
+	// since; one whose item did not change is taken, with from and rev of now
+	rec := h.move(g.ID, map[string]any{"item": "A1", "stage": 2, "base_rev": 1}, web("maria"))
 	if er := errOf(t, rec); rec.Code != http.StatusConflict || er.Error.Code != "rev_conflict" || er.Error.Details["rev"] != float64(2) {
 		t.Fatalf("old base_rev: %d %s", rec.Code, rec.Body)
+	}
+	if e := h.moved(g.ID, map[string]any{"item": "A2", "stage": 0, "base_rev": 1}, web("maria")); *e.Move != (moveInfo{From: place{"todo", -1}, To: place{"todo", 0}, Rev: 2}) {
+		t.Fatalf("old base_rev, item unchanged: %+v", e.Move)
 	}
 	// ... before the item is checked
 	rec = h.move(g.ID, map[string]any{"item": "Z9", "stage": 0, "base_rev": 1}, web("maria"))
@@ -173,8 +177,8 @@ func TestMoveEntry(t *testing.T) {
 	}
 	var n int
 	_ = h.st.DB.QueryRow("SELECT count(*) FROM audit WHERE event = 'item_moved' AND graph_id = ?", g.ID).Scan(&n)
-	if n != 3 {
-		t.Fatalf("%d item_moved records, want 3", n)
+	if n != 4 {
+		t.Fatalf("%d item_moved records, want 4", n)
 	}
 }
 
@@ -228,6 +232,56 @@ func TestItemChangeRules(t *testing.T) {
 	p, stages, err := placesOf([]byte(movesSnapshot))
 	if err != nil || len(p) != 2 || p["A2"] != (place{"todo", -1}) || stages != 3 {
 		t.Fatalf("places %v %d %v", p, stages, err)
+	}
+	then := map[string]place{"A1": {"doing", 0}, "A2": {"todo", -1}}
+	now := map[string]place{"A1": {"done", 0}, "A2": {"todo", -1}, "A4": {"todo", -1}}
+	for _, c := range []struct {
+		item          string
+		same, changed bool
+		want          bool
+	}{
+		{"A2", true, false, true}, {"A2", false, false, false}, {"A2", true, true, false}, {"A1", true, false, false},
+		{"A4", true, false, false}, {"A9", true, false, false},
+	} {
+		if got := staleMoveOK(then, now, c.item, c.same, c.changed); got != c.want {
+			t.Errorf("stale move of %s, same stages %v, changed %v: %v", c.item, c.same, c.changed, got)
+		}
+	}
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{
+		{`{"stages":["plan","code"]}`, `{"stages":["plan","code"]}`, true},
+		{`{"stages":["plan","code"]}`, `{"stages":["spec","plan","code"]}`, false},
+		{`{"stages":["plan","code"]}`, `{"stages":["plan","build"]}`, false},
+		{`{}`, `{}`, true},
+		{`{}`, `{"stages":[]}`, false},
+	} {
+		if got, err := sameStages([]byte(c.a), []byte(c.b)); err != nil || got != c.want {
+			t.Errorf("sameStages %s %s: %v %v", c.a, c.b, got, err)
+		}
+	}
+	m := moveInfo{From: place{"doing", 0}, To: place{"done", 0}, Rev: 3}
+	asked := diff{item: "A1", from: &place{"doing", 0}, to: &place{"done", 0}}
+	for _, c := range []struct {
+		name      string
+		d         diff
+		rev, last int64
+		want      bool
+	}{
+		{"asked for", asked, 4, 0, true},
+		{"asked for, item changed before the move", asked, 4, 3, true},
+		{"item changed on the hub since", asked, 6, 5, false},
+		{"another change", diff{item: "A1", from: &place{"doing", 0}, to: &place{"review", 0}}, 4, 0, false},
+		{"item went", diff{item: "A1", from: &place{"doing", 0}}, 4, 0, false},
+		{"same snapshot", asked, 3, 0, false},
+	} {
+		if got := movedBy(m, c.d, c.rev, c.last); got != c.want {
+			t.Errorf("movedBy, %s: %v", c.name, got)
+		}
+	}
+	if !moveOpen(m, false, 3) || moveOpen(m, true, 0) || moveOpen(m, false, 4) {
+		t.Error("moveOpen")
 	}
 	if n, ok := historyLimit("", false); n != 50 || !ok {
 		t.Fatalf("default limit %d", n)
@@ -302,7 +356,9 @@ func TestItemHistory(t *testing.T) {
 	// a move counts once; a hidden one, and one that does not match, not at all
 	review := h.moved(g.ID, map[string]any{"item": "A2", "status": "review", "base_rev": 3}, web("maria"))
 	hidden := h.moved(g.ID, map[string]any{"item": "A1", "status": "todo", "base_rev": 3}, web("maria"))
-	h.call("POST", fmt.Sprintf("/api/v1/graphs/%s/entries/%d/hide", g.ID, hidden.Seq), "{}", web("maria"))
+	if rec := h.call("POST", fmt.Sprintf("/api/v1/graphs/%s/entries/%d/hide", g.ID, hidden.Seq), "{}", web("maria")); rec.Code != http.StatusOK {
+		t.Fatalf("hide: %d %s", rec.Code, rec.Body)
+	}
 	h.put(g.ID, 3, withItems(`{"id":"A1","title":"First","stage":0,"status":"todo"},{"id":"A2","title":"Second","stage":0,"status":"review"}`), ivan)
 	h.put(g.ID, 4, withItems(`{"id":"A1","title":"First","stage":0,"status":"todo"},{"id":"A2","title":"Second","stage":0,"status":"doing"}`), ivan)
 	h.put(g.ID, 5, withItems(`{"id":"A1","title":"First","stage":0,"status":"todo"},{"id":"A2","title":"Second","stage":0,"status":"review"}`), ivan)
@@ -340,6 +396,231 @@ func TestItemHistory(t *testing.T) {
 	_ = h.st.DB.QueryRow("SELECT count(*) FROM item_changes WHERE graph_id = ?", g.ID).Scan(&n)
 	if n != 0 {
 		t.Fatalf("%d changes after delete", n)
+	}
+}
+
+// A move based on an older snapshot is taken only while the hub keeps that snapshot and
+// the item is as it was then, with no change since.
+func TestStaleMoves(t *testing.T) {
+	h := newHub(t)
+	ivan := h.person("ivan")
+	h.person("maria")
+	g := h.publish(ivan, movesSnapshot)
+	h.put(g.ID, 1, withItems(`{"id":"A1","title":"First","stage":1,"status":"review"},{"id":"A2","title":"Second","stage":-1,"status":"todo"}`), ivan)
+	refused := func(name string, req map[string]any, rev float64) {
+		t.Helper()
+		rec := h.move(g.ID, req, web("maria"))
+		if er := errOf(t, rec); rec.Code != http.StatusConflict || er.Error.Code != "rev_conflict" || er.Error.Details["rev"] != rev {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	if e := h.moved(g.ID, map[string]any{"item": "A2", "status": "doing", "base_rev": 1}, web("maria")); e.Move.Rev != 2 || e.Move.From != (place{"todo", -1}) {
+		t.Fatalf("A2 unchanged since rev 1: %+v", e.Move)
+	}
+	refused("A1 changed since", map[string]any{"item": "A1", "status": "done", "base_rev": 1}, 2)
+	refused("a rev from the future", map[string]any{"item": "A2", "status": "done", "base_rev": 3}, 2)
+	refused("an item the old snapshot lacks", map[string]any{"item": "Z9", "status": "done", "base_rev": 1}, 2)
+	// back where it was: as it was then, but it changed since
+	h.put(g.ID, 2, movesSnapshot, ivan)
+	refused("A1 changed and back", map[string]any{"item": "A1", "status": "done", "base_rev": 1}, 3)
+	if e := h.moved(g.ID, map[string]any{"item": "A2", "status": "done", "base_rev": 2}, web("maria")); e.Move.Rev != 3 {
+		t.Fatalf("A2 unchanged since rev 2: %+v", e.Move)
+	}
+	// a snapshot the hub no longer keeps
+	if _, err := h.st.DB.Exec("DELETE FROM snapshots WHERE graph_id = ? AND rev = 1", g.ID); err != nil {
+		t.Fatal(err)
+	}
+	refused("pruned snapshot", map[string]any{"item": "A2", "status": "review", "base_rev": 1}, 3)
+	refused("base_rev 0", map[string]any{"item": "A2", "status": "review", "base_rev": 0}, 3)
+
+	// a stage added at the front: stage 0 of the old snapshot is stage 1 now, so a move based
+	// on it is refused though A2 is where it was, a status alone too
+	h.put(g.ID, 3, `{"version":1,"lang":"en","stages":["idea","plan","code","done"],"items":[`+
+		`{"id":"A1","title":"First","stage":1,"status":"doing"},{"id":"A2","title":"Second","stage":1,"status":"todo"}]}`, ivan)
+	h.put(g.ID, 4, `{"version":1,"lang":"en","stages":["idea","plan","code","done"],"items":[`+
+		`{"id":"A1","title":"First","stage":1,"status":"review"},{"id":"A2","title":"Second","stage":1,"status":"todo"}]}`, ivan)
+	h.put(g.ID, 5, `{"version":1,"lang":"en","stages":["idea","plan","code","done"],"items":[`+
+		`{"id":"A1","title":"First","stage":1,"status":"review"},{"id":"A2","title":"Second","stage":1,"status":"todo"}],"history":[]}`, ivan)
+	refused("stages renamed since", map[string]any{"item": "A2", "status": "doing", "base_rev": 3}, 6)
+	if e := h.moved(g.ID, map[string]any{"item": "A2", "stage": 2, "base_rev": 4}, web("maria")); e.Move.Rev != 6 || e.Move.To.Stage != 2 {
+		t.Fatalf("same stages since rev 4: %+v", e.Move)
+	}
+}
+
+// The moves of a graph are found by the index entries_moves, and GET snapshot stays quick
+// with thousands of entries.
+func TestMovesUseTheIndex(t *testing.T) {
+	h := newHub(t)
+	ivan := h.person("ivan")
+	h.person("maria")
+	g := h.publish(ivan, movesSnapshot)
+	for name, q := range map[string]struct {
+		query string
+		args  []any
+	}{
+		"moveStates": {moveStatesQuery, []any{g.ID}},
+		"openMoves":  {openMovesQuery, []any{g.ID, "A1", 0}},
+	} {
+		rows, err := h.st.DB.Query("EXPLAIN QUERY PLAN "+q.query, q.args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var plan []string
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+				t.Fatal(err)
+			}
+			plan = append(plan, detail)
+		}
+		rows.Close()
+		text := strings.Join(plan, "\n")
+		if !strings.Contains(text, "entries_moves") || strings.Contains(text, "SCAN e\n") || strings.HasSuffix(text, "SCAN e") {
+			t.Errorf("%s does not use entries_moves:\n%s", name, text)
+		}
+	}
+
+	// 6000 entries: comments, and moves of 50 items
+	tx, err := h.st.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var uid string
+	if err := tx.QueryRow("SELECT id FROM users WHERE login = 'maria'").Scan(&uid); err != nil {
+		t.Fatal(err)
+	}
+	for seq := 1; seq <= 6000; seq++ {
+		kind, item, move := "comment", any(nil), any(nil)
+		if seq%2 == 0 {
+			kind, item = "move", fmt.Sprintf("B%d", seq%100)
+			move = `{"from":{"status":"todo","stage":-1},"to":{"status":"done","stage":-1},"rev":1}`
+		}
+		_, err := tx.Exec(`INSERT INTO entries (graph_id, seq, item, kind, body, author_id, via, created_at, move)
+			VALUES (?, ?, ?, ?, 'x', ?, 'web', '2026-12-08T10:00:00.000Z', ?)`, g.ID, seq, item, kind, uid, move)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := tx.Exec("UPDATE graphs SET last_seq = 6000 WHERE id = ?", g.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	var s snapshotAnswer
+	mustJSON(t, h.call("GET", "/api/v1/graphs/"+g.ID+"/snapshot", "", web("maria")), &s)
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("GET snapshot took %v", took)
+	}
+	if len(s.Moves) != 50 || s.Moves["B2"].Seq != 5902 || !s.Moves["B2"].Open {
+		t.Fatalf("moves: %d, B2 %+v", len(s.Moves), s.Moves["B2"])
+	}
+}
+
+// A graph published before the hub kept the history of items: its changes are recorded only
+// from its rev at the migration (history_from), so an older base_rev is refused, even when
+// the item looks unchanged: it may have changed and come back with nothing recorded.
+func TestStaleMovesBeforeHistory(t *testing.T) {
+	h := newHub(t)
+	ivan := h.person("ivan")
+	h.person("maria")
+	g := h.publish(ivan, movesSnapshot)
+	h.put(g.ID, 1, withItems(`{"id":"A1","title":"First","stage":0,"status":"doing"},{"id":"A2","title":"Second","stage":0,"status":"doing"}`), ivan)
+	h.put(g.ID, 2, movesSnapshot, ivan)
+	// as if the migration found the graph at rev 3, with nothing recorded before
+	if _, err := h.st.DB.Exec("UPDATE graphs SET history_from = 3 WHERE id = ?", g.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.DB.Exec("DELETE FROM item_changes WHERE graph_id = ?", g.ID); err != nil {
+		t.Fatal(err)
+	}
+	h.put(g.ID, 3, withItems(`{"id":"A1","title":"First","stage":0,"status":"doing"},{"id":"A2","title":"Second","stage":-1,"status":"todo"},`+
+		`{"id":"A3","title":"Third","stage":-1,"status":"todo"}`), ivan)
+	for _, c := range []struct {
+		item string
+		base int64
+	}{{"A2", 1}, {"A1", 2}} {
+		rec := h.move(g.ID, map[string]any{"item": c.item, "status": "done", "base_rev": c.base}, web("maria"))
+		if er := errOf(t, rec); rec.Code != http.StatusConflict || er.Error.Code != "rev_conflict" || er.Error.Details["rev"] != float64(4) {
+			t.Errorf("%s on base_rev %d, before the history: %d %s", c.item, c.base, rec.Code, rec.Body)
+		}
+	}
+	if e := h.moved(g.ID, map[string]any{"item": "A1", "status": "done", "base_rev": 3}, web("maria")); e.Move.Rev != 4 {
+		t.Fatalf("base_rev 3, where the history starts: %+v", e.Move)
+	}
+	// a graph published after the migration has its history from its first rev
+	g2 := h.publish(ivan, movesSnapshot)
+	var from int64
+	if err := h.st.DB.QueryRow("SELECT history_from FROM graphs WHERE id = ?", g2.ID).Scan(&from); err != nil || from != 1 {
+		t.Fatalf("history_from of a new graph: %d %v", from, err)
+	}
+}
+
+// Who a change is credited to, and where the newest move of each item stands in GET snapshot.
+func TestMoveCredit(t *testing.T) {
+	h := newHub(t)
+	ivan := h.person("ivan")
+	h.person("maria")
+	h.person("bob")
+	g := h.publish(ivan, movesSnapshot)
+	states := func() map[string]moveState {
+		t.Helper()
+		var s snapshotAnswer
+		mustJSON(t, h.call("GET", "/api/v1/graphs/"+g.ID+"/snapshot", "", web("maria")), &s)
+		if s.Moves == nil {
+			t.Fatal("moves is null")
+		}
+		return s.Moves
+	}
+	if len(states()) != 0 {
+		t.Fatal("moves before any move")
+	}
+	if !strings.Contains(h.call("GET", "/api/v1/graphs/"+g.ID+"/snapshot", "", web("maria")).Body.String(), `"moves":{}`) {
+		t.Fatal("no moves is not {}")
+	}
+
+	// an old move is not credited for a change made after its item changed on the hub
+	old := h.moved(g.ID, map[string]any{"item": "A1", "status": "done", "base_rev": 1}, web("maria"))
+	if st := states()["A1"]; st != (moveState{Seq: old.Seq, Open: true}) {
+		t.Fatalf("open move %+v", st)
+	}
+	h.put(g.ID, 1, withItems(`{"id":"A1","title":"First","stage":0,"status":"review"},{"id":"A2","title":"Second","stage":-1,"status":"todo"}`), ivan)
+	if st := states()["A1"]; st.Open || st.TakenRev != nil {
+		t.Fatalf("move after its item changed %+v", st)
+	}
+	h.put(g.ID, 2, movesSnapshot, ivan)
+	h.put(g.ID, 3, withItems(`{"id":"A1","title":"First","stage":0,"status":"done"},{"id":"A2","title":"Second","stage":-1,"status":"todo"}`), ivan)
+	if got := describeAll(h.history(g.ID, "A1", "?limit=1", web("maria"))); got != "4 doing/0>done/0 ivan #-" {
+		t.Errorf("A1 done weeks later: %q", got)
+	}
+
+	// two requests before the owner's sync: the change goes to the one that asked for it
+	asked := h.moved(g.ID, map[string]any{"item": "A2", "status": "done", "base_rev": 4}, web("maria"))
+	other := h.moved(g.ID, map[string]any{"item": "A2", "status": "review", "base_rev": 4}, web("bob"))
+	h.put(g.ID, 4, withItems(`{"id":"A1","title":"First","stage":0,"status":"done"},{"id":"A2","title":"Second","stage":-1,"status":"done"}`), ivan)
+	if got := describeAll(h.history(g.ID, "A2", "?limit=1", web("maria"))); got != fmt.Sprintf("5 todo/-1>done/-1 maria #%d", asked.Seq) {
+		t.Errorf("A2 with two moves: %q", got)
+	}
+	if st := states()["A2"]; st != (moveState{Seq: other.Seq}) {
+		t.Errorf("bob's move after maria's was taken: %+v", st)
+	}
+
+	// a taken move stays taken when the owner puts the item back where it was
+	back := h.moved(g.ID, map[string]any{"item": "A2", "status": "todo", "base_rev": 5}, web("bob"))
+	h.put(g.ID, 5, withItems(`{"id":"A1","title":"First","stage":0,"status":"done"},{"id":"A2","title":"Second","stage":-1,"status":"todo"}`), ivan)
+	h.put(g.ID, 6, withItems(`{"id":"A1","title":"First","stage":0,"status":"done"},{"id":"A2","title":"Second","stage":-1,"status":"done"}`), ivan)
+	taken := int64(6)
+	if st := states()["A2"]; st.Seq != back.Seq || st.Open || st.TakenRev == nil || *st.TakenRev != taken {
+		t.Errorf("taken move after the item went back: %+v", st)
+	}
+	// hidden moves do not count
+	if rec := h.call("POST", fmt.Sprintf("/api/v1/graphs/%s/entries/%d/hide", g.ID, back.Seq), "{}", web("bob")); rec.Code != http.StatusOK {
+		t.Fatalf("hide: %d %s", rec.Code, rec.Body)
+	}
+	if st := states()["A2"]; st.Seq != other.Seq {
+		t.Errorf("newest move after hiding: %+v", st)
 	}
 }
 

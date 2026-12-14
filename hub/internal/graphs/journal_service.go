@@ -70,15 +70,16 @@ func (s *Service) addEntry(ctx context.Context, who auth.Identity, id string, re
 		}
 		var move *moveInfo
 		if req.kind == kindMove {
-			if *req.baseRev != cur.meta.Rev { // before the item: the person saw another graph
-				return &RevConflict{Rev: cur.meta.Rev, BaseRev: *req.baseRev}
-			}
 			snap, err := snapshotBody(ctx, tx, id, cur.meta.Rev)
 			if err != nil {
 				return err
 			}
 			places, stages, err := placesOf([]byte(snap))
 			if err != nil {
+				return err
+			}
+			// before the item: the person saw another graph, and the item may differ in it
+			if err := checkBaseRev(ctx, tx, id, *req.item, *req.baseRev, cur.meta.Rev, []byte(snap), places); err != nil {
 				return err
 			}
 			from, to, p := decideMove(places, stages, *req.item, req.status, req.stage)
@@ -142,6 +143,50 @@ func (s *Service) addEntry(ctx context.Context, who auth.Identity, id string, re
 		s.streams.notify(id) // a repeat wakes the streams for nothing, and they send nothing
 	}
 	return out, err
+}
+
+// checkBaseRev returns a RevConflict unless a move of item based on snapshot baseRev may be
+// taken against the current one, rev, whose items are at places: baseRev is rev, or an older
+// snapshot the hub still keeps, from which the history of the graph is complete, with the
+// same stages, in which the item is as it is now and has not changed since.
+func checkBaseRev(ctx context.Context, tx *sql.Tx, id, item string, baseRev, rev int64, cur []byte, places map[string]place) error {
+	conflict := &RevConflict{Rev: rev, BaseRev: baseRev}
+	if baseRev == rev {
+		return nil
+	}
+	if baseRev > rev {
+		return conflict
+	}
+	from, err := historyFrom(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if baseRev < from { // the item may have changed with no change recorded
+		return conflict
+	}
+	old, err := snapshotBody(ctx, tx, id, baseRev)
+	if errors.Is(err, ErrNotFound) { // pruned, or never there
+		return conflict
+	}
+	if err != nil {
+		return err
+	}
+	then, _, err := placesOf([]byte(old))
+	if err != nil {
+		return err
+	}
+	same, err := sameStages([]byte(old), cur)
+	if err != nil {
+		return err
+	}
+	last, err := lastChangeRev(ctx, tx, id, item)
+	if err != nil {
+		return err
+	}
+	if !staleMoveOK(then, places, item, same, last > baseRev) {
+		return conflict
+	}
+	return nil
 }
 
 // replayed returns the answer kept for an Idempotency-Key (none when key.key is empty), and
@@ -279,10 +324,14 @@ func (s *Service) export(ctx context.Context, who auth.Identity, id, base string
 		if err != nil {
 			return err
 		}
+		moves, err := moveStates(ctx, tx, id)
+		if err != nil {
+			return err
+		}
 		g.meta.URL = base + "/g/" + id
 		out = exportDoc{Format: "flagman-hub-export", Version: 1, Graph: g.meta, Entries: list, Changes: changes,
 			Snapshot: snapshotAnswer{Rev: g.meta.Rev, UpdatedAt: g.meta.UpdatedAt, WaitSince: waitSince(g.waits),
-				Snapshot: json.RawMessage(snap)}}
+				Moves: moves, Snapshot: json.RawMessage(snap)}}
 		return s.audit.Add(ctx, tx, record)
 	})
 	if err == nil {

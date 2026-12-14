@@ -395,11 +395,20 @@ func TestGraphPageInBrowser(t *testing.T) {
 		return
 	}
 
-	// Ivan starts "constructor" in his graph; then Maria opens its card and moves it to done,
-	// with a note full of markup.
+	// Maria asks to start "__proto__"; Ivan's fm applies it, with "constructor" started in his
+	// graph (rev 2), and later Ivan puts "__proto__" back (rev 3): that move is over, not waiting.
+	// Then Maria opens the card of "constructor" and moves it to done, with a note full of markup.
+	if code, out := as("maria", "POST", entries, map[string]any{"kind": "move", "item": "__proto__", "status": "doing", "base_rev": 1}); code != http.StatusCreated {
+		t.Fatalf("move: %d %s", code, out)
+	}
 	items := snapshot["items"].([]any)
 	items[2].(map[string]any)["status"], items[2].(map[string]any)["stage"] = "doing", 0
+	items[3].(map[string]any)["status"] = "doing"
 	if code, out := as("ivan", "PUT", "/api/v1/graphs/"+g.ID+"/snapshot", map[string]any{"base_rev": 1, "snapshot": snapshot}); code != http.StatusOK {
+		t.Fatalf("put: %d %s", code, out)
+	}
+	items[3].(map[string]any)["status"] = "todo"
+	if code, out := as("ivan", "PUT", "/api/v1/graphs/"+g.ID+"/snapshot", map[string]any{"base_rev": 2, "snapshot": snapshot}); code != http.StatusOK {
 		t.Fatalf("put: %d %s", code, out)
 	}
 	mu.Lock()
@@ -413,16 +422,16 @@ func TestGraphPageInBrowser(t *testing.T) {
 	if len(got) > 0 {
 		t.Errorf("markup from the move's note ran in the page: /xss-hit?%s", strings.Join(got, ", /xss-hit?"))
 	}
-	if len(sent) != 1 || !strings.Contains(sent[0], `"status":"done"`) || !strings.Contains(sent[0], `"base_rev":2`) ||
+	if len(sent) != 1 || !strings.Contains(sent[0], `"status":"done"`) || !strings.Contains(sent[0], `"base_rev":3`) ||
 		strings.Contains(sent[0], `"stage"`) {
 		t.Errorf("the moves the page sent: %q", sent)
 	}
 	_, out = as("maria", "GET", entries+"?since=5", nil)
-	if !strings.Contains(string(out), `"move":{"from":{"status":"doing","stage":0},"to":{"status":"done","stage":0},"rev":2}`) {
+	if !strings.Contains(string(out), `"move":{"from":{"status":"doing","stage":0},"to":{"status":"done","stage":0},"rev":3}`) {
 		t.Errorf("the hub has no move from the card: %s", out)
 	}
 	for _, want := range []string{
-		`data-rev="2"`,
+		`data-rev="3"`,
 		"Waiting for the owner's fm: → done, stage plan",              // the move on top of the history
 		"not started, stage none yet → in progress, stage plan",       // Ivan's change, in the history
 		"@ivan (ivan), the owner, in their graph",                     // ... by the owner
@@ -437,6 +446,13 @@ func TestGraphPageInBrowser(t *testing.T) {
 	if !regexp.MustCompile(`<g class="node st-doing[^"]*\bpending\b[^"]*" data-id="constructor"`).MatchString(html) {
 		t.Error("node constructor is not marked as waiting for the owner's fm")
 	}
+	// the move of "__proto__" was taken, though the item is back where it was
+	if n := strings.Count(html, `<span class="pending"`); n != 1 {
+		t.Errorf("%d items marked as waiting in the list, want 1", n)
+	}
+	if regexp.MustCompile(`<g class="node [^"]*\bpending\b[^"]*" data-id="__proto__"`).MatchString(html) {
+		t.Error("node __proto__ is marked as waiting, though its move was taken")
+	}
 	if regexp.MustCompile(`<(?:img|script)[^>]*xss-hit`).MatchString(html) {
 		t.Error("markup from the move's note became elements")
 	}
@@ -445,14 +461,14 @@ func TestGraphPageInBrowser(t *testing.T) {
 	}
 }
 
-// driveJS acts as the person in the card of the item on screen, once the page shows rev 2:
+// driveJS acts as the person in the card of the item on screen, once the page shows rev 3:
 // picks done, writes a note with markup in it, and presses Move. It is served by the test's
 // proxy, so the page's CSP lets it run as a script of the same origin.
 var driveJS = `(function () {
   "use strict";
   function step() {
     var status = document.querySelector('[data-move="status"]');
-    if (!status || document.body.dataset.rev !== "2") { setTimeout(step, 50); return; }
+    if (!status || document.body.dataset.rev !== "3") { setTimeout(step, 50); return; }
     status.value = "done";
     status.dispatchEvent(new Event("change"));
     var note = document.querySelector('[data-move="note"]');

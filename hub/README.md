@@ -221,6 +221,11 @@ binary and applied at start. A hub refuses to start on a database written by a n
 run the newer version or restore a backup made for this one. `flagman-hub backup` makes
 backups while the hub runs; `flagman-hub restore` puts one back ([Restore](../docs/hub/operations.md#restore)).
 
+Upgrading to schema 6 (moves from the web): the hub starts the history of items of each
+graph already there at the `rev` the graph has at the upgrade, and nothing before it is
+recorded. A move from the web based on an older snapshot of such a graph gets `409
+rev_conflict`, and the page reads the graph again ([protocol](../docs/hub/protocol.md#get-apiv1graphsiditemsitemhistory)).
+
 On Linux and macOS the database files are readable by the hub's user only: the hub creates
 them with mode 0600, runs with umask 077, and sets files left by a restore or an older version
 to 0600 when they have group or other bits or lack owner read and write. If it cannot change

@@ -5,6 +5,11 @@
 -- NULL in every other kind. Hiding a move drops its body and keeps this.
 ALTER TABLE entries ADD COLUMN move TEXT;
 
+-- The moves of each item, newest last: GET snapshot reads where each item's newest move
+-- stands, and each stored snapshot looks for the move a change was asked by. Queries must
+-- spell kind = 'move' as a literal for SQLite to use this partial index.
+CREATE INDEX entries_moves ON entries (graph_id, item, seq) WHERE kind = 'move';
+
 -- When the status or stage of an item changed: one row for each item that differs between a
 -- snapshot the hub stored with PUT and the one before it. from_* are NULL for an item that
 -- appeared, to_* for one that went. by_id is the author of the move the change matched
@@ -24,3 +29,10 @@ CREATE TABLE item_changes (
 ) STRICT;
 
 CREATE INDEX item_changes_move ON item_changes (graph_id, move_seq) WHERE move_seq IS NOT NULL;
+
+-- The rev from which the history of the graph's items is complete: a graph published before
+-- this migration has changes only after its rev of the moment; one published later has all of
+-- them, from its first rev. A move based on a snapshot older than this is refused, as the hub
+-- cannot tell whether its item changed since.
+ALTER TABLE graphs ADD COLUMN history_from INTEGER NOT NULL DEFAULT 1;
+UPDATE graphs SET history_from = rev;

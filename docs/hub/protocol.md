@@ -111,7 +111,7 @@ Every error response, except `304` and the stream, has this body:
 | 403 | `bad_origin` | A web request that changes something, without `Origin` or from another origin. | |
 | 404 | `not_found` | No such graph, entry or endpoint, or the graph was deleted. | |
 | 405 | `method_not_allowed` | | |
-| 409 | `rev_conflict` | The snapshot or a move was based on another revision. | `{"rev": N}`, the current one |
+| 409 | `rev_conflict` | The snapshot, or a move whose item changed since, was based on another revision. | `{"rev": N}`, the current one |
 | 409 | `idempotency_key_reused` | The same `Idempotency-Key` came with a different request. | |
 | 413 | `too_large` | The body is over the size limit. | `{"max": N}` bytes |
 | 415 | `unsupported_media_type` | A body that is not `application/json`. | |
@@ -489,6 +489,7 @@ without saying why.
   "rev": 7,
   "updated_at": "2026-12-08T10:15:02.418Z",
   "wait_since": {"A3": 41},
+  "moves": {"A3": {"seq": 57, "open": true, "taken_rev": null}},
   "snapshot": {"version": 1, "lang": "en", "task": {...}, "stages": [...], "items": [...]}
 }
 ```
@@ -504,7 +505,8 @@ Two snapshots are **equal by content** when, after removing every field whose va
 `null`, they are equal as JSON values: objects regardless of key order, lists in order,
 numbers by value. The hub uses the same rule for `PUT`.
 
-`wait_since` is described in [Answers and wait-me](#answers-and-wait-me).
+`wait_since` is described in [Answers and wait-me](#answers-and-wait-me), `moves` in
+[Moves from the web](#where-a-move-stands).
 
 ### `PUT /api/v1/graphs/{id}/snapshot`
 
@@ -719,15 +721,22 @@ the owner changed the item meanwhile, the owner's change wins.
   not set is taken from the snapshot. A move that would leave the item as it is gets
   `400 invalid`, field `status`.
 - `base_rev`: required, the `rev` of the snapshot the person saw (`400 invalid`, field
-  `base_rev`, when absent or not a whole number of 0 or more). When it is not the current
-  `rev`, the hub answers `409 rev_conflict` with `details.rev` = the current `rev`, and the
-  page reads the snapshot again. The hub compares `base_rev` before it checks the item and
-  the stage against the snapshot.
+  `base_rev`, when absent or not a whole number of 0 or more). A move based on an older
+  snapshot is taken too, provided the hub still keeps that snapshot, the graph's history is
+  complete from it (see [the history](#get-apiv1graphsiditemsitemhistory)), its `stages`
+  are the same as now (so a stage number names the same stage), the item is in it with the
+  status and stage it has now, and the item has no change in its history after `base_rev`:
+  then the person saw the item as it is. Otherwise (a newer `rev`, a snapshot no longer
+  kept or older than the history, other stages, an item that changed or is not in it) the
+  hub answers `409 rev_conflict` with `details.rev` = the current `rev`, and the page reads
+  the snapshot again. The hub checks `base_rev` before it checks the item and the stage
+  against the current snapshot.
 - `body`: optional, a note; required, as the question, when `status` is `wait-me`
   (`400 invalid`, field `body`). When set, it follows the rules of every entry's `body`.
 
 The hub stores `move` with the entry: `from` is the item in the current snapshot, read
-under the same write lock as the entry, and `rev` is that snapshot's `rev`. It writes an
+under the same write lock as the entry, and `rev` is that snapshot's `rev` (the current
+one, also for a move based on an older snapshot). It writes an
 `item_moved` record to its audit log. A hidden move keeps its `move`; only its note goes.
 
 ### What the owner's `fm` does
@@ -748,10 +757,26 @@ change of the local graph:
 - The graph's own history gets a line such as `A3 done, stage review: moved on the hub by
   @maria`.
 
-The web shows the newest move of an item that is not hidden: as done when a change in the
-item's history has its `seq` as `move_seq` or the snapshot has the item as in `to`, as
-waiting for the owner's `fm` while the snapshot has the item as in `from`, and as not
-applied otherwise.
+### Where a move stands
+
+`GET .../snapshot` returns `moves`: for every item that has a move that is not hidden, where
+the newest such move stands at the time of the answer.
+
+- `seq`: the move's entry.
+- `taken_rev`: the `rev` of the change in the item's history credited to the move (its
+  `move_seq` is this `seq`), `null` when none is.
+- `open`: `true` while a change can still be credited to the move: none was, and the item
+  has no change in its history after the move's `move.rev`. Once the item changed on the hub
+  otherwise, the move is over, even if the owner later puts the item back.
+
+The value is read when the hub answers; it changes with each stored snapshot and with new
+or hidden moves, which do not change `rev`, so a `304` keeps the one the client has.
+
+The web shows the newest move of an item that is not hidden. With its `seq` in `moves`:
+done when `taken_rev` is set, waiting for the owner's `fm` when `open` and the snapshot
+has the item as in `from`, and not applied otherwise unless the snapshot has the item as in
+`to`. A move newer than the `seq` in `moves`, or with no entry there, came after the answer:
+waiting while the snapshot has the item as in `from`.
 
 ### `GET /api/v1/graphs/{id}/items/{item}/history`
 
@@ -776,12 +801,23 @@ newest change first:
   something (`changed: true`): one change for each item whose status or stage differs from
   the previous snapshot. `from` is `null` for an item that appeared, `to` is `null` for one
   that went. The first snapshot, from `POST /graphs`, writes none.
+- The history of a graph is complete from its first `rev`, except for a graph published
+  before the hub kept histories (before its schema version 6, see the hub's README): its
+  history starts at the `rev` it had when the hub was upgraded, and the hub refuses a move
+  based on an older snapshot. Every move is written after that `rev`, so crediting changes
+  to moves and `moves` in `GET .../snapshot` are not affected.
 - `rev` is the snapshot's revision; `at` is when the hub stored it, not when the owner
   changed the item locally.
-- `by`: when the change has the `from` and `to` of the newest move of the item that is not
-  hidden and not yet matched to a change, the author of that move, and `move_seq` is its
-  `seq`. Otherwise the graph's owner, who changed it in their own graph, and `move_seq` is
-  `null`.
+- `by`: the author of the newest move of the item that asked for this change, and
+  `move_seq` is its `seq`. A move asked for it when the move has the change's `from` and
+  `to`, is not hidden, no other change was credited to it, and the item had no change after
+  the move's `move.rev` (the item is still as the mover saw it). Otherwise the graph's owner,
+  who changed it in their own graph, and `move_seq` is `null`. So a move refused by `fm`
+  and then made by the owner much later, after the item changed meanwhile, is the owner's;
+  a move hidden before the owner's snapshot that carries it is stored is the owner's too,
+  even when `fm` applied it. The hub cannot tell two moves with the same `from` and `to`
+  apart: when `fm` applied one and the other was written before the owner's snapshot was
+  stored, the newer one is credited.
 - `limit`: at most this many changes, default 50, at most 200; a `limit` that is not a whole
   number of 1 or more gets `400 invalid`, field `limit`. `more` is `true` when there are
   older ones.

@@ -6,7 +6,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 
 	"github.com/makspost5/Flagman/hub/internal/store"
 )
@@ -34,25 +33,99 @@ type openMove struct {
 	move     moveInfo
 }
 
-// lastOpenMove returns the newest move of item that is not hidden and that no change has
-// taken yet; found is false when there is none.
-func lastOpenMove(ctx context.Context, q store.Queryer, graphID, item string) (openMove, bool, error) {
-	var m openMove
-	var move string
-	err := q.QueryRowContext(ctx, `SELECT e.seq, e.author_id, e.move FROM entries e
-		WHERE e.graph_id = ? AND e.item = ? AND e.kind = ? AND e.hidden = 0 AND e.move IS NOT NULL
-		AND NOT EXISTS (SELECT 1 FROM item_changes c WHERE c.graph_id = e.graph_id AND c.move_seq = e.seq)
-		ORDER BY e.seq DESC LIMIT 1`, graphID, item, kindMove).Scan(&m.seq, &m.authorID, &move)
-	if errors.Is(err, sql.ErrNoRows) {
-		return openMove{}, false, nil
-	}
+// The moves of an item that can still be open: not hidden, taken by no change, and checked
+// against a snapshot no older than the item's newest change (the second ?), the newest
+// first. kind is a literal, so that the partial index entries_moves serves the query.
+const openMovesQuery = `SELECT e.seq, e.author_id, e.move FROM entries e
+	WHERE e.graph_id = ? AND e.item = ? AND e.kind = 'move' AND e.hidden = 0 AND e.move IS NOT NULL
+	AND json_extract(e.move, '$.rev') >= ?
+	AND NOT EXISTS (SELECT 1 FROM item_changes c WHERE c.graph_id = e.graph_id AND c.move_seq = e.seq)
+	ORDER BY e.seq DESC`
+
+// openMoves returns the moves of item that are not hidden, that no change has taken yet and
+// that were checked against a snapshot of rev lastChange or later, the newest first.
+func openMoves(ctx context.Context, q store.Queryer, graphID, item string, lastChange int64) ([]openMove, error) {
+	rows, err := q.QueryContext(ctx, openMovesQuery, graphID, item, lastChange)
 	if err != nil {
-		return openMove{}, false, err
+		return nil, err
 	}
-	if err := json.Unmarshal([]byte(move), &m.move); err != nil {
-		return openMove{}, false, err
+	defer rows.Close()
+	var out []openMove
+	for rows.Next() {
+		var m openMove
+		var move string
+		if err := rows.Scan(&m.seq, &m.authorID, &move); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(move), &m.move); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
 	}
-	return m, true, nil
+	return out, rows.Err()
+}
+
+// historyFrom returns the rev from which the history of graph id is complete.
+func historyFrom(ctx context.Context, q store.Queryer, graphID string) (int64, error) {
+	var rev int64
+	err := q.QueryRowContext(ctx, "SELECT history_from FROM graphs WHERE id = ?", graphID).Scan(&rev)
+	return rev, err
+}
+
+// lastChangeRev returns the rev of the newest change of item, 0 when it has none.
+func lastChangeRev(ctx context.Context, q store.Queryer, graphID, item string) (int64, error) {
+	var rev int64
+	err := q.QueryRowContext(ctx, "SELECT COALESCE(MAX(rev), 0) FROM item_changes WHERE graph_id = ? AND item = ?",
+		graphID, item).Scan(&rev)
+	return rev, err
+}
+
+// moveState is where the newest move of an item stands, as GET snapshot sends it.
+type moveState struct {
+	Seq      int64  `json:"seq"`
+	Open     bool   `json:"open"`
+	TakenRev *int64 `json:"taken_rev"`
+}
+
+// The newest move of each item that is not hidden, with the rev of the change that took it
+// and the rev of the item's newest change: one pass over the graph's moves (index
+// entries_moves), then two lookups by index for each item.
+const moveStatesQuery = `SELECT m.item, m.seq, m.move,
+	(SELECT c.rev FROM item_changes c WHERE c.graph_id = m.graph_id AND c.move_seq = m.seq),
+	(SELECT COALESCE(MAX(c.rev), 0) FROM item_changes c WHERE c.graph_id = m.graph_id AND c.item = m.item)
+	FROM (SELECT e.graph_id, e.item, e.seq, e.move,
+		row_number() OVER (PARTITION BY e.item ORDER BY e.seq DESC) AS n
+		FROM entries e WHERE e.graph_id = ? AND e.kind = 'move' AND e.hidden = 0 AND e.move IS NOT NULL) m
+	WHERE m.n = 1`
+
+// moveStates returns, for every item with a move that is not hidden, where its newest such
+// move stands.
+func moveStates(ctx context.Context, q store.Queryer, graphID string) (map[string]moveState, error) {
+	rows, err := q.QueryContext(ctx, moveStatesQuery, graphID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]moveState{}
+	for rows.Next() {
+		var item, move string
+		var st moveState
+		var taken sql.NullInt64
+		var last int64
+		if err := rows.Scan(&item, &st.Seq, &move, &taken, &last); err != nil {
+			return nil, err
+		}
+		var m moveInfo
+		if err := json.Unmarshal([]byte(move), &m); err != nil {
+			return nil, err
+		}
+		if taken.Valid {
+			st.TakenRev = &taken.Int64
+		}
+		st.Open = moveOpen(m, taken.Valid, last)
+		out[item] = st
+	}
+	return out, rows.Err()
 }
 
 // insertChange records d as a change of snapshot rev, by person byID, taken from move moveSeq.

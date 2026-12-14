@@ -11,7 +11,9 @@ All notable changes to Flagman are listed here. The format follows
 
 - Status and stage of an item from the hub's web page (#102): a new journal entry kind,
   `move`, written from the card of an item (`status`, `stage`, `base_rev`; feature
-  `item_moves` in `/api/v1/info`). The hub never changes the snapshot: the owner's `fm`
+  `item_moves` in `/api/v1/info`); a move based on an older snapshot is taken while its item
+  has not changed since, and `GET .../snapshot` says where each item's newest move stands
+  (`moves`). The hub never changes the snapshot: the owner's `fm`
   applies the move when it pulls the journal, only while the local item is as the mover saw
   it, so the owner's own change wins; `fm show` says whether a move was applied, not applied
   or superseded. A move to wait-me carries its question in the journal and puts only a fixed

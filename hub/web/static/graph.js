@@ -335,6 +335,7 @@
   function markAnswered() {
     answeredBy = dict(); lastMove = dict();
     const since = (snap && snap.wait_since) || {};
+    const moves = (snap && snap.moves) || {};
     entries.forEach(function (e) {
       if (e.kind === "answer" && !e.hidden && e.via === "web" && e.item != null && since[e.item] != null && e.seq > since[e.item]) {
         answeredBy[e.item] = true;
@@ -345,10 +346,19 @@
     });
     if (G) G.items.forEach(function (it) {
       it.answered = it.state === "wait-me" && !!answeredBy[it.id];
-      const e = own(lastMove, it.id) ? lastMove[it.id] : null;
-      const took = !!e && !!hist && hist.id === it.id && hist.changes.some(function (c) { return c.move_seq === e.seq; });
-      it.move = !e || took || isAt(it, e.move.to) ? null : { entry: e, pending: isAt(it, e.move.from) };
+      it.move = moveOf(it, own(lastMove, it.id) ? lastMove[it.id] : null, moves);
     });
+  }
+
+  // Where the newest move e of item it stands: null when there is nothing to show, else
+  // whether it waits for the owner's fm or was not applied. moves is where the hub said each
+  // item's newest move stood when it sent the snapshot; a move newer than that came after.
+  function moveOf(it, e, moves) {
+    if (!e || isAt(it, e.move.to)) return null;
+    const st = own(moves, it.id) ? moves[it.id] : null;
+    if (!st || e.seq > st.seq) return { entry: e, pending: isAt(it, e.move.from) };
+    if (st.seq !== e.seq || st.taken_rev != null) return null; // taken, or the hub's newest was hidden since
+    return { entry: e, pending: st.open && isAt(it, e.move.from) };
   }
 
   // ---- rendering ----

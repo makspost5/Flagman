@@ -158,6 +158,13 @@
    "rev": 7,
    "updated_at": "2026-12-08T10:15:02.418Z",
    "wait_since": {},
+   "moves": {
+    "A1": {
+     "seq": 4,
+     "open": true,
+     "taken_rev": null
+    }
+   },
    "snapshot": {
     "version": 1,
     "lang": "en",
