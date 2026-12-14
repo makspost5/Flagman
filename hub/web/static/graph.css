@@ -150,7 +150,12 @@ svg .cfmark { font-size: 11px; }
 .entry.hidden .text { color: var(--muted); font-style: italic; }
 
 /* writing */
+.wrap > .main.nodetail { grid-template-columns: minmax(0, 1fr); }
+.detail[hidden] { display: none; }
+.detail .close { float: right; border: 0; background: none; color: var(--muted); font-size: 18px; line-height: 1; padding: 0 2px; cursor: pointer; }
+.detail .close:hover { color: var(--text); }
 .write { margin-top: 10px; }
+.write button.opener { color: var(--muted); }
 .write textarea { display: block; width: 100%; min-height: 64px; resize: vertical; font: inherit; color: inherit;
   background: var(--bg); border: 1px solid var(--line); padding: 6px 8px; }
 .write textarea:focus { outline: 1px solid var(--doing); border-color: var(--doing); }

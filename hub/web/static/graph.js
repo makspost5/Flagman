@@ -50,6 +50,7 @@
       dependents: "От него зависят", conflicts: "Конфликты", details: "Подробности", links: "Ссылки",
       waitsFor: "ждёт: ",
       notes: "Заметки", graphNotes: "Заметки ко всему графу", noNotes: "Заметок пока нет.",
+      notesBtn: function (n) { return "💬 Заметки" + (n ? " (" + n + ")" : ""); }, writeNote: "Написать заметку", close: "Закрыть",
       pick: "Выберите пункт на графе или в списке, чтобы увидеть его карточку.",
       kind: { decision: "решение", question: "вопрос", answer: "ответ", handoff: "передача", blocker: "блокер", comment: "комментарий" },
       viaAgent: "через агента",
@@ -100,6 +101,7 @@
       dependents: "Needed by", conflicts: "Conflicts", details: "Details", links: "Links",
       waitsFor: "waits for: ",
       notes: "Notes", graphNotes: "Notes on the whole graph", noNotes: "No notes yet.",
+      notesBtn: function (n) { return "💬 Notes" + (n ? " (" + n + ")" : ""); }, writeNote: "Write a note", close: "Close",
       pick: "Pick an item in the graph or the list to see its card.",
       kind: { decision: "decision", question: "question", answer: "answer", handoff: "handoff", blocker: "blocker", comment: "comment" },
       viaAgent: "via agent",
@@ -198,6 +200,7 @@
     dir: oneOf(store.get("fm-dir"), ["lr", "tb"]) || "lr",
     tab: oneOf(store.get("fm-tab"), ["graph", "list"]) || "graph",
     sel: hash || null,
+    notes: false, // the notes on the whole graph are open
     moved: false // the user panned or zoomed: a redraw keeps the viewBox
   };
   let tr = I18N.en;
@@ -462,6 +465,21 @@
   const detail = $("detail");
   const cardInfo = h("div"), cardNotes = h("div"), cardWrite = h("div");
   detail.append(cardInfo, cardNotes, cardWrite);
+  // The card takes room only when it has something to show: an item is picked, or the notes
+  // on the whole graph were asked for. Otherwise the graph gets the whole width.
+  const mainBox = document.querySelector(".main"), notesBtn = $("notesBtn");
+  let panelOpen = false; // the page starts with the card hidden
+  notesBtn.addEventListener("click", function () {
+    const open = !view.notes || !!view.sel;
+    view.notes = open; view.sel = null; setHash(null);
+    paintSelection();
+  });
+  function graphEntries() {
+    let n = 0;
+    entries.forEach(function (e) { if (e.kind !== "hide" && (e.item == null || !own(byId, e.item))) n++; });
+    return n;
+  }
+  function closeCard() { view.notes = false; clearSelection(); notesBtn.focus(); }
   let writeKey = null, writerBusy = false;
 
   function paintSelection() {
@@ -470,8 +488,22 @@
     highlight(view.sel);
     document.querySelectorAll(".row").forEach(function (r) { r.classList.toggle("sel", r.dataset.go === view.sel); });
     if (!G) return;
-    fill(cardInfo, it ? itemInfo(it) : [h("h3", null, tr.graphNotes), h("p", { class: "muted" }, tr.pick)]);
-    fill(cardNotes, it ? h("h4", null, tr.notes) : null, notesList(it ? it.id : null));
+    notesBtn.textContent = tr.notesBtn(graphEntries());
+    notesBtn.classList.toggle("on", !it && view.notes);
+    const open = !!it || view.notes;
+    if (open !== panelOpen) {
+      panelOpen = open;
+      detail.hidden = !open;
+      mainBox.classList.toggle("nodetail", !open);
+      refit(); // the graph's box changed width
+    }
+    if (!open) return;
+    const closer = h("button", { type: "button", class: "close", "aria-label": tr.close, title: tr.close }, "×");
+    closer.addEventListener("click", closeCard);
+    fill(cardInfo, closer, it ? itemInfo(it) : h("h3", null, tr.graphNotes));
+    const list = notesList(it ? it.id : null);
+    // an item without notes shows no notes block; the whole graph says there are none yet
+    fill(cardNotes, it && list.n ? h("h4", null, tr.notes + " (" + list.n + ")") : null, it && !list.n ? null : list.el);
     const key = (it ? it.id : "") + (it && it.state === "wait-me" ? ":ask" : "");
     // a box that is sending stays until its answer comes, so the answer lands where it was sent
     if (key !== writeKey && !writerBusy) { writeKey = key; fill(cardWrite, writer(it)); }
@@ -528,8 +560,8 @@
       if (mineToo) mine.push(e);
     });
     mine.sort(function (a, b) { return a.seq - b.seq; });
-    if (!mine.length) return h("p", { class: "muted" }, tr.noNotes);
-    return h("ol", { class: "journal" }, mine.map(function (e) {
+    if (!mine.length) return { n: 0, el: h("p", { class: "muted" }, tr.noNotes) };
+    return { n: mine.length, el: h("ol", { class: "journal" }, mine.map(function (e) {
       const head = [h("b", null, person(e.author)), " · ",
         h("span", { class: "kind k-" + e.kind }, own(tr.kind, e.kind) ? tr.kind[e.kind] : e.kind), " · ",
         h("span", { title: e.created_at }, clock(e.created_at))];
@@ -540,7 +572,7 @@
       return h("li", { class: "entry" + (e.hidden ? " hidden" : ""), "data-seq": e.seq },
         h("div", { class: "head" }, head),
         h("div", { class: "text" }, e.hidden ? tr.hiddenEntry : e.body));
-    }));
+    })) };
   }
 
   // The writing box keeps its text through every redraw of the card: it is rebuilt only
@@ -553,9 +585,20 @@
     } catch (e) { }
     return "";
   }
-  function writer(it) {
+  // Commenting is rare, so the box stays a button until asked for. It opens at once when the
+  // item waits for an answer, or when a draft is kept for it.
+  function writer(it, open) {
     const key = it ? it.id : "";
     const asks = !!it && it.state === "wait-me";
+    if (!open && !asks && !draft(key)) {
+      const b = h("button", { type: "button", class: "opener" }, it ? tr.commentBtn : tr.writeNote);
+      b.addEventListener("click", function () {
+        fill(cardWrite, writer(it, true));
+        const t = cardWrite.querySelector("textarea");
+        if (t) t.focus();
+      });
+      return h("div", { class: "write" }, b);
+    }
     const ta = h("textarea", { rows: 3, placeholder: asks ? tr.answerPh : tr.commentPh, "aria-label": asks ? tr.answerBtn : tr.commentBtn });
     ta.value = draft(key);
     const answer = asks ? h("button", { type: "button", class: "primary", "data-kind": "answer" }, tr.answerBtn) : null;
@@ -903,6 +946,17 @@
     vb.x = (natural.w - vb.w) / 2;
     applyVB();
   }
+  // After the box changes size: a graph the person moved or zoomed keeps its scale and
+  // position; one they left alone fits the new box.
+  function refit() {
+    const k = box.clientWidth && vb.w ? box.clientWidth / vb.w : 0;
+    setTimeout(function () {
+      const bw = box.clientWidth, bh = box.clientHeight;
+      if (!view.moved || !k || !bw || !bh) { fit(); return; }
+      vb = { x: vb.x, y: vb.y, w: bw / k, h: bh / k };
+      applyVB();
+    }, 0);
+  }
   function zoomAt(mx, my, f) {
     const bw = box.clientWidth, bh = box.clientHeight; if (!bw) return;
     const k = bw / vb.w, nk = Math.max(0.2, Math.min(3, k * f));
@@ -946,7 +1000,7 @@
   }
   function select(id) {
     if (!own(byId, id)) return;
-    view.sel = id;
+    view.sel = id; view.notes = false;
     setHash(id);
     paintSelection();
   }
