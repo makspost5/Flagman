@@ -61,9 +61,11 @@ def is_url(value: str) -> bool:
 SURROGATE = re.compile("[\ud800-\udfff]")
 SNAPSHOT_BYTES = 1048576
 HOST_MIN = 4  # shorter host names are not replaced: they match ordinary words
-ENTRY_KINDS = ("decision", "question", "answer", "handoff", "blocker", "comment")
+ENTRY_KINDS = ("decision", "question", "answer", "handoff", "blocker", "comment", "move")
 CHANNEL_KINDS = {"agent": {"decision", "question", "answer", "handoff", "blocker"},
-                 "web": {"answer", "comment"}}
+                 "web": {"answer", "comment", "move"}}
+STATUSES = ("todo", "doing", "wait-me", "review", "done")
+MOVE_FIELDS = ("status", "stage", "base_rev")  # only in a move
 ENTRY_BODY_BYTES = 4096
 
 
@@ -283,18 +285,24 @@ def entry_problems(case: dict, state: dict) -> list[tuple]:
     problems = []
     if channel == "agent" and not case["owner"]:
         problems.append((403, "forbidden", None))
-    problems += [(400, "unknown_field", k) for k in body
-                 if k not in ("kind", "body", "item", "reply_to")]
     kind = body.get("kind")
+    move = kind == "move"
+    problems += [(400, "unknown_field", k) for k in body
+                 if k not in ("kind", "body", "item", "reply_to") + (MOVE_FIELDS if move else ())]
     if kind not in ENTRY_KINDS:
         problems.append((400, "invalid", "kind"))
     text = body.get("body")
-    if not isinstance(text, str) or BLANK.match(text) or CONTROL.search(text):
+    if move and text is None:
+        if body.get("status") == "wait-me":  # the question
+            problems.append((400, "invalid", "body"))
+    elif not isinstance(text, str) or BLANK.match(text) or CONTROL.search(text):
         problems.append((400, "invalid", "body"))
     elif len(text.encode("utf-8")) > ENTRY_BODY_BYTES:
         problems.append((400, "too_long", "body"))
+    if move:
+        problems += move_problems(body, state)
     items = {it["id"] for it in state["snapshot"]["items"]}
-    if body.get("item") is not None and body["item"] not in items:
+    if body.get("item") is not None and body["item"] not in items and not move:
         problems.append((400, "invalid", "item"))
     open_seqs = {e["seq"] for e in state["entries"] if not e["hidden"] and e["kind"] != "hide"}
     reply = body.get("reply_to")
@@ -303,6 +311,47 @@ def entry_problems(case: dict, state: dict) -> list[tuple]:
     if kind in ENTRY_KINDS and kind not in CHANNEL_KINDS[channel]:
         problems.append((403, "forbidden", None))
     return problems
+
+
+def move_problems(body: dict, state: dict) -> list[tuple]:
+    """Problems of the fields of a move (protocol "Moves from the web"): first those of the
+    body alone, then base_rev against the graph's rev, then the item, its stage and whether
+    anything changes against the current snapshot."""
+    problems = []
+    item, status, stage, base = (body.get(k) for k in ("item", "status", "stage", "base_rev"))
+    if not isinstance(item, str):
+        problems.append((400, "invalid", "item"))
+    if status is not None and status not in STATUSES:
+        problems.append((400, "invalid", "status"))
+    if stage is not None and not is_int(stage):
+        problems.append((400, "invalid", "stage"))
+    if status is None and stage is None:
+        problems.append((400, "invalid", "status"))
+    if not is_int(base) or base < 0:
+        problems.append((400, "invalid", "base_rev"))
+    if problems:
+        return problems
+    if base != state["rev"]:
+        return [(409, "rev_conflict", None)]
+    stages = state["snapshot"]["stages"]
+    cur = next((it for it in state["snapshot"]["items"] if it["id"] == item), None)
+    if cur is None:
+        return [(400, "invalid", "item")]
+    if stage is not None and not -1 <= stage < len(stages):
+        return [(400, "invalid", "stage")]
+    to = (status if status is not None else cur["status"], stage if stage is not None else cur["stage"])
+    if to == (cur["status"], cur["stage"]):
+        return [(400, "invalid", "status")]
+    return []
+
+
+def stored_move(body: dict, state: dict) -> dict:
+    """The move the hub stores for a valid move request."""
+    cur = next(it for it in state["snapshot"]["items"] if it["id"] == body["item"])
+    frm = {"status": cur["status"], "stage": cur["stage"]}
+    to = {"status": body["status"] if body.get("status") is not None else cur["status"],
+          "stage": body["stage"] if body.get("stage") is not None else cur["stage"]}
+    return {"from": frm, "to": to, "rev": state["rev"]}
 
 
 # --- answers and wait-me ------------------------------------------------------------------
@@ -514,6 +563,9 @@ class EntryTests(unittest.TestCase):
                 self.assertEqual(stored["via"], case["channel"])
                 for key in ("kind", "body", "item", "reply_to"):
                     self.assertEqual(stored[key], case["request"].get(key))
+                want = stored_move(case["request"], self.state) \
+                    if case["request"]["kind"] == "move" else None
+                self.assertEqual(stored["move"], want)
 
     def test_invalid(self):
         self.assertGreater(len(self.cases["invalid"]), 15)

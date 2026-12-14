@@ -1,6 +1,7 @@
 // Package graphs is the hub's graphs: publishing a graph, its metadata, reading and replacing
-// its snapshot, its journal of entries, exporting and deleting it (docs/hub/protocol.md,
-// "Endpoints", "Snapshots", "Journal entries" and "Live updates (SSE)"). The journal is here
+// its snapshot, its journal of entries, the history of its items, exporting and deleting it
+// (docs/hub/protocol.md, "Endpoints", "Snapshots", "Journal entries", "Moves from the web"
+// and "Live updates (SSE)"). The journal is here
 // and not in a package of its own because it lives in the graph's row: an entry moves
 // last_seq in the same transaction, refers to items of the current snapshot, and goes with
 // the graph when it is deleted or exported. The live stream (stream_*.go) is here for the
@@ -9,7 +10,8 @@
 // The package follows hub/ARCHITECTURE.md: http.go turns requests into calls and errors into
 // answers, service.go holds the rules that need the database and runs the transactions,
 // store.go holds all the SQL, and rules.go and validate.go are pure functions. The journal's
-// code is split the same way, in the journal_*.go files, and so is the stream's.
+// code is split the same way, in the journal_*.go files, and so are the history's
+// (history_*.go) and the stream's.
 package graphs
 
 import (

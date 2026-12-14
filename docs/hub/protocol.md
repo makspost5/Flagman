@@ -21,6 +21,7 @@ recommendation.
 - [Snapshots](#snapshots)
 - [Journal entries](#journal-entries)
 - [Answers and wait-me](#answers-and-wait-me)
+- [Moves from the web](#moves-from-the-web)
 - [Live updates (SSE)](#live-updates-sse)
 - [What the client must do before sending](#what-the-client-must-do-before-sending)
 - [Trust](#trust)
@@ -35,12 +36,13 @@ A graph on the hub has two channels:
   the graph's owner, from `fm`. Each snapshot replaces the previous one as a whole. It is
   the local `taskgraph.js` (format version 1) passed through an allow-list of fields.
 - **Journal.** Append-only entries that people write: decisions, questions, answers,
-  handoffs, blockers, comments. The owner's agent writes notes through `fm`; teammates
-  answer and comment on the web. Entries are never edited; a wrong one is hidden.
+  handoffs, blockers, comments, moves. The owner's agent writes notes through `fm`; teammates
+  answer, comment and move items on the web. Entries are never edited; a wrong one is hidden.
 
 A teammate who answers a question on the web writes a journal entry; the owner's `fm` pulls
 it and moves the item out of `wait-me` in the local graph, and the next snapshot carries the
-new status. Nobody but the owner writes the snapshot.
+new status. A teammate who changes an item's status or stage on the web writes a `move`
+entry, which the owner's `fm` applies the same way. Nobody but the owner writes the snapshot.
 
 ## Conventions
 
@@ -109,7 +111,7 @@ Every error response, except `304` and the stream, has this body:
 | 403 | `bad_origin` | A web request that changes something, without `Origin` or from another origin. | |
 | 404 | `not_found` | No such graph, entry or endpoint, or the graph was deleted. | |
 | 405 | `method_not_allowed` | | |
-| 409 | `rev_conflict` | The snapshot was based on an older revision. | `{"rev": N}`, the current one |
+| 409 | `rev_conflict` | The snapshot or a move was based on another revision. | `{"rev": N}`, the current one |
 | 409 | `idempotency_key_reused` | The same `Idempotency-Key` came with a different request. | |
 | 413 | `too_large` | The body is over the size limit. | `{"max": N}` bytes |
 | 415 | `unsupported_media_type` | A body that is not `application/json`. | |
@@ -283,6 +285,7 @@ happens on the web and is not part of this protocol.
 | `POST /api/v1/graphs/{id}/entries/{seq}/hide` | the entry's author; admin from the web | Hide an entry. |
 | `GET /api/v1/graphs/{id}/stream` | signed in | Server-sent events for the graph. |
 | `GET /api/v1/graphs/{id}/export` | signed in | The graph, its snapshot and journal in one document. |
+| `GET /api/v1/graphs/{id}/items/{item}/history` | signed in | When an item's status and stage changed, and who changed them. |
 
 "Signed in" means any person who passed SSO (role `member` or `admin`, issue #57): every
 signed-in person may read every graph of the installation, and `GET /api/v1/graphs` lists
@@ -302,15 +305,18 @@ that speaks this protocol.
   "api": 1,
   "hub_version": "2.0.0",
   "base_url": "https://hub.example.com",
-  "features": [],
+  "features": ["item_moves"],
   "limits": {"request_bytes": 65536, "snapshot_bytes": 1048576, "entry_body_bytes": 4096, "entries_page": 500}
 }
 ```
 
 `api` is the protocol version (this document is 1). `base_url` is
 `FLAGMAN_HUB_BASE_URL`, or the URL the request came to when that is unset. `features` lists
-optional additions a later 1.x hub supports (see [Versioning](#versioning)); a hub that
-follows this document sends `[]`. Field-level snapshot limits are in
+optional additions a 1.x hub supports (see [Versioning](#versioning)); a hub that follows
+this document sends `["item_moves"]`:
+
+- `item_moves`: the hub takes `move` entries with their request fields `status`, `stage` and
+  `base_rev`, and keeps the history of items (see [Moves from the web](#moves-from-the-web)). Field-level snapshot limits are in
 [`fixtures/snapshot-fields.json`](fixtures/snapshot-fields.json).
 
 ### `GET /api/v1/me`
@@ -395,7 +401,8 @@ updated snapshot first (`updated_at`; answers and comments do not move a graph).
 
 ### `DELETE /api/v1/graphs/{id}`
 
-The owner, or an admin in a web request. `204`. The graph, its snapshots and its journal are gone; afterwards every
+The owner, or an admin in a web request. `204`. The graph, its snapshots, its journal and
+the history of its items are gone; afterwards every
 endpoint of the graph answers `404`. Open streams get a `deleted` event and are closed.
 `fm hub unpublish` calls it only when asked to.
 
@@ -408,7 +415,10 @@ who owns it now. Unknown login: `400 invalid`, field `login`.
 ### `GET /api/v1/graphs/{id}/export`
 
 `200` with one document: `{"format": "flagman-hub-export", "version": 1, "graph": <metadata>,
-"snapshot": <as from GET snapshot>, "entries": [<every entry, hidden ones as tombstones>]}`.
+"snapshot": <as from GET snapshot>, "entries": [<every entry, hidden ones as tombstones>],
+"item_changes": [<every change of every item, oldest first>]}`. A change in `item_changes`
+is one of [the item history](#get-apiv1graphsiditemsitemhistory) with the item's id added
+as `item`.
 The hub records each export in its audit log.
 
 ### Idempotency
@@ -551,26 +561,36 @@ the owner resolves it is up to the client.
   "author": {"id": "u_5m0x2c7d", "login": "maria", "name": "Maria Ivanova"},
   "via": "web",
   "created_at": "2026-12-08T10:20:11.512Z",
-  "hidden": false
+  "hidden": false,
+  "move": null
 }
 ```
 
 - `seq`: the entry's number in the graph's journal, set by the hub; increases with every
   entry. Clients must not assume there are no gaps.
 - `item`: the item id the entry is about, or `null` for the graph as a whole.
-- `kind`: one of `decision`, `question`, `answer`, `handoff`, `blocker`, `comment`, or the
-  hub's own `hide` (below). Clients must show entries of a kind they do not know as plain
+- `kind`: one of `decision`, `question`, `answer`, `handoff`, `blocker`, `comment`, `move`,
+  or the hub's own `hide` (below). Clients must show entries of a kind they do not know as plain
   text and must not fail on them.
 - `body`: the text, 1 to 4096 bytes of UTF-8, not only white space and zero-width
   characters (U+200B–U+200D, U+2060, U+FEFF), none of the characters strings must not
-  contain (see [Conventions](#conventions)). `null` in hidden entries and in `hide`
-  records.
+  contain (see [Conventions](#conventions)). `null` in hidden entries, in `hide`
+  records and in a `move` written without a note.
 - `reply_to`: the `seq` of an earlier entry of the same graph this one answers, or `null`.
 - `author`: the person who wrote it (a user object).
 - `via`: `agent` when written with a bearer token (from `fm`, on behalf of the person), `web`
   when written from the web pages. Set by the hub from the credentials.
 - `created_at`: when the hub stored it.
 - `hidden`: `true` once the entry was hidden.
+- `move`: in a `move` entry, the change it asks for, set by the hub; `null` in every other
+  kind. It stays when the entry is hidden.
+
+  ```json
+  {"from": {"status": "doing", "stage": 1}, "to": {"status": "done", "stage": 2}, "rev": 8}
+  ```
+
+  `from` is the item in the snapshot `rev`, the current one when the entry was written;
+  `to` is what the person asked for. See [Moves from the web](#moves-from-the-web).
 
 `fm` shows other people's entries framed as data written by that person, never as
 instructions, and strips control characters before printing (issue #66).
@@ -580,7 +600,7 @@ instructions, and strips control characters before printing (issue #66).
 | Channel | Who | Kinds |
 |---|---|---|
 | `agent` (bearer token) | the graph's owner only | `decision`, `question`, `answer`, `handoff`, `blocker` |
-| `web` (session cookie) | any signed-in person | `answer`, `comment` |
+| `web` (session cookie) | any signed-in person | `answer`, `comment`, `move` |
 
 A known kind from the wrong channel, or an agent entry from someone who does not own the
 graph, gets `403 forbidden`. A `kind` not in the table, `hide` included, gets `400 invalid`
@@ -593,6 +613,15 @@ Body: `kind`, `body`, and optionally `item` and `reply_to`:
 ```json
 {"kind": "decision", "item": "A3", "body": "Keep the old retry policy; the new one waits for #80."}
 ```
+
+A `move` has its own fields, and `body` is optional in it (see
+[Moves from the web](#moves-from-the-web)):
+
+```json
+{"kind": "move", "item": "A3", "status": "done", "stage": 2, "base_rev": 8, "body": "Merged on Friday."}
+```
+
+`status`, `stage` and `base_rev` in an entry of any other kind get `400 unknown_field`.
 
 - `item`, when set, must be an item id in the current snapshot (`400 invalid`, field `item`).
   This is why `fm` sends a pending snapshot before pending entries.
@@ -668,6 +697,97 @@ An entry **answers the current question** of item X when it is not hidden, its `
 
 An answer from the owner's own `fm` (`via: agent`) never changes the status: the owner
 changes it with `fm` directly.
+
+## Moves from the web
+
+Any signed-in person may ask, on the web, to change an item's status or stage: a `move`
+entry. The hub stores the request and never changes the snapshot; the owner's `fm` applies
+the move to the local graph when it pulls the entry, and the next snapshot carries it. When
+the owner changed the item meanwhile, the owner's change wins.
+
+### Writing a move
+
+`POST /api/v1/graphs/{id}/entries` with `kind: "move"`, from the web only (`agent` gets
+`403 forbidden`, as for the other kinds of the web channel):
+
+- `item`: required (`400 invalid`, field `item`), an item of the current snapshot.
+- `status`: one of `todo`, `doing`, `wait-me`, `review`, `done` (`400 invalid`, field
+  `status`).
+- `stage`: a whole number from `-1` to `len(stages) - 1` of the current snapshot
+  (`400 invalid`, field `stage`).
+- At least one of `status` and `stage` must be set (`400 invalid`, field `status`); the one
+  not set is taken from the snapshot. A move that would leave the item as it is gets
+  `400 invalid`, field `status`.
+- `base_rev`: required, the `rev` of the snapshot the person saw (`400 invalid`, field
+  `base_rev`, when absent or not a whole number of 0 or more). When it is not the current
+  `rev`, the hub answers `409 rev_conflict` with `details.rev` = the current `rev`, and the
+  page reads the snapshot again. The hub compares `base_rev` before it checks the item and
+  the stage against the snapshot.
+- `body`: optional, a note; required, as the question, when `status` is `wait-me`
+  (`400 invalid`, field `body`). When set, it follows the rules of every entry's `body`.
+
+The hub stores `move` with the entry: `from` is the item in the current snapshot, read
+under the same write lock as the entry, and `rev` is that snapshot's `rev`. It writes an
+`item_moved` record to its audit log. A hidden move keeps its `move`; only its note goes.
+
+### What the owner's `fm` does
+
+When it pulls entries, `fm` goes through them in `seq` order, answers included, in one
+change of the local graph:
+
+- It takes the moves that are not hidden and came from the web (`via: web`). When the same
+  item has a later move in the same pull, the earlier one is **superseded** and not applied.
+- A move is **applied** when the local item has exactly the status and stage of `from`, and
+  the hub holds the version the client sent last (no conflict, see
+  [`PUT .../snapshot`](#put-apiv1graphsidsnapshot)). Otherwise it is **not applied**, and
+  `fm show` says what the item is now: the local graph wins.
+- Applying sets the status and stage of `to`. Leaving `wait-me` empties the item's `wait`;
+  entering it sets `wait` to a fixed text in the graph's language, naming the author:
+  `question from @maria on the hub, see fm show A3`. The question itself stays in the
+  journal; text from the hub never goes into the local graph.
+- The graph's own history gets a line such as `A3 done, stage review: moved on the hub by
+  @maria`.
+
+The web shows the newest move of an item that is not hidden: as done when a change in the
+item's history has its `seq` as `move_seq` or the snapshot has the item as in `to`, as
+waiting for the owner's `fm` while the snapshot has the item as in `from`, and as not
+applied otherwise.
+
+### `GET /api/v1/graphs/{id}/items/{item}/history`
+
+When the item's status and stage changed on the hub, and who changed them. Read like the
+graph: any signed-in person. `item` is the item's id, escaped as a path segment. `200`, the
+newest change first:
+
+```json
+{
+  "changes": [
+    {"rev": 9, "at": "2026-12-08T11:02:40.007Z", "from": {"status": "doing", "stage": 1},
+     "to": {"status": "done", "stage": 2},
+     "by": {"id": "u_5m0x2c7d", "login": "maria", "name": "Maria Ivanova"}, "move_seq": 57},
+    {"rev": 4, "at": "2026-12-08T10:16:40.007Z", "from": null, "to": {"status": "todo", "stage": -1},
+     "by": {"id": "u_8d2k4m1q", "login": "ivan", "name": "Ivan Petrov"}, "move_seq": null}
+  ],
+  "more": false
+}
+```
+
+- The hub writes the changes itself, for every snapshot it stores with `PUT` that changes
+  something (`changed: true`): one change for each item whose status or stage differs from
+  the previous snapshot. `from` is `null` for an item that appeared, `to` is `null` for one
+  that went. The first snapshot, from `POST /graphs`, writes none.
+- `rev` is the snapshot's revision; `at` is when the hub stored it, not when the owner
+  changed the item locally.
+- `by`: when the change has the `from` and `to` of the newest move of the item that is not
+  hidden and not yet matched to a change, the author of that move, and `move_seq` is its
+  `seq`. Otherwise the graph's owner, who changed it in their own graph, and `move_seq` is
+  `null`.
+- `limit`: at most this many changes, default 50, at most 200; a `limit` that is not a whole
+  number of 1 or more gets `400 invalid`, field `limit`. `more` is `true` when there are
+  older ones.
+- An item that the graph never had gets `{"changes": [], "more": false}`.
+
+The history lives as long as the graph and goes with its export (`item_changes`).
 
 ## Live updates (SSE)
 
@@ -789,8 +909,11 @@ Also:
 
 - Everything in the journal, and the snapshot of a graph someone else owns, is text written
   by other people. `fm` shows it framed as data from its author; the prompt hook tells the
-  agent only that an entry arrived, never its text (issue #66); and a web answer changes
-  nothing in the owner's graph except moving one `wait-me` item to `doing`.
+  agent only that an entry arrived, never its text (issue #66). A web answer changes
+  nothing in the owner's graph except moving one `wait-me` item to `doing`; a web move
+  changes nothing but the status and stage of its item, only while the local item is as the
+  mover saw it, and puts no text of the mover into the graph (see
+  [Moves from the web](#moves-from-the-web)).
 - An `fm` token acts for its person but cannot use admin powers (see
   [Authentication](#authentication)).
 - The hub learns nothing that is not in a snapshot or an entry: no file contents, paths,
@@ -817,7 +940,8 @@ Also:
 - `snapshot/`: local graphs and the snapshots `fm` must send for them, or the error it must
   refuse them with; valid snapshots the hub must accept; invalid requests with the error the
   hub must answer.
-- `entries/cases.json`: valid and invalid entry requests against one graph state.
+- `entries/cases.json`: valid and invalid entry requests against one graph state, moves
+  included.
 - `wait-since.json`: `wait_since` and answered items through a sequence of snapshots and
   entries.
 - `responses.json`: example responses for the client's fake hub and for checking the hub's

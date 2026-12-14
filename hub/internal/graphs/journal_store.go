@@ -5,6 +5,7 @@ package graphs
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 
 	"github.com/makspost5/Flagman/hub/internal/store"
@@ -21,19 +22,26 @@ type entry struct {
 	Via       string     `json:"via"`
 	CreatedAt string     `json:"created_at"`
 	Hidden    bool       `json:"hidden"`
+	Move      *moveInfo  `json:"move"`
 }
 
-const entryColumns = `e.seq, e.item, e.kind, e.body, e.reply_to, u.id, u.login, u.name, e.via, e.created_at, e.hidden
-	FROM entries e JOIN users u ON u.id = e.author_id`
+const entryColumns = `e.seq, e.item, e.kind, e.body, e.reply_to, u.id, u.login, u.name, e.via, e.created_at, e.hidden,
+	e.move FROM entries e JOIN users u ON u.id = e.author_id`
 
 func scanEntry(row interface{ Scan(...any) error }) (entry, error) {
 	var e entry
-	var item, body, name sql.NullString
+	var item, body, name, move sql.NullString
 	var reply sql.NullInt64
 	err := row.Scan(&e.Seq, &item, &e.Kind, &body, &reply, &e.Author.ID, &e.Author.Login, &name, &e.Via,
-		&e.CreatedAt, &e.Hidden)
+		&e.CreatedAt, &e.Hidden, &move)
 	if err != nil {
 		return entry{}, err
+	}
+	if move.Valid {
+		e.Move = &moveInfo{}
+		if err := json.Unmarshal([]byte(move.String), e.Move); err != nil {
+			return entry{}, err
+		}
 	}
 	if item.Valid {
 		e.Item = &item.String
@@ -87,12 +95,22 @@ type newEntry struct {
 	authorID string
 	via      string
 	at       string
+	move     *moveInfo // a move's change; nil in other kinds
 }
 
 // appendEntry adds e as entry seq and moves the graph's last_seq to it.
 func appendEntry(ctx context.Context, q store.Queryer, graphID string, seq int64, e newEntry) error {
-	_, err := q.ExecContext(ctx, `INSERT INTO entries (graph_id, seq, item, kind, body, reply_to, author_id, via, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, graphID, seq, e.item, e.kind, e.body, e.replyTo, e.authorID, e.via, e.at)
+	var move *string
+	if e.move != nil {
+		b, err := json.Marshal(e.move)
+		if err != nil {
+			return err
+		}
+		m := string(b)
+		move = &m
+	}
+	_, err := q.ExecContext(ctx, `INSERT INTO entries (graph_id, seq, item, kind, body, reply_to, author_id, via, created_at, move)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, graphID, seq, e.item, e.kind, e.body, e.replyTo, e.authorID, e.via, e.at, move)
 	if err != nil {
 		return err
 	}

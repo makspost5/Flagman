@@ -1,5 +1,5 @@
 {
- "description": "POST /api/v1/graphs/{id}/entries against the graph state below. channel: agent (bearer token) or web (session cookie); owner: the caller owns the graph (ivan does, maria does not). stored: what the hub returns (seq, created_at and author are examples).",
+ "description": "POST /api/v1/graphs/{id}/entries against the graph state below. channel: agent (bearer token) or web (session cookie); owner: the caller owns the graph (ivan does, maria does not). stored: what the hub returns (seq, created_at and author are examples). The snapshot is the graph's rev 1, as published; the hub never changes it, so every move case is against it.",
  "entry_fields": [
   "seq",
   "item",
@@ -9,9 +9,11 @@
   "author",
   "via",
   "created_at",
-  "hidden"
+  "hidden",
+  "move"
  ],
  "state": {
+  "rev": 1,
   "owner": {
    "id": "u_8d2k4m1q",
    "login": "ivan",
@@ -101,7 +103,8 @@
     },
     "via": "agent",
     "created_at": "2026-12-08T10:00:00.000Z",
-    "hidden": false
+    "hidden": false,
+    "move": null
    },
    {
     "seq": 2,
@@ -116,7 +119,8 @@
     },
     "via": "web",
     "created_at": "2026-12-08T10:01:00.000Z",
-    "hidden": true
+    "hidden": true,
+    "move": null
    },
    {
     "seq": 3,
@@ -131,7 +135,8 @@
     },
     "via": "web",
     "created_at": "2026-12-08T10:02:00.000Z",
-    "hidden": false
+    "hidden": false,
+    "move": null
    }
   ]
  },
@@ -141,56 +146,84 @@
    "channel": "agent",
    "owner": true,
    "request": {"kind": "decision", "item": "A1", "body": "Keep the old retry policy; the new one waits for #80."},
-   "stored": {"seq": 4, "item": "A1", "kind": "decision", "body": "Keep the old retry policy; the new one waits for #80.", "reply_to": null, "author": {"id": "u_8d2k4m1q", "login": "ivan", "name": "Ivan Petrov"}, "via": "agent", "created_at": "2026-12-08T11:04:00.000Z", "hidden": false}
+   "stored": {"seq": 4, "item": "A1", "kind": "decision", "body": "Keep the old retry policy; the new one waits for #80.", "reply_to": null, "author": {"id": "u_8d2k4m1q", "login": "ivan", "name": "Ivan Petrov"}, "via": "agent", "created_at": "2026-12-08T11:04:00.000Z", "hidden": false, "move": null}
   },
   {
    "name": "owner's agent: handoff for the whole graph",
    "channel": "agent",
    "owner": true,
    "request": {"kind": "handoff", "body": "API done; the web part starts from W1. Watch the webhook timeouts."},
-   "stored": {"seq": 5, "item": null, "kind": "handoff", "body": "API done; the web part starts from W1. Watch the webhook timeouts.", "reply_to": null, "author": {"id": "u_8d2k4m1q", "login": "ivan", "name": "Ivan Petrov"}, "via": "agent", "created_at": "2026-12-08T11:05:00.000Z", "hidden": false}
+   "stored": {"seq": 5, "item": null, "kind": "handoff", "body": "API done; the web part starts from W1. Watch the webhook timeouts.", "reply_to": null, "author": {"id": "u_8d2k4m1q", "login": "ivan", "name": "Ivan Petrov"}, "via": "agent", "created_at": "2026-12-08T11:05:00.000Z", "hidden": false, "move": null}
   },
   {
    "name": "owner's agent: answer to its own question",
    "channel": "agent",
    "owner": true,
    "request": {"kind": "answer", "item": "A1", "body": "Old policy.", "reply_to": 1},
-   "stored": {"seq": 6, "item": "A1", "kind": "answer", "body": "Old policy.", "reply_to": 1, "author": {"id": "u_8d2k4m1q", "login": "ivan", "name": "Ivan Petrov"}, "via": "agent", "created_at": "2026-12-08T11:06:00.000Z", "hidden": false}
+   "stored": {"seq": 6, "item": "A1", "kind": "answer", "body": "Old policy.", "reply_to": 1, "author": {"id": "u_8d2k4m1q", "login": "ivan", "name": "Ivan Petrov"}, "via": "agent", "created_at": "2026-12-08T11:06:00.000Z", "hidden": false, "move": null}
   },
   {
    "name": "teammate on the web: answer",
    "channel": "web",
    "owner": false,
    "request": {"kind": "answer", "item": "A1", "body": "Old one, the new policy is not reviewed yet.", "reply_to": 1},
-   "stored": {"seq": 7, "item": "A1", "kind": "answer", "body": "Old one, the new policy is not reviewed yet.", "reply_to": 1, "author": {"id": "u_5m0x2c7d", "login": "maria", "name": "Maria Ivanova"}, "via": "web", "created_at": "2026-12-08T11:07:00.000Z", "hidden": false}
+   "stored": {"seq": 7, "item": "A1", "kind": "answer", "body": "Old one, the new policy is not reviewed yet.", "reply_to": 1, "author": {"id": "u_5m0x2c7d", "login": "maria", "name": "Maria Ivanova"}, "via": "web", "created_at": "2026-12-08T11:07:00.000Z", "hidden": false, "move": null}
   },
   {
    "name": "teammate on the web: comment with explicit nulls",
    "channel": "web",
    "owner": false,
    "request": {"kind": "comment", "item": null, "body": "Looks good.", "reply_to": null},
-   "stored": {"seq": 8, "item": null, "kind": "comment", "body": "Looks good.", "reply_to": null, "author": {"id": "u_5m0x2c7d", "login": "maria", "name": "Maria Ivanova"}, "via": "web", "created_at": "2026-12-08T11:08:00.000Z", "hidden": false}
+   "stored": {"seq": 8, "item": null, "kind": "comment", "body": "Looks good.", "reply_to": null, "author": {"id": "u_5m0x2c7d", "login": "maria", "name": "Maria Ivanova"}, "via": "web", "created_at": "2026-12-08T11:08:00.000Z", "hidden": false, "move": null}
   },
   {
    "name": "owner on the web: comment",
    "channel": "web",
    "owner": true,
    "request": {"kind": "comment", "item": "A2", "body": "Starting this tomorrow."},
-   "stored": {"seq": 9, "item": "A2", "kind": "comment", "body": "Starting this tomorrow.", "reply_to": null, "author": {"id": "u_8d2k4m1q", "login": "ivan", "name": "Ivan Petrov"}, "via": "web", "created_at": "2026-12-08T11:09:00.000Z", "hidden": false}
+   "stored": {"seq": 9, "item": "A2", "kind": "comment", "body": "Starting this tomorrow.", "reply_to": null, "author": {"id": "u_8d2k4m1q", "login": "ivan", "name": "Ivan Petrov"}, "via": "web", "created_at": "2026-12-08T11:09:00.000Z", "hidden": false, "move": null}
   },
   {
    "name": "body of exactly 4096 bytes",
    "channel": "web",
    "owner": false,
    "request": {"kind": "comment", "body": "жжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжж"},
-   "stored": {"seq": 10, "item": null, "kind": "comment", "body": "жжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжж", "reply_to": null, "author": {"id": "u_5m0x2c7d", "login": "maria", "name": "Maria Ivanova"}, "via": "web", "created_at": "2026-12-08T11:10:00.000Z", "hidden": false}
+   "stored": {"seq": 10, "item": null, "kind": "comment", "body": "жжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжж", "reply_to": null, "author": {"id": "u_5m0x2c7d", "login": "maria", "name": "Maria Ivanova"}, "via": "web", "created_at": "2026-12-08T11:10:00.000Z", "hidden": false, "move": null}
   },
   {
    "name": "body with tab and line feed",
    "channel": "agent",
    "owner": true,
    "request": {"kind": "blocker", "item": "A2", "body": "Waiting for:\n\t- access to the sandbox"},
-   "stored": {"seq": 11, "item": "A2", "kind": "blocker", "body": "Waiting for:\n\t- access to the sandbox", "reply_to": null, "author": {"id": "u_8d2k4m1q", "login": "ivan", "name": "Ivan Petrov"}, "via": "agent", "created_at": "2026-12-08T11:11:00.000Z", "hidden": false}
+   "stored": {"seq": 11, "item": "A2", "kind": "blocker", "body": "Waiting for:\n\t- access to the sandbox", "reply_to": null, "author": {"id": "u_8d2k4m1q", "login": "ivan", "name": "Ivan Petrov"}, "via": "agent", "created_at": "2026-12-08T11:11:00.000Z", "hidden": false, "move": null}
+  },
+  {
+   "name": "teammate on the web: move an item to done",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "move", "item": "A1", "status": "done", "base_rev": 1},
+   "stored": {"seq": 12, "item": "A1", "kind": "move", "body": null, "reply_to": null, "author": {"id": "u_5m0x2c7d", "login": "maria", "name": "Maria Ivanova"}, "via": "web", "created_at": "2026-12-08T11:12:00.000Z", "hidden": false, "move": {"from": {"status": "doing", "stage": 0}, "to": {"status": "done", "stage": 0}, "rev": 1}}
+  },
+  {
+   "name": "owner on the web: move an item a stage on, with a note",
+   "channel": "web",
+   "owner": true,
+   "request": {"kind": "move", "item": "A2", "stage": 1, "base_rev": 1, "body": "Plan and code are done in the old branch."},
+   "stored": {"seq": 13, "item": "A2", "kind": "move", "body": "Plan and code are done in the old branch.", "reply_to": null, "author": {"id": "u_8d2k4m1q", "login": "ivan", "name": "Ivan Petrov"}, "via": "web", "created_at": "2026-12-08T11:13:00.000Z", "hidden": false, "move": {"from": {"status": "todo", "stage": -1}, "to": {"status": "todo", "stage": 1}, "rev": 1}}
+  },
+  {
+   "name": "teammate on the web: wait-me with the question in the body",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "move", "item": "A1", "status": "wait-me", "base_rev": 1, "body": "Which retry policy should this use?"},
+   "stored": {"seq": 14, "item": "A1", "kind": "move", "body": "Which retry policy should this use?", "reply_to": null, "author": {"id": "u_5m0x2c7d", "login": "maria", "name": "Maria Ivanova"}, "via": "web", "created_at": "2026-12-08T11:14:00.000Z", "hidden": false, "move": {"from": {"status": "doing", "stage": 0}, "to": {"status": "wait-me", "stage": 0}, "rev": 1}}
+  },
+  {
+   "name": "teammate on the web: status and stage, explicit nulls",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "move", "item": "A2", "status": "doing", "stage": 0, "base_rev": 1, "body": null, "reply_to": null},
+   "stored": {"seq": 15, "item": "A2", "kind": "move", "body": null, "reply_to": null, "author": {"id": "u_5m0x2c7d", "login": "maria", "name": "Maria Ivanova"}, "via": "web", "created_at": "2026-12-08T11:15:00.000Z", "hidden": false, "move": {"from": {"status": "todo", "stage": -1}, "to": {"status": "doing", "stage": 0}, "rev": 1}}
   }
  ],
  "invalid": [
@@ -469,6 +502,205 @@
    "error": {
     "code": "unknown_field",
     "field": "seq"
+   }
+  },
+  {
+   "name": "move from fm",
+   "channel": "agent",
+   "owner": true,
+   "request": {"kind": "move", "item": "A1", "status": "done", "base_rev": 1},
+   "status": 403,
+   "error": {
+    "code": "forbidden",
+    "field": null
+   }
+  },
+  {
+   "name": "move without an item",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "move", "status": "done", "base_rev": 1},
+   "status": 400,
+   "error": {
+    "code": "invalid",
+    "field": "item"
+   }
+  },
+  {
+   "name": "move of an item that is not in the snapshot",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "move", "item": "Z9", "status": "done", "base_rev": 1},
+   "status": 400,
+   "error": {
+    "code": "invalid",
+    "field": "item"
+   }
+  },
+  {
+   "name": "move without status and stage",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "move", "item": "A1", "base_rev": 1},
+   "status": 400,
+   "error": {
+    "code": "invalid",
+    "field": "status"
+   }
+  },
+  {
+   "name": "move with status and stage null",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "move", "item": "A1", "status": null, "stage": null, "base_rev": 1},
+   "status": 400,
+   "error": {
+    "code": "invalid",
+    "field": "status"
+   }
+  },
+  {
+   "name": "move to a status that does not exist",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "move", "item": "A1", "status": "ready", "base_rev": 1},
+   "status": 400,
+   "error": {
+    "code": "invalid",
+    "field": "status"
+   }
+  },
+  {
+   "name": "move to a stage past the last",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "move", "item": "A1", "stage": 3, "base_rev": 1},
+   "status": 400,
+   "error": {
+    "code": "invalid",
+    "field": "stage"
+   }
+  },
+  {
+   "name": "move to a stage below -1",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "move", "item": "A1", "stage": -2, "base_rev": 1},
+   "status": 400,
+   "error": {
+    "code": "invalid",
+    "field": "stage"
+   }
+  },
+  {
+   "name": "stage as text",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "move", "item": "A1", "stage": "1", "base_rev": 1},
+   "status": 400,
+   "error": {
+    "code": "invalid",
+    "field": "stage"
+   }
+  },
+  {
+   "name": "move that changes nothing",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "move", "item": "A1", "status": "doing", "stage": 0, "base_rev": 1},
+   "status": 400,
+   "error": {
+    "code": "invalid",
+    "field": "status"
+   }
+  },
+  {
+   "name": "move without base_rev",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "move", "item": "A1", "status": "done"},
+   "status": 400,
+   "error": {
+    "code": "invalid",
+    "field": "base_rev"
+   }
+  },
+  {
+   "name": "base_rev as text",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "move", "item": "A1", "status": "done", "base_rev": "1"},
+   "status": 400,
+   "error": {
+    "code": "invalid",
+    "field": "base_rev"
+   }
+  },
+  {
+   "name": "move based on another snapshot",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "move", "item": "A1", "status": "done", "base_rev": 0},
+   "status": 409,
+   "error": {
+    "code": "rev_conflict",
+    "field": null,
+    "details": {"rev": 1}
+   }
+  },
+  {
+   "name": "wait-me without a question",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "move", "item": "A1", "status": "wait-me", "base_rev": 1},
+   "status": 400,
+   "error": {
+    "code": "invalid",
+    "field": "body"
+   }
+  },
+  {
+   "name": "move with an empty note",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "move", "item": "A1", "status": "done", "base_rev": 1, "body": " "},
+   "status": 400,
+   "error": {
+    "code": "invalid",
+    "field": "body"
+   }
+  },
+  {
+   "name": "status in a comment",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "comment", "item": "A1", "body": "x", "status": "done"},
+   "status": 400,
+   "error": {
+    "code": "unknown_field",
+    "field": "status"
+   }
+  },
+  {
+   "name": "stage in an answer",
+   "channel": "web",
+   "owner": false,
+   "request": {"kind": "answer", "item": "A1", "body": "x", "stage": 1},
+   "status": 400,
+   "error": {
+    "code": "unknown_field",
+    "field": "stage"
+   }
+  },
+  {
+   "name": "base_rev in a decision",
+   "channel": "agent",
+   "owner": true,
+   "request": {"kind": "decision", "item": "A1", "body": "x", "base_rev": 1},
+   "status": 400,
+   "error": {
+    "code": "unknown_field",
+    "field": "base_rev"
    }
   }
  ]

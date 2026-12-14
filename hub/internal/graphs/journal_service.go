@@ -15,13 +15,17 @@ import (
 	"github.com/makspost5/Flagman/hub/internal/store"
 )
 
-// entryRequest is a checked POST entries body: kind and body are set, the references are
-// checked against the graph in addEntry.
+// entryRequest is a checked POST entries body: kind is set, and body unless it is a move
+// without a note; the references are checked against the graph in addEntry. A move has
+// baseRev, and status or stage.
 type entryRequest struct {
 	kind    string
-	body    string
+	body    *string
 	item    *string
 	replyTo *int64
+	status  *string
+	stage   *int64
+	baseRev *int64
 }
 
 // addEntry appends an entry by who to graph id. With an Idempotency-Key a repeat gets the
@@ -31,6 +35,7 @@ func (s *Service) addEntry(ctx context.Context, who auth.Identity, id string, re
 	now := s.now()
 	at := store.Stamp(now)
 	var out reply
+	var record *store.AuditRecord
 	err := store.InTx(ctx, s.db, func(tx *sql.Tx) error {
 		kept, found, err := s.replayed(ctx, tx, key, now)
 		if err != nil {
@@ -63,7 +68,25 @@ func (s *Service) addEntry(ctx context.Context, who auth.Identity, id string, re
 		if via == viaAgent && cur.meta.Owner.ID != who.User.ID {
 			return ErrAgentNotOwner
 		}
-		if req.item != nil {
+		var move *moveInfo
+		if req.kind == kindMove {
+			if *req.baseRev != cur.meta.Rev { // before the item: the person saw another graph
+				return &RevConflict{Rev: cur.meta.Rev, BaseRev: *req.baseRev}
+			}
+			snap, err := snapshotBody(ctx, tx, id, cur.meta.Rev)
+			if err != nil {
+				return err
+			}
+			places, stages, err := placesOf([]byte(snap))
+			if err != nil {
+				return err
+			}
+			from, to, p := decideMove(places, stages, *req.item, req.status, req.stage)
+			if p != nil {
+				return p
+			}
+			move = &moveInfo{From: from, To: to, Rev: cur.meta.Rev}
+		} else if req.item != nil {
 			snap, err := snapshotBody(ctx, tx, id, cur.meta.Rev)
 			if err != nil {
 				return err
@@ -86,10 +109,17 @@ func (s *Service) addEntry(ctx context.Context, who auth.Identity, id string, re
 			}
 		}
 		seq := cur.meta.LastSeq + 1
-		err = appendEntry(ctx, tx, id, seq, newEntry{item: req.item, kind: req.kind, body: &req.body,
-			replyTo: req.replyTo, authorID: who.User.ID, via: via, at: at})
+		err = appendEntry(ctx, tx, id, seq, newEntry{item: req.item, kind: req.kind, body: req.body,
+			replyTo: req.replyTo, authorID: who.User.ID, via: via, at: at, move: move})
 		if err != nil {
 			return err
+		}
+		if move != nil {
+			record = &store.AuditRecord{Event: "item_moved", Attrs: []any{"graph", id, "user", who.User.ID,
+				"login", who.User.Login, "seq", seq, "item", *req.item, "from", move.From, "to", move.To}}
+			if err := s.audit.Add(ctx, tx, *record); err != nil {
+				return err
+			}
 		}
 		e, err := loadEntry(ctx, tx, id, seq)
 		if err != nil {
@@ -106,6 +136,9 @@ func (s *Service) addEntry(ctx context.Context, who auth.Identity, id string, re
 		return nil
 	})
 	if err == nil {
+		if record != nil {
+			s.audit.Emit(*record)
+		}
 		s.streams.notify(id) // a repeat wakes the streams for nothing, and they send nothing
 	}
 	return out, err
@@ -220,6 +253,7 @@ type exportDoc struct {
 	Graph    metadata       `json:"graph"`
 	Snapshot snapshotAnswer `json:"snapshot"`
 	Entries  []entry        `json:"entries"`
+	Changes  []itemChange   `json:"item_changes"`
 }
 
 // export returns the graph, its snapshot and its whole journal as of one moment, and
@@ -241,8 +275,12 @@ func (s *Service) export(ctx context.Context, who auth.Identity, id, base string
 		if err != nil {
 			return err
 		}
+		changes, err := allChanges(ctx, tx, id)
+		if err != nil {
+			return err
+		}
 		g.meta.URL = base + "/g/" + id
-		out = exportDoc{Format: "flagman-hub-export", Version: 1, Graph: g.meta, Entries: list,
+		out = exportDoc{Format: "flagman-hub-export", Version: 1, Graph: g.meta, Entries: list, Changes: changes,
 			Snapshot: snapshotAnswer{Rev: g.meta.Rev, UpdatedAt: g.meta.UpdatedAt, WaitSince: waitSince(g.waits),
 				Snapshot: json.RawMessage(snap)}}
 		return s.audit.Add(ctx, tx, record)
