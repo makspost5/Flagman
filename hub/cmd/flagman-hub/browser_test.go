@@ -294,6 +294,8 @@ func TestGraphPageInBrowser(t *testing.T) {
 		"@ivan",
 		"This entry was hidden.",
 		"Cycle one",
+		`id="notesBtn"`, "💬 Notes", // the notes on the whole graph open from a button
+		"<textarea", // A1 waits for an answer: its box is open at once
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("the page lacks %q", want)
@@ -306,6 +308,12 @@ func TestGraphPageInBrowser(t *testing.T) {
 		if strings.Contains(html, hidden) {
 			t.Errorf("the page shows the text of a hidden entry: %s", hidden)
 		}
+	}
+	if !regexp.MustCompile(`<h4>Notes \(\d+\)</h4>`).MatchString(html) {
+		t.Error("the notes of A1 have no heading with their count")
+	}
+	if regexp.MustCompile(`<aside class="detail" id="detail" hidden`).MatchString(html) {
+		t.Error("the card is hidden while an item is picked")
 	}
 	if n := strings.Count(html, `<g class="node `); n != 4 {
 		t.Errorf("%d nodes in the graph, want 4", n)
