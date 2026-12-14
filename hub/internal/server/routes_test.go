@@ -42,6 +42,7 @@ func TestRoutes(t *testing.T) {
 		{"POST", "/tokens/revoke-user", "POST /tokens/revoke-user", "/internal/auth.(*Service).TokensRevokeUser-fm"},
 		{"GET", "/api/v1/info", "GET /api/v1/info", "handleInfo"},
 		{"GET", "/api/v1/me", "GET /api/v1/me", "handleMe"},
+		{"GET", "/api/v1/graphs", "GET /api/v1/graphs", "/internal/graphs.(*Service).List-fm"},
 		{"POST", "/api/v1/graphs", "POST /api/v1/graphs", "/internal/graphs.(*Service).Create-fm"},
 		{"GET", "/api/v1/graphs/abc", "GET /api/v1/graphs/{id}", "/internal/graphs.(*Service).Get-fm"},
 		{"DELETE", "/api/v1/graphs/abc", "DELETE /api/v1/graphs/{id}", "/internal/graphs.(*Service).Delete-fm"},

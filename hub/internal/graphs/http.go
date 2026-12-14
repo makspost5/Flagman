@@ -266,3 +266,20 @@ func writeRaw(w http.ResponseWriter, status int, body []byte) {
 	_, _ = w.Write(body)
 	_, _ = w.Write([]byte("\n"))
 }
+
+// List is GET /api/v1/graphs: the graphs the caller can open (#101).
+func (s *Service) List(w http.ResponseWriter, r *http.Request) {
+	who := auth.FromContext(r.Context())
+	if !who.SignedIn() {
+		api.Unauthorized(w)
+		return
+	}
+	graphs, err := s.list(r.Context(), who, s.base(r))
+	if err != nil {
+		s.fail(w, "list graphs", err)
+		return
+	}
+	api.JSON(w, http.StatusOK, struct {
+		Graphs []listEntry `json:"graphs"`
+	}{graphs})
+}

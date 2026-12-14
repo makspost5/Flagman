@@ -34,7 +34,7 @@
       owner: "владелец",
       signOut: "Выйти",
       sessions: "Сессии", changes: "Последние изменения",
-      tabGraph: "Граф", tabList: "Список",
+      allGraphs: "Все графы", tabGraph: "Граф", tabList: "Список",
       dirLr: "→ Слева направо", dirLrTip: "Зависимости слева направо",
       dirTb: "↓ Сверху вниз", dirTbTip: "Зависимости сверху вниз",
       zoomIn: "Приблизить", zoomOut: "Отдалить", fit: "Вписать", fitTip: "Показать весь граф",
@@ -84,7 +84,7 @@
       owner: "owner",
       signOut: "Sign out",
       sessions: "Sessions", changes: "Recent changes",
-      tabGraph: "Graph", tabList: "List",
+      allGraphs: "All graphs", tabGraph: "Graph", tabList: "List",
       dirLr: "→ Left to right", dirLrTip: "Dependencies left to right",
       dirTb: "↓ Top to bottom", dirTbTip: "Dependencies top to bottom",
       zoomIn: "Zoom in", zoomOut: "Zoom out", fit: "Fit", fitTip: "Show the whole graph",
@@ -353,6 +353,9 @@
     if (!stale.hidden) stale.textContent = tr.stale(tr.span(synced));
     const who = $("who"); who.replaceChildren();
     if (me) {
+      const home = h("a", null, tr.allGraphs);
+      home.href = "/";
+      add(who, home);
       add(who, person(me));
       // a plain form: the browser sends Origin with it, as the hub requires
       const f = h("form", { method: "post", action: "/auth/signout" }, h("button", { type: "submit" }, tr.signOut));

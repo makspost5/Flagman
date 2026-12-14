@@ -271,6 +271,7 @@ happens on the web and is not part of this protocol.
 | `POST /api/v1/token` | anyone | Device flow poll and refresh. |
 | `POST /api/v1/token/revoke` | anyone with the token | Revoke a sign-in by its refresh or access token. |
 | `GET /api/v1/me` | signed in | The current user. |
+| `GET /api/v1/graphs` | signed in | The graphs the caller can open, with title and progress. |
 | `POST /api/v1/graphs` | signed in | Publish a graph with its first snapshot; the caller owns it. |
 | `GET /api/v1/graphs/{id}` | signed in | Graph metadata. |
 | `DELETE /api/v1/graphs/{id}` | owner; admin from the web | Delete the graph, its snapshots and its journal. |
@@ -284,8 +285,8 @@ happens on the web and is not part of this protocol.
 | `GET /api/v1/graphs/{id}/export` | signed in | The graph, its snapshot and journal in one document. |
 
 "Signed in" means any person who passed SSO (role `member` or `admin`, issue #57): every
-signed-in person may read every graph of the installation. There is no endpoint that lists
-graphs: people open a graph by its link.
+signed-in person may read every graph of the installation, and `GET /api/v1/graphs` lists
+them all.
 
 Unless stated otherwise, a missing graph gets `404 not_found`, and a request without valid
 credentials gets `401 unauthorized` before anything else is checked (see the order of
@@ -357,6 +358,40 @@ pointing at `/api/v1/graphs/{id}`.
   endpoint of this graph. The web page warns when it is old. It moves even when nothing in
   the graph changed.
 - `last_seq`: the `seq` of the newest journal entry, `0` when there is none.
+
+### `GET /api/v1/graphs`
+
+The graphs the caller can open (today every graph of the installation), the most recently
+updated snapshot first (`updated_at`; answers and comments do not move a graph). `200`:
+
+```json
+{
+  "graphs": [
+    {
+      "id": "k7q2m9x4p1ab",
+      "url": "https://hub.example.com/g/k7q2m9x4p1ab",
+      "owner": {"id": "u_8d2k4m1q", "login": "ivan", "name": "Ivan Petrov"},
+      "created_at": "2026-12-08T07:59:26.123Z",
+      "rev": 14,
+      "updated_at": "2026-12-09T10:02:11.481Z",
+      "owner_synced_at": "2026-12-09T10:02:11.481Z",
+      "last_seq": 6,
+      "key": "T-1",
+      "title": "Payments retry",
+      "mine": true,
+      "items": {"total": 9, "done": 4, "waiting": 1}
+    }
+  ]
+}
+```
+
+- Each graph has the fields of the [graph metadata](#graph-metadata), and from its current
+  snapshot:
+  - `key`, `title`: the snapshot's `task.key` and `task.title`, `null` when missing or empty;
+  - `items`: how many items it has, how many are `done`, and how many wait on a person
+    (`wait-me`).
+- `mine`: the caller owns the graph.
+- An empty hub answers `{"graphs": []}`. The list has no paging in version 1.
 
 ### `DELETE /api/v1/graphs/{id}`
 

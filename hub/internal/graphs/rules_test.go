@@ -103,3 +103,13 @@ func TestNewGraphID(t *testing.T) {
 		seen[id] = true
 	}
 }
+
+func TestSummarize(t *testing.T) {
+	if s := summarize("not json"); s.title != nil || s.total != 0 {
+		t.Fatalf("not json: %+v", s)
+	}
+	s := summarize(`{"task":{"key":"","title":"T"},"items":[{"status":"review"},{"status":"done"},{"status":"wait-me"},{}]}`)
+	if s.key != nil || s.title == nil || *s.title != "T" || s.total != 4 || s.done != 1 {
+		t.Fatalf("summary: %+v", s)
+	}
+}

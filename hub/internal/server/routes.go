@@ -38,6 +38,7 @@ func addRoutes(mux *http.ServeMux, o Options) {
 	mux.HandleFunc("GET /api/v1/info", handleInfo(o.Version, o.BaseURL))
 	mux.HandleFunc("GET /api/v1/me", handleMe())
 	if g := o.Graphs; g != nil { // nil in tests of the server alone
+		mux.HandleFunc("GET /api/v1/graphs", g.List)
 		mux.HandleFunc("POST /api/v1/graphs", g.Create)
 		mux.HandleFunc("GET /api/v1/graphs/{id}", g.Get)
 		mux.HandleFunc("DELETE /api/v1/graphs/{id}", g.Delete)
