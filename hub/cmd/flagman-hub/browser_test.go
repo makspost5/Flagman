@@ -336,6 +336,8 @@ func TestGraphPageInBrowser(t *testing.T) {
 	}
 	for _, want := range []string{
 		`data-rev="1"`,
+		`id="completed">0 / 4`, `id="remaining">Remaining 4`, `id="percentage">0%`,
+		`class="diagram"`, `id="infoBar"`,
 		"Answered, waiting for the agent",
 		"Which way? &lt;img src=/xss-hit?wait",     // the question, as text
 		"Ivan's note &lt;img src=/xss-hit?comment", // a note

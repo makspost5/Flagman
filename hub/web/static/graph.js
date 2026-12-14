@@ -16,6 +16,8 @@
 
   const I18N = {
     ru: {
+      overview: "Сводка графа", theme: "Сменить тему", full: "Во весь экран (F)", left: "Осталось",
+      stagesDone: "Пройдено стадий", needsYou: "Ждут вас",
       title: "Граф",
       state: { "wait-me": "Ждёт ответа", doing: "В работе", review: "На ревью", ready: "Можно начать", blocked: "Ждёт других", done: "Готово",
         todo: "Не начата" },
@@ -81,6 +83,8 @@
       appeared: "появился", removed: "удалён"
     },
     en: {
+      overview: "Graph overview", theme: "Switch theme", full: "Full screen (F)", left: "Remaining",
+      stagesDone: "Stages reached", needsYou: "Waiting",
       title: "Graph",
       state: { "wait-me": "Waiting for an answer", doing: "In progress", review: "In review", ready: "Ready to start", blocked: "Waiting on others",
         done: "Done", todo: "Not started" },
@@ -148,7 +152,7 @@
   };
   const STATUSES = ["todo", "doing", "wait-me", "review", "done"]; // snapshot-fields.json, items[].status
   const ORDER = ["wait-me", "doing", "review", "ready", "blocked", "done"];
-  const BAR_ORDER = ["done", "wait-me", "doing", "review", "ready", "blocked"];
+  const BAR_ORDER = ["done", "doing", "review", "wait-me", "ready", "blocked"];
   const BODY_MAX = 4096; // bytes of UTF-8, protocol "Entry"
   const STALE_MIN = 30; // minutes without the owner's fm before the page says so
   const SVG = "http://www.w3.org/2000/svg";
@@ -227,7 +231,7 @@
   let hash = ""; try { hash = decodeURIComponent(location.hash.slice(1)); } catch (e) { }
   const view = {
     lang: oneOf(store.get("fm-lang"), ["ru", "en"]),
-    dir: oneOf(store.get("fm-dir"), ["lr", "tb"]) || "lr",
+    dir: oneOf(store.get("fm-dir"), ["lr", "tb"]) || (innerWidth < 680 ? "tb" : "lr"),
     tab: oneOf(store.get("fm-tab"), ["graph", "list"]) || "graph",
     sel: hash || null,
     notes: false, // the notes on the whole graph are open
@@ -241,6 +245,130 @@
   let depth = dict(), cols = [], answeredBy = dict(), lastMove = dict();
   let hist = null; // the history of the open card's item: {id, rev, changes, more}
 
+  // The graph and list keep their viewport when a panel opens.
+  const info = $("info");
+  function liveConflict(c) {
+    return byId[c.a] && byId[c.b] && byId[c.a].state !== "done" && byId[c.b].state !== "done";
+  }
+  function stageProgress(it) {
+    const n = it.status === "done" ? STAGES.length : (Number.isInteger(it.stage) ? it.stage + 1 : 0);
+    return tr.stagesDone + " " + n + " / " + STAGES.length;
+  }
+  function updateOverview() {
+    const total = G.items.length, done = counts.done || 0;
+    $("percentage").textContent = (total ? Math.round(done * 100 / total) : 0) + "%";
+    $("completed").textContent = done + " / " + total;
+    $("remaining").textContent = tr.left + " " + (total - done);
+    $("totals").textContent = tr.state.done + " " + done + " / " + total + " · " + $("remaining").textContent;
+    $("infoTitle").textContent = $("title").textContent;
+    $("infoBar").replaceChildren(...Array.from($("bar").children, function (n) { return n.cloneNode(true); }));
+    $("infoLegend").replaceChildren(...Array.from($("legend").children, function (n) { return n.cloneNode(true); }));
+    const waiting = G.items.filter(function (it) { return it.state === "wait-me" && !it.answered; });
+    const attention = $("attention");
+    attention.hidden = !waiting.length;
+    attention.textContent = "⚑ " + tr.needsYou + " " + waiting.length;
+    const conflicts = (G.conflicts || []).filter(liveConflict);
+    $("conflicts").hidden = !conflicts.length;
+    $("conflicts").textContent = "⚠ " + tr.conflicts + " " + conflicts.length;
+    $("hints").querySelectorAll("li").forEach(function (li) {
+      li.classList.toggle("warning", li.textContent.includes("⚠"));
+    });
+  }
+  function showInfo(conflict) {
+    if (!G) return;
+    closePanels();
+    info.hidden = false;
+    const at = conflict && $("hints").querySelector(".warning");
+    const pair = conflict && (G.conflicts || []).find(liveConflict);
+    if (pair) highlight(pair.a);
+    info.scrollTop = at ? at.offsetTop - 48 : 0;
+    $("dismiss").focus({ preventScroll: true });
+  }
+  function closePanels() {
+    info.hidden = true;
+    if (!$("detail").hidden) clearSelection();
+    else if (G) highlight(null);
+  }
+  $("dismiss").addEventListener("click", function () { closePanels(); $("title").focus(); });
+  ["title", "summary", "conflicts"].forEach(function (id) {
+    $(id).addEventListener("click", function () {
+      if (!info.hidden && id !== "conflicts") closePanels(); else showInfo(id === "conflicts");
+    });
+  });
+  $("attention").addEventListener("click", function () {
+    const waiting = G.items.filter(function (it) { return it.state === "wait-me" && !it.answered; });
+    const i = waiting.findIndex(function (it) { return it.id === view.sel; });
+    if (waiting.length) select(waiting[(i + 1) % waiting.length].id);
+  });
+  const systemTheme = matchMedia("(prefers-color-scheme: dark)");
+  function applyTheme() {
+    const theme = oneOf(store.get("fm-theme"), ["dark", "light"]);
+    document.documentElement.dataset.theme = theme || (systemTheme.matches ? "dark" : "light");
+  }
+  applyTheme();
+  systemTheme.addEventListener("change", applyTheme);
+  $("theme").addEventListener("click", function () {
+    const root = document.documentElement;
+    root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+    store.set("fm-theme", root.dataset.theme);
+  });
+  function focusMode(on) {
+    document.body.classList.toggle("focus", on);
+    $("restore").hidden = !on;
+    if (view.tab === "graph") fit();
+  }
+  async function toggleFull() {
+    if (document.body.classList.contains("focus")) {
+      focusMode(false);
+      if (document.fullscreenElement) await document.exitFullscreen();
+      return;
+    }
+    closePanels();
+    if (view.tab !== "graph") setTab("graph");
+    focusMode(true);
+    try { await document.documentElement.requestFullscreen(); } catch (e) { /* keep the compact view */ }
+  }
+  $("full").addEventListener("click", toggleFull);
+  $("restore").addEventListener("click", toggleFull);
+  document.addEventListener("fullscreenchange", function () { focusMode(!!document.fullscreenElement); });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") {
+      if (!info.hidden || !$("detail").hidden) closePanels();
+      else if (document.body.classList.contains("focus")) toggleFull();
+      return;
+    }
+    if (e.ctrlKey || e.altKey || e.metaKey || e.target instanceof Element && e.target.closest("textarea, input, select, [contenteditable]")) return;
+    if (e.code === "KeyF" && !e.repeat) toggleFull();
+    if (view.tab !== "graph") return;
+    if (e.key === "0") fit();
+    if (e.key === "+" || e.key === "-") zoomAt(box.clientWidth / 2, box.clientHeight / 2, e.key === "+" ? 1.25 : 0.8);
+    if ((e.key === "Enter" || e.key === " ") && e.target.matches(".node, .cfl")) {
+      e.preventDefault();
+      if (e.target.matches(".node")) select(e.target.dataset.id);
+      else select(e.target.dataset.a);
+    }
+  });
+
+  // SVG text does not ellipsize. Keep long ids, translations and stage counts inside their node.
+  // Measure labels together, then constrain the ones that would overlap.
+  function sizeNodes() {
+    if (!box.clientWidth) return;
+    const limits = { nid: 0.4, nmeta: 0.48, ntitle: 0.89, nstate: 0.54 };
+    const changes = [];
+    box.querySelectorAll("text[textLength]").forEach(function (t) { t.removeAttribute("textLength"); });
+    box.querySelectorAll(".node").forEach(function (node) {
+      const width = Number(node.querySelector(".box").getAttribute("width"));
+      node.querySelectorAll("text").forEach(function (txt) {
+        const limit = width * limits[txt.classList.contains("nstate") ? "nstate" : txt.classList[0]];
+        if (txt.getComputedTextLength() > limit) changes.push([txt, limit]);
+      });
+    });
+    changes.forEach(function (pair) {
+      pair[0].setAttribute("textLength", pair[1]);
+      pair[0].setAttribute("lengthAdjust", "spacingAndGlyphs");
+    });
+  }
+
   function langOf() {
     const l = view.lang || (G && G.lang);
     return l === "ru" || l === "en" ? l : "en";
@@ -250,7 +378,10 @@
     tr = I18N[lang];
     document.documentElement.lang = lang;
     document.querySelectorAll("[data-t]").forEach(function (e) { e.textContent = tr[e.dataset.t]; });
-    document.querySelectorAll("[data-tt]").forEach(function (e) { e.title = tr[e.dataset.tt]; });
+    document.querySelectorAll("[data-tt]").forEach(function (e) {
+      e.title = tr[e.dataset.tt];
+      if (e.id !== "title" && e.id !== "summary") e.setAttribute("aria-label", e.title);
+    });
     document.querySelectorAll("[data-lang]").forEach(function (b) { b.classList.toggle("on", b.dataset.lang === lang); });
   }
   function setTitle() {
@@ -373,6 +504,7 @@
     paintHeader();
     paintProgress();
     paintHints();
+    updateOverview();
     paintSessions();
     paintChanges();
     paintList();
@@ -387,6 +519,7 @@
     markAnswered();
     setTitle();
     paintHints();
+    updateOverview();
     paintList();
     paintNodeStates();
     paintSelection();
@@ -436,7 +569,7 @@
       span.style.width = (100 * counts[x] / total) + "%"; // CSSOM, which the CSP allows
       bar.appendChild(span);
     });
-    fill($("legend"), BAR_ORDER.map(function (x) {
+    fill($("legend"), BAR_ORDER.filter(function (x) { return counts[x]; }).map(function (x) {
       return h("span", null, h("span", { class: "dot c-" + x }), tr.state[x] + ": ", h("b", null, String(counts[x])));
     }));
   }
@@ -452,8 +585,7 @@
     if (review.length) out.push([h("b", null, tr.inReview), " ", refs(review)]);
     const free = ids(function (it) { return it.state === "ready" && !it.session; });
     if (free.length) out.push([h("b", null, tr.free), " ", refs(free)]);
-    const live = function (id) { return byId[id] && byId[id].state !== "done"; };
-    (G.conflicts || []).filter(function (c) { return live(c.a) && live(c.b); }).forEach(function (c) {
+    (G.conflicts || []).filter(liveConflict).forEach(function (c) {
       out.push([h("span", { class: "warn" }, "⚠"), " ", ref(c.a), " " + tr.and + " ", ref(c.b), " ", tr.conflict, " ", c.why]);
     });
     const blocked = G.items.filter(function (it) { return it.state === "blocked"; });
@@ -533,6 +665,8 @@
   const mainBox = document.querySelector(".main"), notesBtn = $("notesBtn");
   let panelOpen = false; // the page starts with the card hidden
   notesBtn.addEventListener("click", function () {
+    info.hidden = true;
+    detail.scrollTop = 0;
     const open = !view.notes || !!view.sel;
     view.notes = open; view.sel = null; setHash(null);
     paintSelection();
@@ -558,7 +692,6 @@
       panelOpen = open;
       detail.hidden = !open;
       mainBox.classList.toggle("nodetail", !open);
-      refit(); // the graph's box changed width
     }
     if (!open) return;
     const closer = h("button", { type: "button", class: "close", "aria-label": tr.close, title: tr.close }, "×");
@@ -591,7 +724,7 @@
         const cls = i <= it.stage || it.status === "done" ? "done" : (i === it.stage + 1 ? "cur" : "");
         add(pipe, h("span", { class: cls || null }, x));
       });
-      out.push(pipe);
+      out.push(h("h4", null, stageProgress(it)), pipe);
     }
     if (it.wait) {
       out.push(h("div", { class: "ask" + (it.answered ? " answered" : "") }, h("b", null, tr.ask), " ", it.wait,
@@ -907,8 +1040,8 @@
     }
     const TB = dir === "tb";
     // Layout runs in flow coordinates: u along the arrows, v across them; xy() turns them into screen x,y.
-    const FL = TB ? 50 : 168, CR = TB ? 156 : 50, NG = TB ? 14 : 12, LS = 12, PORT = 16;
-    const PRE = 46, POST = 16, PV = 16, M = 18, TS = 12, MINGAP = TB ? 36 : 40;
+    const FL = TB ? 78 : 212, CR = TB ? 194 : 78, NG = TB ? 22 : 24, LS = 12, PORT = 16;
+    const PRE = 46, POST = 16, PV = 16, M = 18, TS = 12, MINGAP = TB ? 48 : 64;
     const xy = function (u, v) { return TB ? v + "," + u : u + "," + v; };
     // Each layer holds nodes plus one narrow lane per arrow that skips that layer.
     const L = cols.map(function (c) { return c.map(function (it) { return { id: it.id, it: it }; }); });
@@ -1067,7 +1200,7 @@
       return s("marker", { id: id, viewBox: "0 0 10 10", refX: "9.5", refY: "5", markerUnits: "userSpaceOnUse", markerWidth: "8", markerHeight: "8", orient: "auto" },
         s("path", { class: cls, d: "M0,0L10,5L0,10z" }));
     };
-    const svg = s("svg", null, s("defs", null, marker("am", "mk-met"), marker("au", "mk-unmet")));
+    const svg = s("svg", { class: "diagram" }, s("defs", null, marker("am", "mk-met"), marker("au", "mk-unmet")));
     // Each arrow over a halo in the canvas colour, so crossing arrows do not read as joined.
     edges.forEach(function (e, k) {
       const d = e.d, met = depMet(d), p = ortho(routes[k], xy, 6);
@@ -1075,7 +1208,7 @@
         s("path", { class: "edge " + (met ? "met" : "unmet") + (d.kind === "part" ? " part" : ""), "data-a": e.a, "data-b": e.b,
           "marker-end": "url(#" + (met ? "am" : "au") + ")", d: p }, s("title", null, e.a + " → " + e.b + ": " + (d.note || ""))));
     });
-    // Conflicts: a mark on each item; the line shows only for the selected or hovered item.
+    // Active conflicts remain visible. Selecting a past conflict still reveals its line.
     const label = function (u, v) { const q = xy(u, v).split(","); return { x: +q[0] - 6, y: +q[1] + 4 }; };
     (G.conflicts || []).forEach(function (c) {
       const a = pos[c.a], b = pos[c.b]; if (!a || !b) return;
@@ -1093,22 +1226,23 @@
         p = "M" + xy(a.u, va) + " C" + xy(a.u - bend, va) + " " + xy(b.u - bend, vb2) + " " + xy(b.u, vb2);
         lab = label(a.u - bend * 0.75, (va + vb2) / 2);
       }
-      svg.append(s("g", { class: "cfl", "data-a": c.a, "data-b": c.b }, s("path", { class: "cf", d: p }, s("title", null, c.why)),
+      svg.append(s("g", { class: "cfl", "data-live": liveConflict(c) ? "yes" : null, role: "button", tabindex: 0, "aria-label": c.why, "data-a": c.a, "data-b": c.b }, s("path", { class: "cf", d: p }, s("title", null, c.why)),
         s("text", { class: "cflabel", x: lab.x, y: lab.y }, "⚠")));
     });
     G.items.forEach(function (it) {
       const p = pos[it.id], w = TB ? p.cr : FL, ht = TB ? FL : p.cr, cf = conflictsOf(it.id).length;
-      const g = s("g", { class: "node st-" + it.state, "data-id": it.id, transform: "translate(" + xy(p.u, p.v) + ")" },
+      const g = s("g", { class: "node st-" + it.state, "data-id": it.id, role: "button", tabindex: 0, transform: "translate(" + xy(p.u, p.v) + ")" },
         s("title", { class: "ntip" }),
         s("rect", { class: "box", width: w, height: ht, rx: 8 }), s("rect", { class: "tint", width: w, height: ht, rx: 8 }),
         s("text", { class: "nid", x: 10, y: 16 }, it.id, cf ? s("tspan", { class: "cfmark", dx: 5 }, "⚠" + (cf > 1 ? cf : "")) : null),
         s("text", { class: "nmeta", x: w - 8, y: 15, "text-anchor": "end" }, [it.group, it.session].filter(Boolean).join(" · ")),
-        s("text", { class: "ntitle", x: 10, y: 31 }, trunc(it.title, TB ? 23 : 25)));
+        s("text", { class: "ntitle", x: 12, y: 42 }, trunc(it.title, TB ? 23 : 25)));
+      const step = Math.min(12, (w * .36) / STAGES.length);
       STAGES.forEach(function (x, i) {
         const on = it.status === "done" || i <= it.stage;
-        g.append(s("circle", { class: "sd" + (on ? " on" : ""), cx: 13 + i * 10, cy: ht - 9, r: 3 }, s("title", null, x)));
+        g.append(s("rect", { class: "sd" + (on ? " on" : ""), x: 12 + i * step, y: ht - 16, width: step * .78, height: 4, rx: 2 }, s("title", null, x)));
       });
-      g.append(s("text", { class: "nmeta nstate", x: w - 8, y: ht - 6, "text-anchor": "end" }));
+      g.append(s("text", { class: "nmeta nstate", x: w - 12, y: ht - 11, "text-anchor": "end" }));
       svg.append(g);
     });
     fill(box, svg);
@@ -1127,29 +1261,23 @@
       n.querySelector(".nstate").textContent = (pending ? "⇢ " : "") + stateLabel(it);
       n.querySelector(".ntip").textContent = it.id + " · " + it.title + " — " + stateLabel(it);
     });
+    sizeNodes();
   }
 
   // Pan and zoom through the viewBox.
-  function applyVB() { const x = box.querySelector("svg"); if (x) x.setAttribute("viewBox", vb.x + " " + vb.y + " " + vb.w + " " + vb.h); }
+  function applyVB() {
+    $("scale").textContent = Math.round(box.clientWidth / vb.w * 100) + "%";
+    const x = box.querySelector("svg"); if (x) x.setAttribute("viewBox", vb.x + " " + vb.y + " " + vb.w + " " + vb.h);
+  }
   function fit() {
     view.moved = false;
     const bw = box.clientWidth, bh = box.clientHeight;
     if (!bw || !bh) { vb = { x: 0, y: 0, w: natural.w, h: natural.h }; applyVB(); return; }
-    const k = Math.min(bw / natural.w, bh / natural.h, 1);
+    const k = Math.min(bw / natural.w, Math.max(1, bh - 56) / natural.h, 1.65);
     vb = { w: bw / k, h: bh / k, x: 0, y: 0 };
     vb.x = (natural.w - vb.w) / 2;
+    vb.y = (natural.h - vb.h + 56 / k) / 2;
     applyVB();
-  }
-  // After the box changes size: a graph the person moved or zoomed keeps its scale and
-  // position; one they left alone fits the new box.
-  function refit() {
-    const k = box.clientWidth && vb.w ? box.clientWidth / vb.w : 0;
-    setTimeout(function () {
-      const bw = box.clientWidth, bh = box.clientHeight;
-      if (!view.moved || !k || !bw || !bh) { fit(); return; }
-      vb = { x: vb.x, y: vb.y, w: bw / k, h: bh / k };
-      applyVB();
-    }, 0);
   }
   function zoomAt(mx, my, f) {
     const bw = box.clientWidth, bh = box.clientHeight; if (!bw) return;
@@ -1185,7 +1313,7 @@
       if (z === "fit") fit(); else zoomAt(box.clientWidth / 2, box.clientHeight / 2, z === "in" ? 1.25 : 0.8);
     });
   });
-  window.addEventListener("resize", function () { fit(); });
+  window.addEventListener("resize", function () { sizeNodes(); fit(); });
 
   // ---- selection ----
 
@@ -1193,12 +1321,16 @@
     try { history.replaceState(null, "", id ? "#" + encodeURIComponent(id) : location.pathname + location.search); } catch (e) { }
   }
   function select(id) {
+    info.hidden = true;
+    if (view.sel !== id) $("detail").scrollTop = 0;
     if (!own(byId, id)) return;
     view.sel = id; view.notes = false;
     setHash(id);
     paintSelection();
   }
   function clearSelection() {
+    info.hidden = true;
+    view.notes = false;
     view.sel = null;
     setHash(null);
     paintSelection();
@@ -1218,7 +1350,12 @@
       n.classList.toggle("dim", !!it && !near[n.dataset.id]);
     });
     box.querySelectorAll(".edge").forEach(function (e) { e.classList.toggle("dim", !!it && !mine(e)); e.classList.toggle("hl", mine(e)); });
-    box.querySelectorAll(".cfl").forEach(function (g) { g.classList.toggle("on", mine(g)); });
+    const alarm = new Set();
+    box.querySelectorAll(".cfl").forEach(function (g) {
+      g.classList.toggle("on", mine(g));
+      if (mine(g) && g.hasAttribute("data-live")) { alarm.add(g.dataset.a); alarm.add(g.dataset.b); }
+    });
+    box.querySelectorAll(".node").forEach(function (n) { n.classList.toggle("alarm", alarm.has(n.dataset.id)); });
   }
   box.addEventListener("mouseover", function (e) {
     if (drag) return;
@@ -1228,28 +1365,29 @@
   box.addEventListener("mouseleave", function () { highlight(view.sel); });
   document.addEventListener("click", function (e) {
     if (dragged) { dragged = false; return; }
+    const warning = e.target.closest(".cfl"); if (warning) { select(warning.dataset.a); return; }
     const n = e.target.closest(".node"); if (n) { select(n.dataset.id); return; }
     const c = e.target.closest("[data-go]");
     if (c) { e.preventDefault(); if (!c.classList.contains("row")) setTab("graph"); select(c.dataset.go); return; }
-    if (e.target.closest("#graph")) clearSelection();
+    if (e.target.closest("#graph")) closePanels();
   });
 
   // ---- tabs, orientation, language ----
 
   function setTab(t) {
     view.tab = t;
-    document.querySelectorAll(".tabs button[data-tab]").forEach(function (b) { b.classList.toggle("on", b.dataset.tab === t); });
+    document.querySelectorAll(".tabs button[data-tab]").forEach(function (b) { b.classList.toggle("on", b.dataset.tab === t); b.setAttribute("aria-pressed", b.dataset.tab === t); });
     document.querySelectorAll(".tabs button[data-dir]").forEach(function (b) { b.hidden = t !== "graph"; });
     $("graphwrap").hidden = t !== "graph";
     $("list").hidden = t !== "list";
-    if (t === "graph") fit();
+    if (t === "graph") { sizeNodes(); if (!view.moved) fit(); }
     store.set("fm-tab", t);
   }
   document.querySelectorAll(".tabs button[data-tab]").forEach(function (b) { b.addEventListener("click", function () { setTab(b.dataset.tab); }); });
   function setDir(d) {
     view.dir = d;
     view.moved = false;
-    document.querySelectorAll(".tabs button[data-dir]").forEach(function (b) { b.classList.toggle("on", b.dataset.dir === d); });
+    document.querySelectorAll(".tabs button[data-dir]").forEach(function (b) { b.classList.toggle("on", b.dataset.dir === d); b.setAttribute("aria-pressed", b.dataset.dir === d); });
     store.set("fm-dir", d);
     if (G) { renderGraph(d); highlight(view.sel); }
   }

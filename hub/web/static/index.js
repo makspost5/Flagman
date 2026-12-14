@@ -43,12 +43,12 @@
     a.href = "/g/" + encodeURIComponent(g.id);
     const it = g.items || { total: 0, done: 0, waiting: 0 };
     const bits = [tr.done(it.done, it.total)];
-    if (it.waiting) bits.push(tr.waiting(it.waiting));
     bits.push(tr.by + " " + owner(g.owner), tr.updated + " " + when(g.updated_at));
-    const meta = h("div", "hint", bits.join(" · "));
+    const meta = h("div", "hint", it.waiting ? h("span", "needs", "⚑ ", tr.waiting(it.waiting), " · ") : null, bits.join(" · "));
     const bar = h("div", "progress");
     const fill = h("span");
-    fill.className = "fill w" + (it.total ? Math.round(10 * it.done / it.total) : 0);
+    fill.className = "fill";
+    fill.style.width = (it.total ? 100 * it.done / it.total : 0) + "%";
     bar.appendChild(fill);
     return h("li", it.waiting ? "waits" : null, a, bar, meta);
   }

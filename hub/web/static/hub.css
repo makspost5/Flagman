@@ -1,5 +1,13 @@
 :root {
   color-scheme: light dark;
+  --surface: light-dark(#fff, #212228);
+  --line: light-dark(#dce0e7, #393b46);
+  --muted: light-dark(#606778, #b0b3c1);
+  --accent: light-dark(#315dc2, #8da8ff);
+  --done: light-dark(#147553, #60d0a6);
+  --amber: light-dark(#935605, #f7bf5e);
+  background: light-dark(#f6f7fa, #141519);
+  color: light-dark(#20222b, #f2f3f6);
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
@@ -29,9 +37,9 @@ button {
   display: inline-block;
   font: inherit;
   padding: 0.4rem 1rem;
-  border: 1px solid currentColor;
-  border-radius: 4px;
-  background: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
   color: inherit;
   text-decoration: none;
   cursor: pointer;
@@ -119,43 +127,28 @@ h2 {
   padding: 0;
 }
 
-.graphs li {
-  padding: 0.6rem 0;
-  border-bottom: 1px solid rgba(127, 127, 127, 0.3);
-}
-
-.graphs li.waits {
-  border-left: 3px solid #e67e22;
-  padding-left: 0.6rem;
-}
-
 .graphs a {
   font-weight: 600;
 }
 
-.progress {
-  height: 4px;
-  margin: 0.35rem 0;
-  max-width: 20rem;
-  background: rgba(127, 127, 127, 0.25);
-  border-radius: 2px;
-}
+main.home { max-width: 64rem; margin: 0 auto; padding: 2rem clamp(1rem, 4vw, 3rem); }
+.home h1 { display: flex; align-items: center; gap: .6rem; font-size: 1.25rem; letter-spacing: -.03em; }
+.home h1 img { height: 28px; width: 28px; }
+.home h2 { margin: 1.75rem 0 .65rem; }
+.home .graphs { margin: 0; }
+.home .graphs li { position: relative; border: 1px solid var(--line); margin-bottom: .6rem;
+  background: var(--surface); padding: 1rem 1.1rem; border-radius: 12px; }
+.home .graphs li.waits { border-left: 4px solid var(--amber); }
+.home .graphs li:has(a):hover { border-color: var(--accent); }
+.graphs a { color: inherit; text-decoration: none; overflow-wrap: anywhere; }
+.graphs a::after { position: absolute; inset: 0; content: ""; }
+.home .hint { color: var(--muted); font-size: .85rem; opacity: 1; overflow-wrap: anywhere; }
+.home .progress { max-width: none; height: 6px; background: var(--line); border-radius: 3px; margin: .7rem 0; }
+.home .fill { background: var(--done); }
+.home .needs { color: var(--amber); font-weight: 600; }
 
-.progress .fill {
-  display: block;
-  height: 100%;
-  background: #27ae60;
-  border-radius: 2px;
-}
-
-.fill.w0 { width: 0; }
-.fill.w1 { width: 10%; }
-.fill.w2 { width: 20%; }
-.fill.w3 { width: 30%; }
-.fill.w4 { width: 40%; }
-.fill.w5 { width: 50%; }
-.fill.w6 { width: 60%; }
-.fill.w7 { width: 70%; }
-.fill.w8 { width: 80%; }
-.fill.w9 { width: 90%; }
-.fill.w10 { width: 100%; }
+a { color: var(--accent); }
+input { background: var(--surface); color: inherit; padding: .5rem; border: 1px solid var(--line); border-radius: 7px; box-sizing: border-box; }
+.button, button[type="submit"] { background: #535fc8; color: white; }
+button:hover, .button:hover { box-shadow: 0 0 0 2px var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
