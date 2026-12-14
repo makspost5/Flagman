@@ -353,6 +353,9 @@
     if (!stale.hidden) stale.textContent = tr.stale(tr.span(synced));
     const who = $("who"); who.replaceChildren();
     if (me) {
+      const home = h("a", null, tr.allGraphs);
+      home.href = "/";
+      add(who, home);
       add(who, person(me));
       // a plain form: the browser sends Origin with it, as the hub requires
       const f = h("form", { method: "post", action: "/auth/signout" }, h("button", { type: "submit" }, tr.signOut));
