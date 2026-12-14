@@ -68,6 +68,8 @@ func xss(tag string) string {
 // TestGraphPageInBrowser opens /g/{id} in a real headless browser, as a teammate does: the
 // page shows the graph and the notes, the answer to a question, a note that comes while the
 // page is open, and runs none of the script that people put into the graph (issue #62).
+// Then the teammate moves an item from its card (#102): the page sends the move, marks the
+// item as waiting for the owner's fm, and shows the item's history.
 // It is skipped when no Chromium-based browser is found, unless
 // FLAGMAN_HUB_TEST_BROWSER_REQUIRED is set (CI on Linux).
 func TestGraphPageInBrowser(t *testing.T) {
@@ -128,6 +130,19 @@ func TestGraphPageInBrowser(t *testing.T) {
 		defer resp.Body.Close()
 		out, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode, out, nil
+	}
+	// sendRaw is a GET as that person, with the answer's headers.
+	sendRaw := func(login, method, path string) (int, []byte, http.Header, error) {
+		req, _ := http.NewRequest(method, hub+path, nil)
+		req.Header.Set("X-Forwarded-User", login)
+		req.Header.Set("X-Forwarded-Preferred-Username", login)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return 0, nil, nil, err
+		}
+		defer resp.Body.Close()
+		out, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, out, resp.Header, nil
 	}
 	as := func(login, method, path string, body any) (int, []byte) {
 		t.Helper()
@@ -202,6 +217,8 @@ func TestGraphPageInBrowser(t *testing.T) {
 	var changes sync.WaitGroup // the changes made while the page is open
 	streamOpen := true         // the next stream may stay open (once per run of the browser)
 	live := true               // the note that comes while the page is open: on the first run only
+	drive := false             // the page gets drive.js, which acts as the person in the card
+	var movesSent []string     // the bodies of the moves the page sent
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/xss-hit" {
 			mu.Lock()
@@ -209,6 +226,40 @@ func TestGraphPageInBrowser(t *testing.T) {
 			mu.Unlock()
 			w.WriteHeader(http.StatusNoContent)
 			return
+		}
+		mu.Lock()
+		driving := drive
+		mu.Unlock()
+		if r.URL.Path == "/drive.js" {
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			io.WriteString(w, driveJS)
+			return
+		}
+		if driving && strings.HasPrefix(r.URL.Path, "/g/") {
+			// the page as the hub serves it, with its headers (the CSP too), plus drive.js:
+			// a script of the same origin, which the CSP allows
+			code, page, hdr, err := sendRaw("maria", "GET", r.URL.Path)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadGateway)
+				return
+			}
+			for k, v := range hdr {
+				if k != "Content-Length" {
+					w.Header()[k] = v
+				}
+			}
+			w.WriteHeader(code)
+			w.Write(bytes.Replace(page, []byte("</head>"), []byte(`<script src="/drive.js" defer></script></head>`), 1))
+			return
+		}
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/entries") {
+			b, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(b))
+			if bytes.Contains(b, []byte(`"kind":"move"`)) {
+				mu.Lock()
+				movesSent = append(movesSent, string(b))
+				mu.Unlock()
+			}
 		}
 		if strings.HasSuffix(r.URL.Path, "/stream") {
 			// The browser dumps the page only once no request is open, so the first stream
@@ -295,7 +346,9 @@ func TestGraphPageInBrowser(t *testing.T) {
 		"This entry was hidden.",
 		"Cycle one",
 		`id="notesBtn"`, "💬 Notes", // the notes on the whole graph open from a button
-		"<textarea", // A1 waits for an answer: its box is open at once
+		"<textarea",                          // A1 waits for an answer: its box is open at once
+		"No changes of status or stage yet.", // the history of A1
+		`data-move="status"`,                 // the box that moves A1
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("the page lacks %q", want)
@@ -308,6 +361,11 @@ func TestGraphPageInBrowser(t *testing.T) {
 		if strings.Contains(html, hidden) {
 			t.Errorf("the page shows the text of a hidden entry: %s", hidden)
 		}
+	}
+	// the move box and the history come right after the item's state, before its details
+	if m, d := strings.Index(html, `data-move="status"`), strings.Index(html, "<h4>Details</h4>"); m < 0 || d < 0 || m > d ||
+		strings.Index(html, "<h4>History</h4>") > d {
+		t.Error("the move box or the history of A1 is not above its details")
 	}
 	if !regexp.MustCompile(`<h4>Notes \(\d+\)</h4>`).MatchString(html) {
 		t.Error("the notes of A1 have no heading with their count")
@@ -326,7 +384,7 @@ func TestGraphPageInBrowser(t *testing.T) {
 	// An item that waits for nothing: its comment box is a button until asked for.
 	page = base + "/g/" + g.ID + "#constructor"
 	quiet, _ := runBrowser("--dump-dom")
-	if !strings.Contains(quiet, `class="opener"`) || strings.Contains(quiet, "<textarea") {
+	if !strings.Contains(quiet, `class="opener"`) || strings.Contains(quiet, `<div class="write"><textarea`) {
 		t.Error("the comment box of an item that waits for nothing is open")
 	}
 	if n := strings.Count(html, `<g class="node `); n != 4 {
@@ -334,5 +392,80 @@ func TestGraphPageInBrowser(t *testing.T) {
 	}
 	if t.Failed() {
 		t.Logf("page:\n%s\nbrowser:\n%s", html, stderr)
+		return
 	}
+
+	// Ivan starts "constructor" in his graph; then Maria opens its card and moves it to done,
+	// with a note full of markup.
+	items := snapshot["items"].([]any)
+	items[2].(map[string]any)["status"], items[2].(map[string]any)["stage"] = "doing", 0
+	if code, out := as("ivan", "PUT", "/api/v1/graphs/"+g.ID+"/snapshot", map[string]any{"base_rev": 1, "snapshot": snapshot}); code != http.StatusOK {
+		t.Fatalf("put: %d %s", code, out)
+	}
+	mu.Lock()
+	drive = true
+	mu.Unlock()
+	page = base + "/g/" + g.ID + "#constructor"
+	html, stderr = runBrowser("--dump-dom")
+	mu.Lock()
+	got, sent := append([]string(nil), hits...), append([]string(nil), movesSent...)
+	mu.Unlock()
+	if len(got) > 0 {
+		t.Errorf("markup from the move's note ran in the page: /xss-hit?%s", strings.Join(got, ", /xss-hit?"))
+	}
+	if len(sent) != 1 || !strings.Contains(sent[0], `"status":"done"`) || !strings.Contains(sent[0], `"base_rev":2`) ||
+		strings.Contains(sent[0], `"stage"`) {
+		t.Errorf("the moves the page sent: %q", sent)
+	}
+	_, out = as("maria", "GET", entries+"?since=5", nil)
+	if !strings.Contains(string(out), `"move":{"from":{"status":"doing","stage":0},"to":{"status":"done","stage":0},"rev":2}`) {
+		t.Errorf("the hub has no move from the card: %s", out)
+	}
+	for _, want := range []string{
+		`data-rev="2"`,
+		"Waiting for the owner's fm: → done, stage plan",              // the move on top of the history
+		"not started, stage none yet → in progress, stage plan",       // Ivan's change, in the history
+		"@ivan (ivan), the owner, in their graph",                     // ... by the owner
+		"in progress, stage plan → done, stage plan",                  // the move in the journal
+		"Merged it myself. &lt;img src=/xss-hit?move",                 // its note, as text
+		`<span class="pending" title="Waiting for the owner's fm: → `, // the mark in the list
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("after the move the page lacks %q", want)
+		}
+	}
+	if !regexp.MustCompile(`<g class="node st-doing[^"]*\bpending\b[^"]*" data-id="constructor"`).MatchString(html) {
+		t.Error("node constructor is not marked as waiting for the owner's fm")
+	}
+	if regexp.MustCompile(`<(?:img|script)[^>]*xss-hit`).MatchString(html) {
+		t.Error("markup from the move's note became elements")
+	}
+	if t.Failed() {
+		t.Logf("page:\n%s\nbrowser:\n%s", html, stderr)
+	}
+}
+
+// driveJS acts as the person in the card of the item on screen, once the page shows rev 2:
+// picks done, writes a note with markup in it, and presses Move. It is served by the test's
+// proxy, so the page's CSP lets it run as a script of the same origin.
+var driveJS = `(function () {
+  "use strict";
+  function step() {
+    var status = document.querySelector('[data-move="status"]');
+    if (!status || document.body.dataset.rev !== "2") { setTimeout(step, 50); return; }
+    status.value = "done";
+    status.dispatchEvent(new Event("change"));
+    var note = document.querySelector('[data-move="note"]');
+    note.value = ` + jsString("Merged it myself. "+xss("move")) + `;
+    note.dispatchEvent(new Event("input"));
+    document.querySelector('[data-move="send"]').click();
+  }
+  step();
+})();
+`
+
+// jsString is s as a JavaScript string literal.
+func jsString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
 }

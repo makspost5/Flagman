@@ -1,6 +1,7 @@
 // The web page of a graph on the hub, /g/{id}: the graph and its list, the item card with
-// the item's journal, answers to wait-me questions and comments. Data comes from the
-// protocol (docs/hub/protocol.md): the stream for changes, GET for the snapshot.
+// the item's journal, answers to wait-me questions and comments, moves of the item's status
+// and stage and its history. Data comes from the protocol (docs/hub/protocol.md): the stream
+// for changes, GET for the snapshot and the history.
 //
 // Everything a person wrote (titles, notes, questions, entries, names) is untrusted. This
 // file never parses text as HTML: it builds every element with createElement and sets text
@@ -52,7 +53,7 @@
       notes: "Заметки", graphNotes: "Заметки ко всему графу", noNotes: "Заметок пока нет.",
       notesBtn: function (n) { return "💬 Заметки" + (n ? " (" + n + ")" : ""); }, writeNote: "Написать заметку", close: "Закрыть",
       pick: "Выберите пункт на графе или в списке, чтобы увидеть его карточку.",
-      kind: { decision: "решение", question: "вопрос", answer: "ответ", handoff: "передача", blocker: "блокер", comment: "комментарий" },
+      kind: { decision: "решение", question: "вопрос", answer: "ответ", handoff: "передача", blocker: "блокер", comment: "комментарий", move: "перенос" },
       viaAgent: "через агента",
       hiddenEntry: "Запись скрыта.",
       replyTo: function (n) { return "в ответ на #" + n; },
@@ -63,7 +64,21 @@
       tooLong: function (n, max) { return n + " байт из " + max + ": сократите текст."; },
       offline: "Не отправлено: нет связи с хабом. Текст на месте, попробуйте ещё раз.",
       itemGone: "Этого пункта уже нет в графе: запись не отправлена.",
-      refused: function (m) { return "Хаб не принял запись: " + m; }
+      refused: function (m) { return "Хаб не принял запись: " + m; },
+      status: { todo: "не начата", doing: "в работе", "wait-me": "ждёт ответа", review: "на ревью", done: "готово" },
+      moveTitle: "Статус и стадия", statusLabel: "Статус", stageLabel: "Пройденная стадия", noStage: "ни одной",
+      stageOf: function (name) { return "стадия " + name; },
+      questionPh: "Вопрос к владельцу: обязателен, когда пункт ждёт ответа…", notePh: "Заметка, если нужна…",
+      moveBtn: "Перенести",
+      moveHelp: "Изменение применит fm владельца при следующей синхронизации. Если владелец уже изменил пункт, останется его вариант.",
+      graphChanged: "Граф изменился, пока вы выбирали: проверьте и повторите.",
+      pending: function (to) { return "Ждёт fm владельца: → " + to; },
+      notApplied: function (to) { return "Не применено: владелец изменил пункт (просили → " + to + ")"; },
+      pendingMark: "ждёт fm",
+      history: "История", noHistory: "Изменений статуса и стадии пока нет.", olderHistory: "Есть и более старые изменения.",
+      byOwner: function (who) { return who + ", владелец в своём графе"; },
+      byMove: function (who, seq) { return who + " с хаба, #" + seq; },
+      appeared: "появился", removed: "удалён"
     },
     en: {
       title: "Graph",
@@ -103,7 +118,7 @@
       notes: "Notes", graphNotes: "Notes on the whole graph", noNotes: "No notes yet.",
       notesBtn: function (n) { return "💬 Notes" + (n ? " (" + n + ")" : ""); }, writeNote: "Write a note", close: "Close",
       pick: "Pick an item in the graph or the list to see its card.",
-      kind: { decision: "decision", question: "question", answer: "answer", handoff: "handoff", blocker: "blocker", comment: "comment" },
+      kind: { decision: "decision", question: "question", answer: "answer", handoff: "handoff", blocker: "blocker", comment: "comment", move: "move" },
       viaAgent: "via agent",
       hiddenEntry: "This entry was hidden.",
       replyTo: function (n) { return "in reply to #" + n; },
@@ -114,9 +129,24 @@
       tooLong: function (n, max) { return n + " bytes of " + max + ": make it shorter."; },
       offline: "Not sent: no connection to the hub. The text is still here; try again.",
       itemGone: "This item is no longer in the graph: the note was not sent.",
-      refused: function (m) { return "The hub did not take it: " + m; }
+      refused: function (m) { return "The hub did not take it: " + m; },
+      status: { todo: "not started", doing: "in progress", "wait-me": "waiting for an answer", review: "in review", done: "done" },
+      moveTitle: "Status and stage", statusLabel: "Status", stageLabel: "Stage reached", noStage: "none yet",
+      stageOf: function (name) { return "stage " + name; },
+      questionPh: "A question for the owner: needed when the item waits for an answer…", notePh: "A note, if you like…",
+      moveBtn: "Move",
+      moveHelp: "The owner's fm applies the change at its next sync. If the owner has changed the item meanwhile, their version stays.",
+      graphChanged: "The graph changed while you were choosing: check and try again.",
+      pending: function (to) { return "Waiting for the owner's fm: → " + to; },
+      notApplied: function (to) { return "Not applied: the owner changed the item (asked → " + to + ")"; },
+      pendingMark: "waiting for fm",
+      history: "History", noHistory: "No changes of status or stage yet.", olderHistory: "There are older changes too.",
+      byOwner: function (who) { return who + ", the owner, in their graph"; },
+      byMove: function (who, seq) { return who + " on the hub, #" + seq; },
+      appeared: "added", removed: "removed"
     }
   };
+  const STATUSES = ["todo", "doing", "wait-me", "review", "done"]; // snapshot-fields.json, items[].status
   const ORDER = ["wait-me", "doing", "review", "ready", "blocked", "done"];
   const BAR_ORDER = ["done", "wait-me", "doing", "review", "ready", "blocked"];
   const BODY_MAX = 4096; // bytes of UTF-8, protocol "Entry"
@@ -208,7 +238,8 @@
   const entries = new Map(); // seq -> entry, hide records included
   let maxSeq = 0;
   let G = null, STAGES = [], LAST = -1, byId = dict(), sessById = dict(), groupIdx = dict(), dependents = dict(), counts = dict();
-  let depth = dict(), cols = [], answeredBy = dict();
+  let depth = dict(), cols = [], answeredBy = dict(), lastMove = dict();
+  let hist = null; // the history of the open card's item: {id, rev, changes, more}
 
   function langOf() {
     const l = view.lang || (G && G.lang);
@@ -258,6 +289,14 @@
   function conflictsOf(id) { return (G.conflicts || []).filter(function (c) { return c.a === id || c.b === id; }); }
   function stageName(n) { return n == null ? STAGES[LAST] : STAGES[n]; }
   function stateLabel(it) { return it.answered ? tr.answered : tr.state[it.state]; }
+  // A place of an item ({status, stage}) in words: "done, stage review".
+  function placeText(p) {
+    if (!p) return "";
+    const st = own(tr.status, p.status) ? tr.status[p.status] : String(p.status);
+    return st + ", " + tr.stageOf(p.stage >= 0 && p.stage < STAGES.length ? STAGES[p.stage] : tr.noStage);
+  }
+  function stageOfItem(it) { return typeof it.stage === "number" ? it.stage : -1; }
+  function isAt(it, p) { return !!p && it.status === p.status && stageOfItem(it) === p.stage; }
 
   function buildModel() {
     G.items = G.items || [];
@@ -289,16 +328,27 @@
   }
 
   // An entry answers the current question of item X when it is a visible web answer to X
-  // newer than wait_since[X] (protocol "Answers and wait-me").
+  // newer than wait_since[X] (protocol "Answers and wait-me"). The newest visible move of an
+  // item is done when the history took it or the snapshot is at its `to`, waits for the
+  // owner's fm while the snapshot is at its `from`, and was not applied otherwise
+  // (protocol "Moves from the web").
   function markAnswered() {
-    answeredBy = dict();
+    answeredBy = dict(); lastMove = dict();
     const since = (snap && snap.wait_since) || {};
     entries.forEach(function (e) {
       if (e.kind === "answer" && !e.hidden && e.via === "web" && e.item != null && since[e.item] != null && e.seq > since[e.item]) {
         answeredBy[e.item] = true;
       }
+      if (e.kind === "move" && !e.hidden && e.move && e.item != null && (!lastMove[e.item] || lastMove[e.item].seq < e.seq)) {
+        lastMove[e.item] = e;
+      }
     });
-    if (G) G.items.forEach(function (it) { it.answered = it.state === "wait-me" && !!answeredBy[it.id]; });
+    if (G) G.items.forEach(function (it) {
+      it.answered = it.state === "wait-me" && !!answeredBy[it.id];
+      const e = own(lastMove, it.id) ? lastMove[it.id] : null;
+      const took = !!e && !!hist && hist.id === it.id && hist.changes.some(function (c) { return c.move_seq === e.seq; });
+      it.move = !e || took || isAt(it, e.move.to) ? null : { entry: e, pending: isAt(it, e.move.from) };
+    });
   }
 
   // ---- rendering ----
@@ -454,7 +504,8 @@
         if (x === "blocked") why = tr.waitsFor + (it.deps || []).filter(function (d) { return d.kind !== "part" && !depMet(d); }).map(function (d) { return d.id + " (" + stageName(d.stage) + ")"; }).join(", ");
         if (x === "ready") why = it.session ? tr.session + " " + it.session : tr.noSession;
         out.push(h("button", { type: "button", class: "row" + (it.id === view.sel ? " sel" : ""), "data-go": it.id },
-          h("b", null, it.id), " · " + it.title, why ? h("span", { class: "why" }, " — " + trunc(why, 160)) : null));
+          h("b", null, it.id), " · " + it.title, why ? h("span", { class: "why" }, " — " + trunc(why, 160)) : null,
+          it.move && it.move.pending ? h("span", { class: "pending", title: moveText(it) }, " ⇢ " + tr.pendingMark) : null));
       });
     });
     fill(el, out);
@@ -463,8 +514,10 @@
   // ---- the card: an item, or the whole graph when nothing is selected ----
 
   const detail = $("detail");
-  const cardInfo = h("div"), cardNotes = h("div"), cardWrite = h("div");
-  detail.append(cardInfo, cardNotes, cardWrite);
+  // The item's head, then what a member does most (move it, see where it has been), then the
+  // rest of the item, its notes and the box to write one.
+  const cardInfo = h("div"), cardMove = h("div"), cardHistory = h("div"), cardMore = h("div"), cardNotes = h("div"), cardWrite = h("div");
+  detail.append(cardInfo, cardMove, cardHistory, cardMore, cardNotes, cardWrite);
   // The card takes room only when it has something to show: an item is picked, or the notes
   // on the whole graph were asked for. Otherwise the graph gets the whole width.
   const mainBox = document.querySelector(".main"), notesBtn = $("notesBtn");
@@ -480,7 +533,7 @@
     return n;
   }
   function closeCard() { view.notes = false; clearSelection(); notesBtn.focus(); }
-  let writeKey = null, writerBusy = false;
+  let writeKey = null, writerBusy = false, moveKey = null, moverBusy = false, moveNotice = null, historyAsked = null;
 
   function paintSelection() {
     const it = view.sel && own(byId, view.sel) ? byId[view.sel] : null;
@@ -500,7 +553,13 @@
     if (!open) return;
     const closer = h("button", { type: "button", class: "close", "aria-label": tr.close, title: tr.close }, "×");
     closer.addEventListener("click", closeCard);
-    fill(cardInfo, closer, it ? itemInfo(it) : h("h3", null, tr.graphNotes));
+    fill(cardInfo, closer, it ? itemHead(it) : h("h3", null, tr.graphNotes));
+    // the move box keeps what the person chose until the item, the snapshot or the language changes
+    const mk = it && snap ? it.id + ":" + snap.rev + ":" + langOf() : "";
+    if (mk !== moveKey && !moverBusy) { moveKey = mk; fill(cardMove, it ? mover(it) : null); }
+    if (it && snap && historyAsked !== it.id + ":" + snap.rev) loadHistory(it.id, snap.rev);
+    fill(cardHistory, it ? historyList(it) : null);
+    fill(cardMore, it ? itemMore(it) : null);
     const list = notesList(it ? it.id : null);
     // an item without notes shows no notes block; the whole graph says there are none yet
     fill(cardNotes, it && list.n ? h("h4", null, tr.notes + " (" + list.n + ")") : null, it && !list.n ? null : list.el);
@@ -509,7 +568,8 @@
     if (key !== writeKey && !writerBusy) { writeKey = key; fill(cardWrite, writer(it)); }
   }
 
-  function itemInfo(it) {
+  // The top of an item's card: what it is and where it stands.
+  function itemHead(it) {
     const out = [h("h3", null, it.id + " · " + it.title)];
     const sess = it.session ? tr.session + " " + (sessById[it.session] ? sessById[it.session].name : it.session) : tr.noSession;
     out.push(h("div", null, stateMark(it.state, stateLabel(it)), h("span", { class: "meta" }, " · " + [it.group, sess].filter(Boolean).join(" · "))));
@@ -529,6 +589,12 @@
     } else if (it.answered) {
       out.push(h("p", { class: "answeredNote" }, tr.answered));
     }
+    return out;
+  }
+
+  // The rest of an item's card: its summary, dependencies, conflicts, details and links.
+  function itemMore(it) {
+    const out = [];
     if (it.summary) out.push(h("div", { class: "text" }, it.summary));
     if (it.deps && it.deps.length) {
       out.push(h("h4", null, tr.dependsOn), h("ul", null, it.deps.map(function (d) {
@@ -569,10 +635,126 @@
       if (id == null && e.item != null) head.push(" · " + tr.aboutItem(e.item));
       if (e.reply_to != null) head.push(" · " + tr.replyTo(e.reply_to));
       head.push(h("span", { class: "muted" }, " · #" + e.seq));
+      const change = e.kind === "move" && e.move ? h("div", { class: "change" }, placeText(e.move.from) + " → " + placeText(e.move.to)) : null;
+      const text = e.hidden ? tr.hiddenEntry : e.body;
       return h("li", { class: "entry" + (e.hidden ? " hidden" : ""), "data-seq": e.seq },
-        h("div", { class: "head" }, head),
-        h("div", { class: "text" }, e.hidden ? tr.hiddenEntry : e.body));
+        h("div", { class: "head" }, head), change,
+        text == null ? null : h("div", { class: "text" }, text));
     })) };
+  }
+
+  // The newest move of the item that the snapshot does not show yet, in words.
+  function moveText(it) {
+    const to = placeText(it.move.entry.move.to);
+    return it.move.pending ? tr.pending(to) : tr.notApplied(to);
+  }
+
+  // The box that moves the item: status, stage, the question or a note. It sends only what
+  // changed, with base_rev of the snapshot on screen; the owner's fm applies it.
+  function mover(it) {
+    const cur = { status: it.status, stage: stageOfItem(it) };
+    const status = h("select", { "aria-label": tr.statusLabel, "data-move": "status" },
+      STATUSES.map(function (x) { return h("option", { value: x }, tr.status[x]); }));
+    status.value = cur.status;
+    const stage = h("select", { "aria-label": tr.stageLabel, "data-move": "stage" },
+      [h("option", { value: "-1" }, "— " + tr.noStage)].concat(STAGES.map(function (x, i) { return h("option", { value: String(i) }, x); })));
+    stage.value = String(cur.stage);
+    const ta = h("textarea", { rows: 2, "data-move": "note" });
+    ta.value = draft("move-" + it.id);
+    const btn = h("button", { type: "button", class: "primary", "data-move": "send" }, tr.moveBtn);
+    const msg = h("span", { class: "msg", role: "status" });
+    if (moveNotice && moveNotice.id === it.id) { msg.classList.add("bad"); msg.textContent = moveNotice.text; }
+    moveNotice = null;
+    const state = { busy: false, idem: null, sent: null };
+    const request = function () {
+      const body = { kind: "move", item: it.id, base_rev: snap.rev };
+      if (status.value !== cur.status) body.status = status.value;
+      if (+stage.value !== cur.stage) body.stage = +stage.value;
+      if (ta.value.trim()) body.body = ta.value;
+      return body;
+    };
+    const check = function () {
+      const asks = status.value === "wait-me" && cur.status !== "wait-me";
+      ta.placeholder = asks ? tr.questionPh : tr.notePh;
+      ta.setAttribute("aria-label", ta.placeholder);
+      const n = new TextEncoder().encode(ta.value).length;
+      const same = status.value === cur.status && +stage.value === cur.stage;
+      if (n > BODY_MAX) { msg.classList.add("bad"); msg.textContent = tr.tooLong(n, BODY_MAX); }
+      btn.disabled = state.busy || same || (asks && !ta.value.trim()) || n > BODY_MAX;
+    };
+    const edited = function () { msg.classList.remove("bad"); msg.textContent = ""; draft("move-" + it.id, ta.value); check(); };
+    [status, stage].forEach(function (x) { x.addEventListener("change", edited); });
+    ta.addEventListener("input", edited);
+    btn.addEventListener("click", function () {
+      const body = request(), text = JSON.stringify(body);
+      // the same key for the same request: a retry after a lost answer moves nothing twice
+      if (state.sent !== text) { state.idem = newKey(); state.sent = text; }
+      state.busy = true; moverBusy = true; check();
+      msg.classList.remove("bad"); msg.textContent = tr.sending;
+      const settle = function () { state.busy = false; moverBusy = false; check(); };
+      call("POST", api("/entries"), body, { "Idempotency-Key": state.idem }).then(function (r) {
+        settle();
+        if (r.status === 201) {
+          draft("move-" + it.id, "");
+          msg.textContent = "";
+          moveKey = null; // a fresh box, from the snapshot, once the card is painted again
+          addEntry(r.data);
+          return;
+        }
+        if (r.status === 401) { signIn(); return; }
+        const err = (r.data && r.data.error) || {};
+        if (err.code === "rev_conflict") {
+          // the graph moved on: read it again, and say so in the box that comes with it
+          moveNotice = { id: it.id, text: tr.graphChanged };
+          moveKey = null;
+          wantRev = Math.max(wantRev, (err.details && err.details.rev) || 0);
+          pullSnapshot();
+          msg.classList.add("bad"); msg.textContent = tr.graphChanged;
+          return;
+        }
+        msg.classList.add("bad");
+        msg.textContent = err.code === "invalid" && err.field === "item" ? tr.itemGone : tr.refused(err.message || ("HTTP " + r.status));
+      }, function () {
+        settle();
+        msg.classList.add("bad"); msg.textContent = tr.offline;
+      });
+    });
+    check();
+    return h("div", { class: "write move" }, h("h4", null, tr.moveTitle),
+      h("div", { class: "pick" }, h("label", null, tr.statusLabel + " ", status), h("label", null, tr.stageLabel + " ", stage)),
+      ta, h("div", { class: "actions" }, btn, msg), h("p", { class: "muted help" }, tr.moveHelp));
+  }
+
+  // The history of the item's status and stage, newest first; a move still waiting for the
+  // owner's fm, or not applied, on top.
+  function historyList(it) {
+    const rows = [];
+    if (it.move) {
+      const e = it.move.entry;
+      rows.push(h("li", { class: "moveNote " + (it.move.pending ? "pending" : "notApplied") }, h("span", { class: "when", title: e.created_at }, clock(e.created_at)),
+        moveText(it), h("span", { class: "muted" }, " · " + person(e.author) + " · #" + e.seq)));
+    }
+    const mine = hist && hist.id === it.id ? hist : null;
+    (mine ? mine.changes : []).forEach(function (c) {
+      const who = c.move_seq != null ? tr.byMove(person(c.by), c.move_seq) : tr.byOwner(person(c.by));
+      const what = c.from && c.to ? placeText(c.from) + " → " + placeText(c.to) : c.to ? tr.appeared + ": " + placeText(c.to) : tr.removed;
+      rows.push(h("li", { "data-rev": c.rev }, h("span", { class: "when", title: c.at }, clock(c.at)), what, h("span", { class: "muted" }, " · " + who)));
+    });
+    const out = [h("h4", null, tr.history)];
+    if (rows.length) out.push(h("ol", { class: "history" }, rows));
+    else if (mine) out.push(h("p", { class: "muted" }, tr.noHistory));
+    if (mine && mine.more) out.push(h("p", { class: "muted" }, tr.olderHistory));
+    return out;
+  }
+  // Reads the history of item id as of snapshot rev, once per rev while its card is open.
+  function loadHistory(id, rev) {
+    historyAsked = id + ":" + rev;
+    call("GET", api("/items/" + encodeURIComponent(id) + "/history?limit=50")).then(function (r) {
+      if (r.status === 401) { signIn(); return; }
+      if (r.status !== 200 || !r.data || !Array.isArray(r.data.changes)) return;
+      if (!hist || hist.id !== id || hist.rev <= rev) hist = { id: id, rev: rev, changes: r.data.changes, more: !!r.data.more };
+      queueRefresh();
+    }, function () { if (historyAsked === id + ":" + rev) historyAsked = null; });
   }
 
   // The writing box keeps its text through every redraw of the card: it is rebuilt only
@@ -930,7 +1112,9 @@
       if (!own(byId, n.dataset.id)) return;
       const it = byId[n.dataset.id];
       n.classList.toggle("answered", !!it.answered);
-      n.querySelector(".nstate").textContent = stateLabel(it);
+      const pending = !!it.move && it.move.pending;
+      n.classList.toggle("pending", pending);
+      n.querySelector(".nstate").textContent = (pending ? "⇢ " : "") + stateLabel(it);
       n.querySelector(".ntip").textContent = it.id + " · " + it.title + " — " + stateLabel(it);
     });
   }
