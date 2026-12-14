@@ -315,6 +315,20 @@ func TestGraphPageInBrowser(t *testing.T) {
 	if regexp.MustCompile(`<aside class="detail" id="detail" hidden`).MatchString(html) {
 		t.Error("the card is hidden while an item is picked")
 	}
+	// The same page with nothing picked: the card is hidden and the graph has the whole width.
+	page = base + "/g/" + g.ID
+	closed, _ := runBrowser("--dump-dom")
+	for _, want := range []string{`<div class="main nodetail">`, `<aside class="detail" id="detail" hidden`} {
+		if !strings.Contains(closed, want) {
+			t.Errorf("with nothing picked the page lacks %q", want)
+		}
+	}
+	// An item that waits for nothing: its comment box is a button until asked for.
+	page = base + "/g/" + g.ID + "#constructor"
+	quiet, _ := runBrowser("--dump-dom")
+	if !strings.Contains(quiet, `class="opener"`) || strings.Contains(quiet, "<textarea") {
+		t.Error("the comment box of an item that waits for nothing is open")
+	}
 	if n := strings.Count(html, `<g class="node `); n != 4 {
 		t.Errorf("%d nodes in the graph, want 4", n)
 	}

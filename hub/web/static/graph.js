@@ -200,6 +200,7 @@
     dir: oneOf(store.get("fm-dir"), ["lr", "tb"]) || "lr",
     tab: oneOf(store.get("fm-tab"), ["graph", "list"]) || "graph",
     sel: hash || null,
+    notes: false, // the notes on the whole graph are open
     moved: false // the user panned or zoomed: a redraw keeps the viewBox
   };
   let tr = I18N.en;
@@ -467,7 +468,7 @@
   // The card takes room only when it has something to show: an item is picked, or the notes
   // on the whole graph were asked for. Otherwise the graph gets the whole width.
   const mainBox = document.querySelector(".main"), notesBtn = $("notesBtn");
-  let panelOpen = null;
+  let panelOpen = false; // the page starts with the card hidden
   notesBtn.addEventListener("click", function () {
     const open = !view.notes || !!view.sel;
     view.notes = open; view.sel = null; setHash(null);
@@ -478,7 +479,7 @@
     entries.forEach(function (e) { if (e.kind !== "hide" && (e.item == null || !own(byId, e.item))) n++; });
     return n;
   }
-  function closeCard() { view.notes = false; clearSelection(); }
+  function closeCard() { view.notes = false; clearSelection(); notesBtn.focus(); }
   let writeKey = null, writerBusy = false;
 
   function paintSelection() {
@@ -494,7 +495,7 @@
       panelOpen = open;
       detail.hidden = !open;
       mainBox.classList.toggle("nodetail", !open);
-      setTimeout(fit, 0); // the graph's box changed width
+      refit(); // the graph's box changed width
     }
     if (!open) return;
     const closer = h("button", { type: "button", class: "close", "aria-label": tr.close, title: tr.close }, "×");
@@ -944,6 +945,17 @@
     vb = { w: bw / k, h: bh / k, x: 0, y: 0 };
     vb.x = (natural.w - vb.w) / 2;
     applyVB();
+  }
+  // After the box changes size: a graph the person moved or zoomed keeps its scale and
+  // position; one they left alone fits the new box.
+  function refit() {
+    const k = box.clientWidth && vb.w ? box.clientWidth / vb.w : 0;
+    setTimeout(function () {
+      const bw = box.clientWidth, bh = box.clientHeight;
+      if (!view.moved || !k || !bw || !bh) { fit(); return; }
+      vb = { x: vb.x, y: vb.y, w: bw / k, h: bh / k };
+      applyVB();
+    }, 0);
   }
   function zoomAt(mx, my, f) {
     const bw = box.clientWidth, bh = box.clientHeight; if (!bw) return;
