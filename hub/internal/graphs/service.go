@@ -152,6 +152,9 @@ func (s *Service) put(ctx context.Context, who auth.Identity, id string, baseRev
 		if err := pruneSnapshots(ctx, tx, id, rev); err != nil {
 			return err
 		}
+		if err := recordChanges(ctx, tx, id, cur.meta.Owner.ID, []byte(stored), sent, rev, now); err != nil {
+			return err
+		}
 		if err := setRev(ctx, tx, id, rev, now, waits); err != nil {
 			return err
 		}

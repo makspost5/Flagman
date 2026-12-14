@@ -94,6 +94,7 @@ func newHub(t *testing.T) *hub {
 	mux.HandleFunc("POST /api/v1/graphs/{id}/entries", svc.AddEntry)
 	mux.HandleFunc("POST /api/v1/graphs/{id}/entries/{seq}/hide", svc.Hide)
 	mux.HandleFunc("GET /api/v1/graphs/{id}/stream", svc.Stream)
+	mux.HandleFunc("GET /api/v1/graphs/{id}/items/{item}/history", svc.ItemHistory)
 	h.h = authn.Middleware(mux)
 	return h
 }

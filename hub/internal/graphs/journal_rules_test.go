@@ -97,12 +97,13 @@ func TestChannelKinds(t *testing.T) {
 		t.Fatal("channel")
 	}
 	for kind, want := range map[string]bool{"decision": true, "question": true, "answer": true, "handoff": true,
-		"blocker": true, "comment": true, "hide": false, "note": false, "": false} {
+		"blocker": true, "comment": true, "move": true, "hide": false, "note": false, "": false} {
 		if knownKind(kind) != want {
 			t.Errorf("%q: %v", kind, !want)
 		}
 	}
-	if channelKinds[viaWeb]["decision"] || channelKinds[viaAgent]["comment"] || !channelKinds[viaWeb]["answer"] {
+	if channelKinds[viaWeb]["decision"] || channelKinds[viaAgent]["comment"] || !channelKinds[viaWeb]["answer"] ||
+		channelKinds[viaAgent][kindMove] || !channelKinds[viaWeb][kindMove] {
 		t.Fatal("who may write what")
 	}
 }

@@ -53,6 +53,7 @@ func TestRoutes(t *testing.T) {
 		{"POST", "/api/v1/graphs/abc/entries", "POST /api/v1/graphs/{id}/entries", "/internal/graphs.(*Service).AddEntry-fm"},
 		{"POST", "/api/v1/graphs/abc/entries/4/hide", "POST /api/v1/graphs/{id}/entries/{seq}/hide", "/internal/graphs.(*Service).Hide-fm"},
 		{"GET", "/api/v1/graphs/abc/stream", "GET /api/v1/graphs/{id}/stream", "/internal/graphs.(*Service).Stream-fm"},
+		{"GET", "/api/v1/graphs/abc/items/A%2F1/history", "GET /api/v1/graphs/{id}/items/{item}/history", "/internal/graphs.(*Service).ItemHistory-fm"},
 		{"GET", "/g/abc", "GET /g/{id}", "handleGraphPage"},
 		{"GET", "/index.html", "GET /", "handleStatic"},
 	} {

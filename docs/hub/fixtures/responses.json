@@ -5,7 +5,7 @@
    "api": 1,
    "hub_version": "2.0.0",
    "base_url": "https://hub.example.com",
-   "features": [],
+   "features": ["item_moves"],
    "limits": {
     "request_bytes": 65536,
     "snapshot_bytes": 1048576,
@@ -158,6 +158,13 @@
    "rev": 7,
    "updated_at": "2026-12-08T10:15:02.418Z",
    "wait_since": {},
+   "moves": {
+    "A1": {
+     "seq": 4,
+     "open": true,
+     "taken_rev": null
+    }
+   },
    "snapshot": {
     "version": 1,
     "lang": "en",
@@ -300,7 +307,8 @@
      },
      "via": "agent",
      "created_at": "2026-12-08T10:00:00.000Z",
-     "hidden": false
+     "hidden": false,
+     "move": null
     },
     {
      "seq": 2,
@@ -315,7 +323,8 @@
      },
      "via": "web",
      "created_at": "2026-12-08T10:01:00.000Z",
-     "hidden": true
+     "hidden": true,
+     "move": null
     },
     {
      "seq": 3,
@@ -330,7 +339,8 @@
      },
      "via": "web",
      "created_at": "2026-12-08T10:02:00.000Z",
-     "hidden": false
+     "hidden": false,
+     "move": null
     }
    ],
    "more": false
@@ -351,7 +361,8 @@
    },
    "via": "agent",
    "created_at": "2026-12-08T11:04:00.000Z",
-   "hidden": false
+   "hidden": false,
+   "move": null
   }
  },
  "POST /api/v1/graphs/{id}/entries (rate limited)": {
@@ -383,7 +394,63 @@
    },
    "via": "web",
    "created_at": "2026-12-08T10:02:00.000Z",
-   "hidden": false
+   "hidden": false,
+   "move": null
+  }
+ },
+ "POST /api/v1/graphs/{id}/entries (move)": {
+  "status": 201,
+  "body": {
+   "seq": 4,
+   "item": "A1",
+   "kind": "move",
+   "body": null,
+   "reply_to": null,
+   "author": {
+    "id": "u_5m0x2c7d",
+    "login": "maria",
+    "name": "Maria Ivanova"
+   },
+   "via": "web",
+   "created_at": "2026-12-08T11:04:00.000Z",
+   "hidden": false,
+   "move": {
+    "from": {"status": "doing", "stage": 0},
+    "to": {"status": "done", "stage": 0},
+    "rev": 1
+   }
+  }
+ },
+ "GET /api/v1/graphs/{id}/items/{item}/history": {
+  "status": 200,
+  "body": {
+   "changes": [
+    {
+     "rev": 3,
+     "at": "2026-12-08T11:10:00.000Z",
+     "from": {"status": "doing", "stage": 0},
+     "to": {"status": "done", "stage": 0},
+     "by": {
+      "id": "u_5m0x2c7d",
+      "login": "maria",
+      "name": "Maria Ivanova"
+     },
+     "move_seq": 4
+    },
+    {
+     "rev": 2,
+     "at": "2026-12-08T10:30:00.000Z",
+     "from": {"status": "todo", "stage": -1},
+     "to": {"status": "doing", "stage": 0},
+     "by": {
+      "id": "u_8d2k4m1q",
+      "login": "ivan",
+      "name": "Ivan Petrov"
+     },
+     "move_seq": null
+    }
+   ],
+   "more": false
   }
  }
 }

@@ -1,9 +1,10 @@
 package graphs
 
 // Pure rules of the journal (protocol "Journal entries"): kinds and channels, the body of an
-// entry, paging. Table tests in journal_rules_test.go.
+// entry, paging, moves. Table tests in journal_rules_test.go and moves_test.go.
 
 import (
+	"bytes"
 	"encoding/json"
 	"math"
 	"regexp"
@@ -32,10 +33,13 @@ const (
 // kindHide is the hub's own record that an entry was hidden; nobody may write it.
 const kindHide = "hide"
 
+// kindMove asks to change an item's status or stage (protocol "Moves from the web").
+const kindMove = "move"
+
 // channelKinds is "Who may write what": the kinds each channel may write.
 var channelKinds = map[string]map[string]bool{
 	viaAgent: {"decision": true, "question": true, "answer": true, "handoff": true, "blocker": true},
-	viaWeb:   {"answer": true, "comment": true},
+	viaWeb:   {"answer": true, "comment": true, kindMove: true},
 }
 
 // channel is the via of a request by who.
@@ -135,4 +139,79 @@ func itemIDs(snapshot string) (map[string]bool, error) {
 		ids[it.ID] = true
 	}
 	return ids, nil
+}
+
+// statuses an item may have (snapshot-fields.json, items[].status).
+var statuses = map[string]bool{"todo": true, "doing": true, "wait-me": true, "review": true, "done": true}
+
+// place is where an item is: its status and the last stage it reached.
+type place struct {
+	Status string `json:"status"`
+	Stage  int64  `json:"stage"`
+}
+
+// moveInfo is the move field of a move entry: the item in snapshot rev, and what was asked.
+type moveInfo struct {
+	From place `json:"from"`
+	To   place `json:"to"`
+	Rev  int64 `json:"rev"`
+}
+
+// placesOf reads the place of every item of a stored snapshot, and how many stages it has.
+func placesOf(snapshot []byte) (map[string]place, int, error) {
+	var s struct {
+		Stages []json.RawMessage `json:"stages"`
+		Items  []struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+			Stage  int64  `json:"stage"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(snapshot, &s); err != nil {
+		return nil, 0, err
+	}
+	out := make(map[string]place, len(s.Items))
+	for _, it := range s.Items {
+		out[it.ID] = place{Status: it.Status, Stage: it.Stage}
+	}
+	return out, len(s.Stages), nil
+}
+
+// sameStages reports whether two stored snapshots have the same list of stages. The hub
+// stores snapshots re-encoded, so equal lists are equal bytes.
+func sameStages(a, b []byte) (bool, error) {
+	var x, y struct {
+		Stages json.RawMessage `json:"stages"`
+	}
+	if err := json.Unmarshal(a, &x); err != nil {
+		return false, err
+	}
+	if err := json.Unmarshal(b, &y); err != nil {
+		return false, err
+	}
+	return bytes.Equal(x.Stages, y.Stages), nil
+}
+
+// decideMove checks a move of item against the current snapshot (its places and number of
+// stages): status and stage, when set, replace the item's; the stage must be in range, and
+// something must change.
+func decideMove(places map[string]place, stages int, item string, status *string, stage *int64) (place, place, *Problem) {
+	from, ok := places[item]
+	if !ok {
+		return place{}, place{}, &Problem{Code: "invalid", Field: "item"}
+	}
+	to := from
+	if status != nil {
+		to.Status = *status
+	}
+	if stage != nil {
+		if *stage < -1 || *stage >= int64(stages) {
+			return place{}, place{}, &Problem{Code: "invalid", Field: "stage"}
+		}
+		to.Stage = *stage
+	}
+	if to == from {
+		return place{}, place{}, &Problem{Code: "invalid", Field: "status"}
+	}
+	return from, to, nil
 }

@@ -92,13 +92,14 @@ path instead of `NAME`. Setting both is an error.
 | `/device` | The person confirms a sign-in of `fm` (device flow). |
 | `/tokens` | The person's sign-ins of `fm`, to revoke; admins also revoke everyone's. |
 | `/` | The main page. A signed-in person sees "My graphs" and "All graphs on the hub", each with its title, owner, progress, the items waiting on a person and the last change. |
-| `/g/{id}` | The graph's page: the graph and its list, the card of an item with its notes, answers to the item's question and comments. It updates live. Someone not signed in goes to `/signin` first and comes back. |
+| `/g/{id}` | The graph's page: the graph and its list, the card of an item with its notes, answers to the item's question and comments, a box to change the item's status and stage, and its history. It updates live. Someone not signed in goes to `/signin` first and comes back. |
 | `/api/v1/info` | Hub and protocol version, limits. No credentials. |
 | `/api/v1/device/code`, `/api/v1/token`, `/api/v1/token/revoke` | Sign-in of `fm` (`POST`), see [protocol](../docs/hub/protocol.md#authentication). |
 | `/api/v1/me` | The signed-in person: id, login, name and role. |
 | `/api/v1/graphs`, `/api/v1/graphs/{id}`, `/api/v1/graphs/{id}/snapshot` | List the graphs, publish a graph, its metadata and delete, read and replace its snapshot, see [protocol](../docs/hub/protocol.md#snapshots). The hub keeps the last 200 snapshots of each graph. Links to graphs are built from `FLAGMAN_HUB_BASE_URL`; set it behind a proxy, or they use the address and scheme the request came with. |
 | `/api/v1/graphs/{id}/entries`, `/api/v1/graphs/{id}/entries/{seq}/hide` | The graph's journal: read and add entries, hide one, see [protocol](../docs/hub/protocol.md#journal-entries). |
-| `/api/v1/graphs/{id}/export` | The graph, its snapshot and its whole journal in one JSON document. Each export is in the [audit](#audit). |
+| `/api/v1/graphs/{id}/items/{item}/history` | When the item's status and stage changed and who changed them, see [protocol](../docs/hub/protocol.md#moves-from-the-web). |
+| `/api/v1/graphs/{id}/export` | The graph, its snapshot, its whole journal and the history of its items in one JSON document. Each export is in the [audit](#audit). |
 | `/api/v1/graphs/{id}/stream` | Live updates of the graph for open pages (server-sent events), see [protocol](../docs/hub/protocol.md#live-updates-sse). At most 20 open streams per person. |
 
 **The live stream behind a proxy.** A stream is a response that stays open; the hub sends a
@@ -145,8 +146,10 @@ The hub warns in its log while the emergency admin is on. Unset the setting once
 Every start of the hub ends the emergency admin's sessions, so after unsetting or changing the
 password nobody stays signed in with the old one.
 
-**Roles.** Everyone who signs in is a `member`: reads every graph, comments, answers and
-publishes their own graphs. People named in `FLAGMAN_HUB_ADMINS` (by IdP user name, or by an e-mail the IdP marks
+**Roles.** Everyone who signs in is a `member`: reads every graph, comments, answers, moves
+items of any graph and publishes their own graphs. A move from the web never changes the
+snapshot: the owner's `fm` applies it to the owner's graph, unless the owner changed the item
+meanwhile. People named in `FLAGMAN_HUB_ADMINS` (by IdP user name, or by an e-mail the IdP marks
 verified; groups are the safer choice) or in a group from
 `FLAGMAN_HUB_ADMIN_GROUPS` are `admin`: they also hide entries, delete and hand over graphs,
 revoke tokens and read the audit. The role is set again at every sign-in (with the trusted
@@ -194,7 +197,7 @@ gives the schema version and how many migrations were applied.
 The hub records these actions in the `audit` table of its database and as `"msg":"audit"`
 lines on stdout: `sign_in`, `sign_out`, `role_changed`, `device_approved`, `device_denied`,
 `token_issued`, `token_revoked`, `emergency_sessions_ended`, `graph_published`,
-`entry_hidden`, `graph_exported` and `graph_deleted`. A record names the person and the
+`item_moved`, `entry_hidden`, `graph_exported` and `graph_deleted`. A record names the person and the
 graph by id, and may include the login and the client's address; it stays when they are
 deleted, and the hub never removes records: keep or trim the table by your data-protection
 rules. `sign_in_failed` goes to stdout only: anyone can cause it, and the table must not
@@ -217,6 +220,11 @@ SQLite in WAL mode through a pure Go driver (no CGO). Schema migrations are buil
 binary and applied at start. A hub refuses to start on a database written by a newer hub;
 run the newer version or restore a backup made for this one. `flagman-hub backup` makes
 backups while the hub runs; `flagman-hub restore` puts one back ([Restore](../docs/hub/operations.md#restore)).
+
+Upgrading to schema 6 (moves from the web): the hub starts the history of items of each
+graph already there at the `rev` the graph has at the upgrade, and nothing before it is
+recorded. A move from the web based on an older snapshot of such a graph gets `409
+rev_conflict`, and the page reads the graph again ([protocol](../docs/hub/protocol.md#get-apiv1graphsiditemsitemhistory)).
 
 On Linux and macOS the database files are readable by the hub's user only: the hub creates
 them with mode 0600, runs with umask 077, and sets files left by a restore or an older version

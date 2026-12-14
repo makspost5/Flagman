@@ -216,6 +216,14 @@ tell it "C1 is done, go on".
 If two sessions reach a conflict (P2 and C2), the one that merges second rebases on the
 first. The red line on the page shows such pairs.
 
+With a team hub (2.0), teammates open the graph at the link `fm hub publish` printed. They
+can answer a question there, and change an item's status or stage from its card, say when
+they merged C1 themselves. Your `fm` applies the change at its next sync, unless the item
+changed here meanwhile: then your graph wins, and `fm SHOP-1 show C1` says the move was not
+applied. A move to "waiting on you" from the hub carries its question in the journal; the
+item itself gets only `question from @maria on the hub, see fm show C1`. The card's
+**History** on the hub shows who changed the item and when.
+
 ## 6. Finishing
 
 The task is finished when `fm SHOP-1 show` says `done 9/9` and every session is `done`.
