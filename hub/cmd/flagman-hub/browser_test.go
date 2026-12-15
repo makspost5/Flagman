@@ -158,7 +158,7 @@ func TestGraphPageInBrowser(t *testing.T) {
 	snapshot := map[string]any{
 		"version": 1, "lang": "en",
 		"task":     map[string]any{"key": "T-1", "title": "Task " + xss("task"), "links": []any{map[string]any{"label": xss("tasklink"), "href": "https://tracker.example.com/T-1"}}},
-		"stages":   []any{"plan", "code <img src=/xss-hit?stage onerror=fetch('/xss-hit?stage-js')>", "done"},
+		"stages":   []any{"plan", "code <img src=/xss-hit?stage onerror=fetch('/xss-hit?stage-js')>", "review", "done"},
 		"groups":   []any{map[string]any{"id": "G", "title": xss("group")}},
 		"sessions": []any{map[string]any{"id": "S1", "name": "one " + xss("session"), "note": xss("note"), "queue": []any{"A1"}}},
 		"items": []any{
@@ -353,9 +353,9 @@ func TestGraphPageInBrowser(t *testing.T) {
 		"Cycle one",
 		`class="bottomTools"`, `id="notesBtn"`, `data-t="notes">Notes</span>`,
 		`class="brandLink" href="/?scope=all"`,
-		"<textarea",                          // A1 waits for an answer: its box is open at once
-		"No changes of status or stage yet.", // the history of A1
-		`data-move="status"`,                 // the box that moves A1
+		"<textarea",                // A1 waits for an answer: its box is open at once
+		"data-task-notes=\"open\"", // A1 opens its own notebook
+		`data-move="status"`,       // the box that moves A1
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("the page lacks %q", want)
@@ -369,12 +369,11 @@ func TestGraphPageInBrowser(t *testing.T) {
 			t.Errorf("the page shows the text of a hidden entry: %s", hidden)
 		}
 	}
-	// the move box and the history come right after the item's state, before its details
-	if m, d := strings.Index(html, `data-move="status"`), strings.Index(html, "<h4>Details</h4>"); m < 0 || d < 0 || m > d ||
-		strings.Index(html, "<h4>History</h4>") > d {
-		t.Error("the move box or the history of A1 is not above its details")
+	// the status control follows the item's state, before its details
+	if m, d := strings.Index(html, `data-move="status"`), strings.Index(html, "<h4>Details</h4>"); m < 0 || d < 0 || m > d {
+		t.Error("the status control of A1 is not above its details")
 	}
-	if !regexp.MustCompile(`<h4>Notes \(\d+\)</h4>`).MatchString(html) {
+	if !regexp.MustCompile(`class="itemNotes"[^>]*>.*?<b>\d+</b>`).MatchString(html) {
 		t.Error("the notes of A1 have no heading with their count")
 	}
 	if regexp.MustCompile(`<aside class="detail" id="detail" hidden`).MatchString(html) {
@@ -391,8 +390,8 @@ func TestGraphPageInBrowser(t *testing.T) {
 	// An item that waits for nothing: its comment box is a button until asked for.
 	page = base + "/g/" + g.ID + "#constructor"
 	quiet, _ := runBrowser("--dump-dom")
-	if !strings.Contains(quiet, `class="opener"`) || strings.Contains(quiet, `<div class="write"><textarea`) {
-		t.Error("the comment box of an item that waits for nothing is open")
+	if !strings.Contains(quiet, `class="itemNotes"`) || strings.Contains(quiet, `data-move="stage"`) || strings.Contains(quiet, `class="recent"`) || strings.Contains(quiet, `<div class="write"><textarea`) {
+		t.Error("expected compact task notes without a stage selector, empty history or open editor")
 	}
 	if n := strings.Count(html, `<g class="node `); n != 4 {
 		t.Errorf("%d nodes in the graph, want 4", n)
@@ -429,21 +428,44 @@ func TestGraphPageInBrowser(t *testing.T) {
 	if len(got) > 0 {
 		t.Errorf("markup from the move's note ran in the page: /xss-hit?%s", strings.Join(got, ", /xss-hit?"))
 	}
-	if len(sent) != 1 || !strings.Contains(sent[0], `"status":"done"`) || !strings.Contains(sent[0], `"base_rev":3`) ||
-		strings.Contains(sent[0], `"stage"`) {
+	if len(sent) != 2 {
+		t.Fatalf("want two moves, got %q", sent)
+	}
+	for _, body := range sent {
+		var move struct {
+			Item   string
+			Status string
+			Stage  int
+			Base   int `json:"base_rev"`
+		}
+		if err := json.Unmarshal([]byte(body), &move); err != nil {
+			t.Fatal(err)
+		}
+		review := move.Item == "A1" && move.Status == "review" && move.Stage == 1
+		done := move.Item == "constructor" && move.Status == "done" && move.Stage == 3
+		if move.Base != 3 || !(review || done) {
+			t.Errorf("wrong status or stage in %s", body)
+		}
+	}
+	if !strings.Contains(strings.Join(sent, ""), `"status":"review"`) {
 		t.Errorf("the moves the page sent: %q", sent)
 	}
 	_, out = as("maria", "GET", entries+"?since=5", nil)
-	if !strings.Contains(string(out), `"move":{"from":{"status":"doing","stage":0},"to":{"status":"done","stage":0},"rev":3}`) {
+	if !regexp.MustCompile(`\{[^{}]*"item":"constructor"[^{}]*"body":"Draft before attaching"`).Match(out) {
+		t.Errorf("missing note sent through the picker: %s", out)
+	}
+	if !strings.Contains(string(out), `"move":{"from":{"status":"doing","stage":0},"to":{"status":"done","stage":3},"rev":3}`) {
 		t.Errorf("the hub has no move from the card: %s", out)
 	}
 	for _, want := range []string{
 		`data-rev="3"`,
 		`data-panels="stable"`,
-		"Waiting for the owner's fm: → done, stage plan",              // the move on top of the history
+		`data-stages="automatic"`, `data-question="required"`, `data-picker="attached"`,
+		`class="text">Draft before attaching</div>`,
+		"Waiting for the owner's fm: → done, stage done",              // the move on top of the history
 		"not started, stage none yet → in progress, stage plan",       // Ivan's change, in the history
 		"@ivan (ivan), the owner, in their graph",                     // ... by the owner
-		"in progress, stage plan → done, stage plan",                  // the move in the journal
+		"in progress, stage plan → done, stage done",                  // the move in the journal
 		"Merged it myself. &lt;img src=/xss-hit?move",                 // its note, as text
 		`<span class="pending" title="Waiting for the owner's fm: → `, // the mark in the list
 	} {
@@ -455,8 +477,8 @@ func TestGraphPageInBrowser(t *testing.T) {
 		t.Error("node constructor is not marked as waiting for the owner's fm")
 	}
 	// the move of "__proto__" was taken, though the item is back where it was
-	if n := strings.Count(html, `<span class="pending"`); n != 1 {
-		t.Errorf("%d items marked as waiting in the list, want 1", n)
+	if n := strings.Count(html, `<span class="pending"`); n != 2 {
+		t.Errorf("%d items marked as waiting in the list, want 2", n)
 	}
 	if regexp.MustCompile(`<g class="node [^"]*\bpending\b[^"]*" data-id="__proto__"`).MatchString(html) {
 		t.Error("node __proto__ is marked as waiting, though its move was taken")
@@ -484,6 +506,16 @@ var profileJS = `(function () {
       document.body.dataset.language = "profile";
     }
     dialog.close();
+    if (location.hash === "#A1") {
+      function openNotes() {
+        var b = document.querySelector(".itemNotes");
+        if (!b) { setTimeout(openNotes, 50); return; }
+        b.click();
+        if (document.querySelector(".scope [aria-pressed=true]").textContent === "A1" &&
+            document.querySelector(".destLabel").textContent.startsWith("A1 · ")) document.body.dataset.taskNotes = "open";
+      }
+      openNotes();
+    }
   }
   choose();
 })();
@@ -511,13 +543,47 @@ var driveJS = `(function () {
     stable = stable && before === position();
     node.dispatchEvent(new MouseEvent("click", {bubbles: true}));
     if (stable && !detail.hidden && before === position()) document.body.dataset.panels = "stable";
+    document.querySelector('.node[data-id="A1"]').dispatchEvent(new MouseEvent("click", {bubbles: true}));
+    document.querySelector('[data-move="status"]').click();
+    document.querySelector('[data-choice="review"]').click();
+    node.dispatchEvent(new MouseEvent("click", {bubbles: true}));
     status = document.querySelector('[data-move="status"]');
-    status.value = "done";
-    status.dispatchEvent(new Event("change"));
+    status.click();
+    document.querySelector('[data-choice="review"]').click();
+    var auto = document.querySelectorAll(".stageMeter .passed").length === 2 &&
+      document.querySelectorAll(".stageMeter .active").length === 1;
+    document.querySelector(".toast:last-child .revert").click();
+    if (auto && document.querySelectorAll(".stageMeter .passed").length === 1) document.body.dataset.stages = "automatic";
+    document.querySelector('[data-move="status"]').click();
+    document.querySelector('[data-choice="wait-me"]').click();
+    if (document.querySelector('[data-move="send"]').disabled) document.body.dataset.question = "required";
+    document.querySelector(".questionMenu textarea").dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}));
+    document.querySelector('[data-move="status"]').click();
+    document.querySelector(".withNote input").click();
+    document.querySelector('[data-choice="done"]').click();
     var note = document.querySelector('[data-move="note"]');
     note.value = ` + jsString("Merged it myself. "+xss("move")) + `;
     note.dispatchEvent(new Event("input"));
     document.querySelector('[data-move="send"]').click();
+    function attach() {
+      if (!document.querySelector(".moveNote.pending")) { setTimeout(attach, 50); return; }
+      document.getElementById("notesBtn").click();
+      var area = document.querySelector(".composer textarea");
+      area.value = "Draft before attaching";
+      area.dispatchEvent(new Event("input"));
+      document.querySelector(".destTrigger").click();
+      var search = document.querySelector(".optionQuery input");
+      search.value = "cycle one";
+      search.dispatchEvent(new Event("input"));
+      var found = document.querySelectorAll(".pickOption").length === 1;
+      search.value = "constructor";
+      search.dispatchEvent(new Event("input"));
+      search.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true}));
+      if (found && document.querySelector(".destLabel").textContent.startsWith("constructor · ") &&
+          document.querySelector(".composer textarea").value === "Draft before attaching") document.body.dataset.picker = "attached";
+      document.querySelector(".composer .send").click();
+    }
+    attach();
   }
   step();
 })();

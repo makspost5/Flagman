@@ -29,9 +29,11 @@ All notable changes to Flagman are listed here. The format follows
   open, each with its title, owner, progress (items done of all) and the items waiting on a
   person. The hub's main page shows them as "My graphs" and "All graphs on the hub"; until now
   a graph could be opened only by the link its owner shared.
-- The hub's graph page shows its card on demand. The "Notes" button opens notes on the
-  whole graph. The comment box opens automatically when the item needs an answer or has
-  a saved draft. Otherwise, a button opens it. An item without notes shows no notes block.
+- The hub's item card has one status menu. It marks earlier stages complete as you move
+  through the workflow, with a short window to undo a request before sending it.
+  The Notes button beside the zoom controls opens a journal with filters for graph and
+  task notes. Search by task ID or title to attach a note. Items waiting for an answer
+  still open the answer box in the card.
 - Team hub skeleton in `hub/` (2.0.0, #56): the `flagman-hub` Go binary with settings from
   environment variables or a file, SQLite with built-in migrations, `/healthz` and `/readyz`,
   JSON logs, a distroless container image and CI on Linux, macOS and Windows.

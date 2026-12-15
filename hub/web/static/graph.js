@@ -51,7 +51,7 @@
       need: function (stage, part) { return "— нужно «" + stage + "»" + (part ? ", частично" : ""); },
       dependents: "От него зависят", conflicts: "Конфликты", details: "Подробности", links: "Ссылки",
       waitsFor: "ждёт: ",
-      notes: "Заметки", graphNotes: "Заметки ко всему графу", noNotes: "Заметок пока нет.",
+      notes: "Заметки", noNotes: "Заметок пока нет.",
       writeNote: "Написать заметку", close: "Закрыть",
       pick: "Выберите пункт на графе или в списке, чтобы увидеть его карточку.",
       kind: { decision: "решение", question: "вопрос", answer: "ответ", handoff: "передача", blocker: "блокер", comment: "комментарий", move: "перенос" },
@@ -67,16 +67,20 @@
       itemGone: "Этого пункта уже нет в графе: запись не отправлена.",
       refused: function (m) { return "Хаб не принял запись: " + m; },
       status: { todo: "не начата", doing: "в работе", "wait-me": "ждёт ответа", review: "на ревью", done: "готово" },
-      moveTitle: "Статус и стадия", statusLabel: "Статус", stageLabel: "Пройденная стадия", noStage: "ни одной",
+      statusLabel: "Сменить статус", noStage: "ни одной", cancel: "Отмена", undo: "Отменить",
+      transitions: { todo: "Вернуть в план", doing: "Взять в работу", review: "Отправить на ревью", "wait-me": "Запросить ответ…", done: "Завершить" },
+      askNow: "Задать вопрос", withNote: "Добавить комментарий", reopen: "Переоткрыть",
+      taskNotes: "Заметки к задаче", attach: "Привязать заметку", wholeGraph: "Весь граф",
+      findTask: "Найти задачу по коду или названию", noMatch: "Задача не найдена",
+      allNotes: "Все", graphOnly: "К графу", itemsOnly: "К задачам",
       stageOf: function (name) { return "стадия " + name; },
       questionPh: "Вопрос к владельцу: обязателен, когда пункт ждёт ответа…", notePh: "Заметка, если нужна…",
       moveBtn: "Перенести",
-      moveHelp: "Изменение применит fm владельца при следующей синхронизации. Если владелец уже изменил пункт, останется его вариант.",
       graphChanged: "Граф изменился, пока вы выбирали: проверьте и повторите.",
       pending: function (to) { return "Ждёт fm владельца: → " + to; },
       notApplied: function (to) { return "Не применено: владелец изменил пункт (просили → " + to + ")"; },
       pendingMark: "ждёт fm",
-      history: "История", noHistory: "Изменений статуса и стадии пока нет.", olderHistory: "Есть и более старые изменения.",
+      history: "История", olderHistory: "Есть и более старые изменения.",
       byOwner: function (who) { return who + ", владелец в своём графе"; },
       byMove: function (who, seq) { return who + " с хаба, #" + seq; },
       appeared: "появился", removed: "удалён"
@@ -117,7 +121,7 @@
       need: function (stage, part) { return "— needs “" + stage + "”" + (part ? ", partly" : ""); },
       dependents: "Needed by", conflicts: "Conflicts", details: "Details", links: "Links",
       waitsFor: "waits for: ",
-      notes: "Notes", graphNotes: "Notes on the whole graph", noNotes: "No notes yet.",
+      notes: "Notes", noNotes: "No notes yet.",
       writeNote: "Write a note", close: "Close",
       pick: "Pick an item in the graph or the list to see its card.",
       kind: { decision: "decision", question: "question", answer: "answer", handoff: "handoff", blocker: "blocker", comment: "comment", move: "move" },
@@ -133,22 +137,26 @@
       itemGone: "This item is no longer in the graph: the note was not sent.",
       refused: function (m) { return "The hub did not take it: " + m; },
       status: { todo: "not started", doing: "in progress", "wait-me": "waiting for an answer", review: "in review", done: "done" },
-      moveTitle: "Status and stage", statusLabel: "Status", stageLabel: "Stage reached", noStage: "none yet",
+      statusLabel: "Change status", noStage: "none yet", cancel: "Cancel", undo: "Undo",
+      transitions: { todo: "Return to plan", doing: "Start work", review: "Send for review", "wait-me": "Request an answer…", done: "Mark done" },
+      askNow: "Ask question", withNote: "Add a comment", reopen: "Reopen",
+      taskNotes: "Task notes", attach: "Attach note", wholeGraph: "Whole graph",
+      findTask: "Search by task ID or title", noMatch: "No matching task",
+      allNotes: "All", graphOnly: "Graph", itemsOnly: "Tasks",
       stageOf: function (name) { return "stage " + name; },
       questionPh: "A question for the owner: needed when the item waits for an answer…", notePh: "A note, if you like…",
       moveBtn: "Move",
-      moveHelp: "The owner's fm applies the change at its next sync. If the owner has changed the item meanwhile, their version stays.",
       graphChanged: "The graph changed while you were choosing: check and try again.",
       pending: function (to) { return "Waiting for the owner's fm: → " + to; },
       notApplied: function (to) { return "Not applied: the owner changed the item (asked → " + to + ")"; },
       pendingMark: "waiting for fm",
-      history: "History", noHistory: "No changes of status or stage yet.", olderHistory: "There are older changes too.",
+      history: "History", olderHistory: "There are older changes too.",
       byOwner: function (who) { return who + ", the owner, in their graph"; },
       byMove: function (who, seq) { return who + " on the hub, #" + seq; },
       appeared: "added", removed: "removed"
     }
   };
-  const STATUSES = ["todo", "doing", "wait-me", "review", "done"]; // snapshot-fields.json, items[].status
+  const STATUSES = ["doing", "review", "wait-me", "done", "todo"]; // snapshot-fields.json, items[].status
   const ORDER = ["wait-me", "doing", "review", "ready", "blocked", "done"];
   const BAR_ORDER = ["done", "doing", "review", "wait-me", "ready", "blocked"];
   const BODY_MAX = 4096; // bytes of UTF-8, protocol "Entry"
@@ -329,6 +337,12 @@
   document.addEventListener("fullscreenchange", function () { focusMode(!!document.fullscreenElement); });
   document.addEventListener("keydown", function (e) {
     if (document.querySelector("dialog[open]")) return;
+    if (picker) {
+      if (e.key === "Escape") { e.preventDefault(); dismissPicker(true); }
+      return;
+    }
+    if (e.code === "KeyN" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey &&
+        !e.target.closest("textarea, input, select, [contenteditable]")) { notesBtn.click(); return; }
     if (e.key === "Escape") {
       if (!info.hidden || !$("detail").hidden) closePanels();
       else if (document.body.classList.contains("focus")) toggleFull();
@@ -644,25 +658,211 @@
   // The item's head, then what a member does most (move it, see where it has been), then the
   // rest of the item, its notes and the box to write one.
   const cardInfo = h("div"), cardMove = h("div"), cardHistory = h("div"), cardMore = h("div"), cardNotes = h("div"), cardWrite = h("div");
-  detail.append(cardInfo, cardMove, cardHistory, cardMore, cardNotes, cardWrite);
-  // The card takes room only when it has something to show: an item is picked, or the notes
-  // on the whole graph were asked for. Otherwise the graph gets the whole width.
+  detail.append(cardInfo, cardMove, cardWrite, cardNotes, cardHistory, cardMore);
+  // Cards float over the canvas so opening one keeps the same graph coordinates.
   const mainBox = document.querySelector(".main"), notesBtn = $("notesBtn");
   let panelOpen = false; // the page starts with the card hidden
-  notesBtn.addEventListener("click", function () {
+  function icon(name, size = 16) {
+    const paths = {
+      note: "M5 4h15v11l-5 5H5z M15 20v-5h5 M8 8h8 M8 12h5",
+      search: "M17 10a7 7 0 1 0-14 0a7 7 0 1 0 14 0ZM15 15l6 6",
+      flag: "M5 21V4m0 1c6-5 8 3 15-1v10c-7 4-9-4-15 1",
+      chevron: "m9 6 6 6-6 6", cross: "M6 6l12 12M6 18 18 6",
+      arrow: "M12 19V5m-6 6 6-6 6 6", back: "m10 5-7 7 7 7 M3 12h17",
+      mark: "M4 4h6v6H4z M14 14h6v6h-6z M7 10v4q0 3 3 3h4",
+      check: "m4 12 5 5L20 6"
+    };
+    return s("svg", { viewBox: "0 0 24 24", width: size, height: size, fill: "none", stroke: "currentColor",
+      "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true",
+      class: name === "chevron" ? "caret" : null }, s("path", { d: paths[name] }));
+  }
+  function stateIcon(state) {
+    return h("span", { class: "stateGlyph state-" + state, "aria-hidden": "true" },
+      state === "done" ? icon("check", 12) : state === "wait-me" ? icon("flag", 12) : null);
+  }
+  function action(cls, label, handler, ...content) {
+    const b = h("button", { type: "button", class: cls, title: label, "aria-label": label }, content.length ? content : label);
+    b.addEventListener("click", handler);
+    return b;
+  }
+  let picker = null;
+  function dismissPicker(restore) {
+    if (!picker) return;
+    const {trigger, menu} = picker;
+    picker = null;
+    trigger.setAttribute("aria-expanded", "false");
+    menu.remove();
+    if (restore && trigger.isConnected) trigger.focus({ preventScroll: true });
+  }
+  function outside(e) {
+    if (picker && !picker.menu.contains(e.target) && !picker.trigger.contains(e.target)) dismissPicker();
+  }
+  document.addEventListener("pointerdown", outside, true);
+  document.addEventListener("focusin", outside);
+  window.addEventListener("resize", function () { if (picker) picker.place(); });
+  detail.addEventListener("scroll", function () { if (picker) picker.place(); });
+  function popup(trigger, title, kind) {
+    if (picker && picker.trigger === trigger) { dismissPicker(true); return null; }
+    dismissPicker();
+    const menu = h("div", { class: "picker " + kind, role: "dialog", "aria-label": title });
+    trigger.setAttribute("aria-expanded", "true");
+    document.body.append(menu);
+    function place() {
+      const r = trigger.getBoundingClientRect(), m = menu.getBoundingClientRect();
+      const above = r.top - 16, below = innerHeight - r.bottom - 16;
+      const flip = kind === "destMenu" || (below < m.height && above > below);
+      const top = flip ? r.top - 7 - m.height : r.bottom + 7;
+      const left = Math.min(innerWidth, detail.getBoundingClientRect().right) - m.width - 10;
+      menu.style.left = Math.max(10, Math.min(left, r.left)) + "px";
+      menu.style.top = Math.max(10, Math.min(innerHeight - 10 - m.height, top)) + "px";
+    }
+    picker = { trigger, menu, place };
+    return picker;
+  }
+  // Both pickers use real buttons, with search for the (potentially long) list of tasks.
+  function chooseMenu(trigger, title, rows, selected, pick, search) {
+    const p = popup(trigger, title, search ? "destMenu" : "statusMenu");
+    if (!p) return;
+    const list = h("div", { class: "optionList" });
+    const input = search ? h("input", { type: "search", placeholder: tr.findTask, "aria-label": tr.findTask }) : null;
+    const withNote = search ? null : h("input", { type: "checkbox" });
+    fill(p.menu, search ? h("label", { class: "optionQuery" }, icon("search"), input) :
+      h("div", { class: "optionHeader" }, title), list,
+      withNote ? h("label", { class: "withNote" }, withNote, tr.withNote) : null);
+    function draw() {
+      const q = input ? input.value.trim().toLowerCase() : "";
+      list.replaceChildren();
+      for (const row of rows) {
+        const label = row.key ? row.key + " · " + row.label : row.label;
+        if (q && !label.toLowerCase().includes(q)) continue;
+        const current = row.value === selected;
+        const b = action("pickOption", label, function () {
+          dismissPicker(true);
+          if (!current) pick(row.value, withNote && withNote.checked);
+        }, row.state ? stateIcon(row.state) : icon("mark"), row.key ? h("code", null, row.key) : null,
+        h("span", { class: "optionLabel" }, row.label), current ? icon("check") : null);
+        b.dataset.choice = row.value;
+        if (current) b.setAttribute("aria-current", "true");
+        list.append(b);
+      }
+      if (!list.childElementCount) list.append(h("div", { class: "noFound", role: "status" }, tr.noMatch));
+      p.place();
+    }
+    draw();
+    if (input) input.addEventListener("input", draw);
+    (input || list.querySelector('[aria-current="true"]') || list.firstChild).focus({ preventScroll: true });
+    p.menu.addEventListener("keydown", function (e) {
+      if (e.isComposing || e.target === withNote) return;
+      const buttons = Array.from(list.querySelectorAll("button")), i = buttons.indexOf(e.target);
+      if (!buttons.length) return;
+      if (e.key === "Enter" && e.target === input) { e.preventDefault(); buttons[0].click(); }
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      e.preventDefault();
+      if (e.key === "ArrowUp" && i === 0 && input) { input.focus(); return; }
+      const next = e.key === "ArrowDown" ? i + 1 : (i <= 0 ? buttons.length : i) - 1;
+      buttons[next % buttons.length].focus();
+    });
+  }
+
+  const notebook = h("section", { class: "notebook" });
+  const feed = h("div", { class: "feed" }), composer = h("div", { class: "composer" });
+  const notebookHead = h("div", { class: "nbHead" }), filters = h("div", { class: "scope" });
+  notebook.append(notebookHead, filters, feed, composer);
+  detail.append(notebook);
+  let scope = "all", taskFilter = null, target = "", composerKey = null;
+  function showNotebook(id) {
     info.hidden = true;
-    detail.scrollTop = 0;
-    const open = !view.notes || !!view.sel;
-    view.notes = open; view.sel = null; setHash(null);
+    view.notes = true;
+    view.sel = null;
+    setHash(null);
+    scope = id ? "task" : "all";
+    taskFilter = id;
+    target = id || "";
+    feed.scrollTop = 0;
     paintSelection();
+  }
+  notesBtn.addEventListener("click", function () {
+    if (view.notes) closeCard(); else showNotebook(null);
   });
-  function graphEntries() {
-    let n = 0;
-    entries.forEach(function (e) { if (e.kind !== "hide" && (e.item == null || !own(byId, e.item))) n++; });
-    return n;
+  function journalEntries() {
+    return Array.from(entries.values()).filter(e => e.kind !== "hide").sort((a, b) => b.seq - a.seq);
+  }
+  function taskNotes(it, count) {
+    return action("itemNotes", tr.taskNotes + " · " + count, () => showNotebook(it.id),
+      icon("note"), tr.taskNotes, h("b", null, count), icon("chevron", 14));
+  }
+  function destination() {
+    const b = action("destTrigger", tr.attach, function () {
+      const rows = [{ value: "", label: tr.wholeGraph }];
+      for (const it of G.items) rows.push({ value: it.id, key: it.id, label: it.title, state: it.state });
+      chooseMenu(b, tr.attach, rows, target, function (id) {
+        const input = composer.querySelector("textarea");
+        const next = JSON.stringify(["comment", id]);
+        if (input.value && !draft(next)) {
+          draft(next, input.value);
+          draft(JSON.stringify(["comment", target]), "");
+        }
+        target = id;
+        paintComposer();
+        composer.querySelector("textarea").focus();
+      }, true);
+    });
+    const it = byId[target];
+    const label = it ? it.id + " · " + it.title : target || tr.wholeGraph;
+    b.setAttribute("aria-label", tr.attach + " · " + label);
+    b.setAttribute("aria-haspopup", "dialog");
+    b.setAttribute("aria-expanded", "false");
+    fill(b, it ? stateIcon(it.state) : icon("mark"), h("span", { class: "destLabel" }, label), icon("chevron", 14));
+    return b;
+  }
+  function paintComposer() {
+    const key = JSON.stringify([target, langOf(), snap.rev]);
+    if (key === composerKey || writerBusy) return;
+    const editing = composer.contains(document.activeElement);
+    const old = composer.querySelector("textarea");
+    if (picker && composer.contains(picker.trigger)) dismissPicker();
+    composerKey = key;
+    fill(composer, writer(target, true));
+    if (editing && old) {
+      const field = composer.querySelector("textarea");
+      field.focus({ preventScroll: true });
+      field.setSelectionRange(old.selectionStart, old.selectionEnd);
+    }
+  }
+  function paintNotebook(all) {
+    if (taskFilter && !own(byId, taskFilter)) { scope = "all"; taskFilter = null; }
+    const selected = taskFilter && byId[taskFilter];
+    fill(notebookHead, icon("note", 18), h("strong", null, tr.notes), h("b", null, all.length),
+      action("cancel", tr.close, closeCard, icon("cross", 19)));
+    const choices = [["all", tr.allNotes], ["graph", tr.graphOnly], ["items", tr.itemsOnly]];
+    if (selected) choices.push(["task", selected.id]);
+    fill(filters, choices.map(function ([key, label]) {
+      const b = action("", label, function () {
+        scope = key;
+        if (!composer.querySelector("textarea").value && !writerBusy) {
+          if (key === "task") target = selected.id;
+          else if (key === "items") target = target || (G.items[0] && G.items[0].id) || "";
+          else target = "";
+        }
+        feed.scrollTop = 0;
+        paintNotebook(all);
+      });
+      b.setAttribute("aria-pressed", String(key === scope));
+      return b;
+    }));
+    const visible = all.filter(function (e) {
+      if (scope === "task") return e.item === taskFilter;
+      const item = e.item != null && own(byId, e.item);
+      return scope === "all" || (scope === "items" ? item : !item);
+    });
+    const top = feed.scrollTop;
+    fill(feed, selected && scope === "task" ? action("backTo", selected.title, () => select(selected.id),
+      icon("back"), selected.id + " · " + selected.title) : null, notesList(visible));
+    feed.scrollTop = top;
+    paintComposer();
   }
   function closeCard() { view.notes = false; clearSelection(); notesBtn.focus(); }
-  let writeKey = null, writerBusy = false, moveKey = null, moverBusy = false, moveNotice = null, historyAsked = null;
+  let writeKey = null, writerBusy = false, moveKey = null, historyAsked = null;
 
   function paintSelection() {
     const it = view.sel && own(byId, view.sel) ? byId[view.sel] : null;
@@ -670,48 +870,51 @@
     highlight(view.sel);
     document.querySelectorAll(".row").forEach(function (r) { r.classList.toggle("sel", r.dataset.go === view.sel); });
     if (!G) return;
-    $("noteCount").textContent = String(graphEntries());
-    notesBtn.setAttribute("aria-expanded", String(!it && view.notes));
-    notesBtn.classList.toggle("on", !it && view.notes);
+    $("noteCount").textContent = String(entries.size - hiddenRecords);
+    notesBtn.setAttribute("aria-expanded", String(!!view.notes));
+    notesBtn.classList.toggle("on", !!view.notes);
     const open = !!it || view.notes;
     if (open !== panelOpen) {
       panelOpen = open;
       detail.hidden = !open;
       mainBox.classList.toggle("nodetail", !open);
     }
+    detail.classList.toggle("writing", !!view.notes);
+    if (!it && picker && cardMove.contains(picker.trigger)) dismissPicker();
+    if (!view.notes && picker && composer.contains(picker.trigger)) dismissPicker();
+    if (!view.notes && feed.firstChild) feed.replaceChildren();
     if (!open) return;
-    const closer = h("button", { type: "button", class: "close", "aria-label": tr.close, title: tr.close }, "×");
-    closer.addEventListener("click", closeCard);
-    fill(cardInfo, closer, it ? itemHead(it) : h("h3", null, tr.graphNotes));
-    // the move box keeps what the person chose until the item, the snapshot or the language changes
-    const mk = it && snap ? it.id + ":" + snap.rev + ":" + langOf() : "";
-    if (mk !== moveKey && !moverBusy) { moveKey = mk; fill(cardMove, it ? mover(it) : null); }
-    if (it && snap && historyAsked !== it.id + ":" + snap.rev) loadHistory(it.id, snap.rev);
-    fill(cardHistory, it ? historyList(it) : null);
-    fill(cardMore, it ? itemMore(it) : null);
-    const list = notesList(it ? it.id : null);
-    // an item without notes shows no notes block; the whole graph says there are none yet
-    fill(cardNotes, it && list.n ? h("h4", null, tr.notes + " (" + list.n + ")") : null, it && !list.n ? null : list.el);
-    const key = (it ? it.id : "") + (it && it.state === "wait-me" ? ":ask" : "");
-    // a box that is sending stays until its answer comes, so the answer lands where it was sent
-    if (key !== writeKey && !writerBusy) { writeKey = key; fill(cardWrite, writer(it)); }
+    if (view.notes) { paintNotebook(journalEntries()); return; }
+    const closer = action("close", tr.close, closeCard, "×");
+    fill(cardInfo, closer, itemHead(it));
+    const mk = JSON.stringify([it.id, snap.rev, langOf(), it.move && it.move.entry.seq, !!sending.has(it.id), failures.has(it.id)]);
+    if (mk !== moveKey) {
+      if (picker && cardMove.contains(picker.trigger)) dismissPicker();
+      moveKey = mk;
+      fill(cardMove, mover(it));
+    }
+    if (historyAsked !== it.id + ":" + snap.rev) loadHistory(it.id, snap.rev);
+    const expanded = cardHistory.querySelector("details[open]");
+    fill(cardHistory, historyList(it));
+    if (expanded && expanded.dataset.item === it.id && cardHistory.querySelector("details")) cardHistory.querySelector("details").open = true;
+    fill(cardMore, itemMore(it));
+    let count = 0;
+    entries.forEach(function (e) { if (e.kind !== "hide" && e.item === it.id) count++; });
+    fill(cardNotes, taskNotes(it, count));
+    const key = JSON.stringify([it.id, it.state === "wait-me", langOf()]);
+    if (key !== writeKey) {
+      writeKey = key;
+      fill(cardWrite, it.state === "wait-me" ? writer(it.id, false) : null);
+    }
   }
 
   // The top of an item's card: what it is and where it stands.
   function itemHead(it) {
     const out = [h("h3", null, it.id + " · " + it.title)];
     const sess = it.session ? tr.session + " " + (sessById[it.session] ? sessById[it.session].name : it.session) : tr.noSession;
-    out.push(h("div", null, stateMark(it.state, stateLabel(it)), h("span", { class: "meta" }, " · " + [it.group, sess].filter(Boolean).join(" · "))));
-    if (STAGES.length) {
-      const pipe = h("div", { class: "pipe" });
-      STAGES.forEach(function (x, i) {
-        if (i) add(pipe, " → ");
-        // `stage` is the last stage reached: it is done, the next one is in progress
-        const cls = i <= it.stage || it.status === "done" ? "done" : (i === it.stage + 1 ? "cur" : "");
-        add(pipe, h("span", { class: cls || null }, x));
-      });
-      out.push(h("h4", null, stageProgress(it)), pipe);
-    }
+    const meta = [it.group, sess].filter(Boolean);
+    if (it.status === "todo") meta.unshift(stateLabel(it));
+    out.push(h("div", { class: "taskMeta" }, meta.join(" · ")));
     if (it.wait) {
       out.push(h("div", { class: "ask" + (it.answered ? " answered" : "") }, h("b", null, tr.ask), " ", it.wait,
         it.answered ? [h("br"), h("span", { class: "answeredNote" }, tr.answered)] : null));
@@ -745,31 +948,25 @@
     return out;
   }
 
-  // The entries of an item in time order; for the whole graph, the entries without an item
-  // and those whose item is gone from the snapshot.
-  function notesList(id) {
-    const mine = [];
-    entries.forEach(function (e) {
-      if (e.kind === "hide") return;
-      const mineToo = id == null ? (e.item == null || !own(byId, e.item)) : e.item === id;
-      if (mineToo) mine.push(e);
-    });
-    mine.sort(function (a, b) { return a.seq - b.seq; });
-    if (!mine.length) return { n: 0, el: h("p", { class: "muted" }, tr.noNotes) };
-    return { n: mine.length, el: h("ol", { class: "journal" }, mine.map(function (e) {
+  function notesList(mine) {
+    if (!mine.length) return h("p", { class: "muted" }, tr.noNotes);
+    return h("ol", { class: "journal" }, mine.map(function (e) {
       const head = [h("b", null, person(e.author)), " · ",
         h("span", { class: "kind k-" + e.kind }, own(tr.kind, e.kind) ? tr.kind[e.kind] : e.kind), " · ",
         h("span", { title: e.created_at }, clock(e.created_at))];
       if (e.via === "agent") head.push(" · " + tr.viaAgent);
-      if (id == null && e.item != null) head.push(" · " + tr.aboutItem(e.item));
+      const item = e.item != null && own(byId, e.item) ? byId[e.item] : null;
+      if (!item && e.item != null) head.push(" · " + tr.aboutItem(e.item));
       if (e.reply_to != null) head.push(" · " + tr.replyTo(e.reply_to));
       head.push(h("span", { class: "muted" }, " · #" + e.seq));
       const change = e.kind === "move" && e.move ? h("div", { class: "change" }, placeText(e.move.from) + " → " + placeText(e.move.to)) : null;
       const text = e.hidden ? tr.hiddenEntry : e.body;
       return h("li", { class: "entry" + (e.hidden ? " hidden" : ""), "data-seq": e.seq },
-        h("div", { class: "head" }, head), change,
+        h("div", { class: "head" }, head),
+        item ? h("button", { class: "jump", "data-go": item.id, type: "button" }, icon("mark", 13), item.id + " · " + item.title) :
+          e.item == null ? h("div", { class: "general" }, tr.wholeGraph) : null, change,
         text == null ? null : h("div", { class: "text" }, text));
-    })) };
+    }));
   }
 
   // The newest move of the item that the snapshot does not show yet, in words.
@@ -778,80 +975,142 @@
     return it.move.pending ? tr.pending(to) : tr.notApplied(to);
   }
 
-  // The box that moves the item: status, stage, the question or a note. It sends only what
-  // changed, with base_rev of the snapshot on screen; the owner's fm applies it.
-  function mover(it) {
-    const cur = { status: it.status, stage: stageOfItem(it) };
-    const status = h("select", { "aria-label": tr.statusLabel, "data-move": "status" },
-      STATUSES.map(function (x) { return h("option", { value: x }, tr.status[x]); }));
-    status.value = cur.status;
-    const stage = h("select", { "aria-label": tr.stageLabel, "data-move": "stage" },
-      [h("option", { value: "-1" }, "— " + tr.noStage)].concat(STAGES.map(function (x, i) { return h("option", { value: String(i) }, x); })));
-    stage.value = String(cur.stage);
-    const ta = h("textarea", { rows: 2, "data-move": "note" });
-    ta.value = draft("move-" + it.id);
-    const btn = h("button", { type: "button", class: "primary", "data-move": "send" }, tr.moveBtn);
-    const msg = h("span", { class: "msg", role: "status" });
-    if (moveNotice && moveNotice.id === it.id) { msg.classList.add("bad"); msg.textContent = moveNotice.text; }
-    moveNotice = null;
-    const state = { busy: false, idem: null, sent: null };
-    const request = function () {
-      const body = { kind: "move", item: it.id, base_rev: snap.rev };
-      if (status.value !== cur.status) body.status = status.value;
-      if (+stage.value !== cur.stage) body.stage = +stage.value;
-      if (ta.value.trim()) body.body = ta.value;
-      return body;
-    };
-    const check = function () {
-      const asks = status.value === "wait-me" && cur.status !== "wait-me";
-      ta.placeholder = asks ? tr.questionPh : tr.notePh;
-      ta.setAttribute("aria-label", ta.placeholder);
-      const n = new TextEncoder().encode(ta.value).length;
-      const same = status.value === cur.status && +stage.value === cur.stage;
-      if (n > BODY_MAX) { msg.classList.add("bad"); msg.textContent = tr.tooLong(n, BODY_MAX); }
-      btn.disabled = state.busy || same || (asks && !ta.value.trim()) || n > BODY_MAX;
-    };
-    const edited = function () { msg.classList.remove("bad"); msg.textContent = ""; draft("move-" + it.id, ta.value); check(); };
-    [status, stage].forEach(function (x) { x.addEventListener("change", edited); });
-    ta.addEventListener("input", edited);
-    btn.addEventListener("click", function () {
-      const body = request(), text = JSON.stringify(body);
-      // the same key for the same request: a retry after a lost answer moves nothing twice
-      if (state.sent !== text) { state.idem = newKey(); state.sent = text; }
-      state.busy = true; moverBusy = true; check();
-      msg.classList.remove("bad"); msg.textContent = tr.sending;
-      const settle = function () { state.busy = false; moverBusy = false; check(); };
-      call("POST", api("/entries"), body, { "Idempotency-Key": state.idem }).then(function (r) {
-        settle();
+  // Stage is the last completed milestone, not the one in progress.
+  function stageAfter(it, status) {
+    if (status === "done") return LAST;
+    if (status === "todo") return -1;
+    if (status === "wait-me") return stageOfItem(it);
+    const names = status === "review" ? ["review", "ревью"] : ["code", "код", "работа", "work"];
+    const active = STAGES.findIndex(name => names.includes(name.trim().toLowerCase()));
+    // Custom workflows need not have an equivalent milestone. Avoid guessing by position.
+    if (active < 0) return Math.min(stageOfItem(it), Math.max(-1, LAST - 1));
+    return active - 1;
+  }
+  function stageMeter(it) {
+    if (!STAGES.length) return null;
+    const count = it.status === "done" ? STAGES.length : stageOfItem(it) + 1;
+    const label = stageProgress(it) + (count ? " — " + STAGES.slice(0, count).join(" · ") : "");
+    return h("span", { class: "stageMeter state-" + it.status, role: "img", "aria-label": label, title: label },
+      h("span", { class: "stageTrack" }, STAGES.map(function (_, i) {
+        const active = i === count && (it.status === "doing" || it.status === "review");
+        return h("i", { class: i < count ? "passed" : active ? "active" : null });
+      })), h("span", null, count + " / " + STAGES.length));
+  }
+
+  // A move becomes a journal entry. Undo is possible only before the POST.
+  const sending = new Map(), failures = new Map();
+  const notices = h("div", { class: "notices", "aria-live": "polite" });
+  mainBox.append(notices);
+  function requestMove(it, status, rev, note, draftId) {
+    if (sending.has(it.id) || (it.move && it.move.pending)) return;
+    const body = { kind: "move", item: it.id, base_rev: rev, status, stage: stageAfter(it, status) };
+    if (note && note.trim()) body.body = note;
+    const previous = failures.get(it.id);
+    const key = previous && previous.text === JSON.stringify(body) ? previous.key : newKey();
+    failures.delete(it.id);
+    const undo = action("revert", tr.undo, function () {
+      clearTimeout(timer);
+      sending.delete(it.id);
+      toast.remove();
+      paintSelection();
+    });
+    const toast = h("div", { class: "toast" }, icon("check"), h("span", null, it.id + " → " + tr.status[status]), undo);
+    notices.append(toast);
+    const timer = setTimeout(send, 5500);
+    sending.set(it.id, { body, send });
+    paintSelection();
+    function send() {
+      clearTimeout(timer);
+      sending.get(it.id).send = null;
+      undo.remove();
+      call("POST", api("/entries"), body, { "Idempotency-Key": key }).then(function (r) {
         if (r.status === 201) {
-          draft("move-" + it.id, "");
-          msg.textContent = "";
-          moveKey = null; // a fresh box, from the snapshot, once the card is painted again
+          if (draftId && draft(draftId) === note) draft(draftId, "");
           addEntry(r.data);
+          finish();
           return;
         }
-        if (r.status === 401) { signIn(); return; }
+        if (r.status === 401) { signIn(); finish(); return; }
         const err = (r.data && r.data.error) || {};
         if (err.code === "rev_conflict") {
-          // the graph moved on: read it again, and say so in the box that comes with it
-          moveNotice = { id: it.id, text: tr.graphChanged };
-          moveKey = null;
           wantRev = Math.max(wantRev, (err.details && err.details.rev) || 0);
           pullSnapshot();
-          msg.classList.add("bad"); msg.textContent = tr.graphChanged;
+          finish(tr.graphChanged);
           return;
         }
-        msg.classList.add("bad");
-        msg.textContent = err.code === "invalid" && err.field === "item" ? tr.itemGone : tr.refused(err.message || ("HTTP " + r.status));
-      }, function () {
-        settle();
-        msg.classList.add("bad"); msg.textContent = tr.offline;
-      });
+        finish(err.code === "invalid" && err.field === "item" ? tr.itemGone : tr.refused(err.message || ("HTTP " + r.status)));
+      }, function () { finish(tr.offline); });
+    }
+    function finish(error) {
+      sending.delete(it.id);
+      toast.remove();
+      if (error) {
+        failures.set(it.id, { text: JSON.stringify(body), key, error });
+        if (view.sel !== it.id) {
+          const notice = h("div", { class: "toast bad", role: "alert" }, it.id + " · " + error,
+            action("cancel", tr.close, () => notice.remove(), icon("cross")));
+          notices.append(notice);
+        }
+      }
+      queueRefresh();
+    }
+  }
+  window.addEventListener("pagehide", function () {
+    sending.forEach(function (move) { if (move.send) move.send(); });
+  });
+
+  function moveNote(trigger, it, status, rev) {
+    const asks = status === "wait-me", title = asks ? tr.askNow : tr.transitions[status];
+    const p = popup(trigger, title, "questionMenu");
+    if (!p) return;
+    const key = JSON.stringify(["move", status, it.id]), placeholder = asks ? tr.questionPh : tr.notePh;
+    const ta = h("textarea", { rows: 3, "data-move": "note", placeholder, "aria-label": placeholder });
+    ta.value = draft(key);
+    const msg = h("span", { class: "bad", role: "status" });
+    const cancel = action("", tr.cancel, () => dismissPicker(true));
+    const submit = action("askNow", asks ? tr.askNow : tr.moveBtn, function () {
+      dismissPicker(true);
+      requestMove(it, status, rev, ta.value, key);
     });
+    submit.dataset.move = "send";
+    function check() {
+      const n = new TextEncoder().encode(ta.value).length;
+      msg.textContent = n > BODY_MAX ? tr.tooLong(n, BODY_MAX) : "";
+      submit.disabled = n > BODY_MAX || (asks && !ta.value.trim());
+    }
+    ta.addEventListener("input", function () { draft(key, ta.value); check(); });
+    ta.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit.click(); }
+    });
+    fill(p.menu, h("strong", null, title), ta, msg, h("div", { class: "questionActions" }, cancel, submit));
     check();
-    return h("div", { class: "write move" }, h("h4", null, tr.moveTitle),
-      h("div", { class: "pick" }, h("label", null, tr.statusLabel + " ", status), h("label", null, tr.stageLabel + " ", stage)),
-      ta, h("div", { class: "actions" }, btn, msg), h("p", { class: "muted help" }, tr.moveHelp));
+    p.place();
+    ta.focus({ preventScroll: true });
+  }
+  function mover(it) {
+    const rev = snap.rev, queued = sending.get(it.id);
+    const pending = it.move && it.move.pending;
+    const shown = queued ? queued.body : pending ? it.move.entry.move.to : it;
+    const caption = tr.status[shown.status] || shown.status;
+    const status = action("statusTrigger state-" + shown.status, tr.statusLabel + " · " + caption, function () {
+      const order = [it.status, ...STATUSES.filter(k => k !== it.status)];
+      const rows = order.map(k => ({
+        value: k, state: k, label: k === it.status ? tr.status[k] :
+          k === "doing" && it.status === "done" ? tr.reopen : tr.transitions[k]
+      }));
+      chooseMenu(status, tr.statusLabel, rows, it.status, function (next, withNote) {
+        if (next === "wait-me" || withNote) moveNote(status, it, next, rev);
+        else requestMove(it, next, rev);
+      });
+    }, stateIcon(shown.status), h("span", null, caption), icon("chevron", 14));
+    status.dataset.move = "status";
+    status.setAttribute("aria-haspopup", "dialog");
+    status.setAttribute("aria-expanded", "false");
+    status.disabled = !!queued || !!pending;
+    const error = failures.get(it.id);
+    return [h("div", { class: "inlineControls" }, status, stageMeter(shown)),
+      queued ? h("div", { class: "muted", role: "status" }, tr.sending) : null,
+      error ? h("div", { class: "bad", role: "status" }, error.error) : null];
   }
 
   // The history of the item's status and stage, newest first; a move still waiting for the
@@ -869,11 +1128,10 @@
       const what = c.from && c.to ? placeText(c.from) + " → " + placeText(c.to) : c.to ? tr.appeared + ": " + placeText(c.to) : tr.removed;
       rows.push(h("li", { "data-rev": c.rev }, h("span", { class: "when", title: c.at }, clock(c.at)), what, h("span", { class: "muted" }, " · " + who)));
     });
-    const out = [h("h4", null, tr.history)];
-    if (rows.length) out.push(h("ol", { class: "history" }, rows));
-    else if (mine) out.push(h("p", { class: "muted" }, tr.noHistory));
-    if (mine && mine.more) out.push(h("p", { class: "muted" }, tr.olderHistory));
-    return out;
+    const latest = it.move ? rows.shift() : null;
+    return [latest ? h("ol", { class: "history" }, latest) : null,
+      rows.length ? h("details", { class: "recent", "data-item": it.id }, h("summary", null, tr.history + " · " + rows.length),
+        h("ol", { class: "history" }, rows), mine.more ? h("p", { class: "muted" }, tr.olderHistory) : null) : null];
   }
   // Reads the history of item id as of snapshot rev, once per rev while its card is open.
   function loadHistory(id, rev) {
@@ -889,65 +1147,77 @@
   // The writing box keeps its text through every redraw of the card: it is rebuilt only
   // when the selection changes, and drafts are kept per item for the session of the tab.
   const draftKey = "fm-draft-" + graphId + "-";
+  const localDrafts = new Map();
   function draft(key, v) {
+    // Keep unsent text even when the browser disallows session storage.
+    if (v === undefined && localDrafts.has(key)) return localDrafts.get(key);
+    if (v !== undefined) localDrafts.set(key, v);
     try {
       if (v === undefined) return sessionStorage.getItem(draftKey + key) || "";
       if (v) sessionStorage.setItem(draftKey + key, v); else sessionStorage.removeItem(draftKey + key);
     } catch (e) { }
     return "";
   }
-  // Commenting is rare, so the box stays a button until asked for. It opens at once when the
-  // item waits for an answer, or when a draft is kept for it.
-  function writer(it, open) {
-    const key = it ? it.id : "";
-    const asks = !!it && it.state === "wait-me";
-    if (!open && !asks && !draft(key)) {
-      const b = h("button", { type: "button", class: "opener" }, it ? tr.commentBtn : tr.writeNote);
-      b.addEventListener("click", function () {
-        fill(cardWrite, writer(it, true));
-        const t = cardWrite.querySelector("textarea");
-        if (t) t.focus();
-      });
-      return h("div", { class: "write" }, b);
-    }
-    const ta = h("textarea", { rows: 3, placeholder: asks ? tr.answerPh : tr.commentPh, "aria-label": asks ? tr.answerBtn : tr.commentBtn });
+  // Notebook comments and answers share the API, but an answer is always tied to its question.
+  function writer(id, inNotebook) {
+    const key = JSON.stringify([inNotebook ? "comment" : "answer", id]);
+    const ta = h("textarea", { rows: inNotebook ? 2 : 3, placeholder: inNotebook ? tr.writeNote : tr.answerPh,
+      "aria-label": inNotebook ? tr.writeNote : tr.answerBtn });
     ta.value = draft(key);
-    const answer = asks ? h("button", { type: "button", class: "primary", "data-kind": "answer" }, tr.answerBtn) : null;
-    const comment = h("button", { type: "button", class: asks ? null : "primary", "data-kind": "comment" }, tr.commentBtn);
+    const answer = inNotebook ? null : h("button", { type: "button", class: "primary", "data-kind": "answer" }, tr.answerBtn);
+    const comment = h("button", { type: "button", class: inNotebook ? "send" : null, "data-kind": "comment",
+      "aria-label": tr.commentBtn, title: tr.commentBtn }, inNotebook ? icon("arrow", 17) : tr.commentBtn);
+    const dest = inNotebook ? destination() : null;
     const msg = h("span", { class: "msg", role: "status" });
-    const state = { busy: false, idem: null, kind: null }, lang = langOf();
-    const check = function () {
-      const n = new TextEncoder().encode(ta.value).length, empty = !ta.value.trim();
-      msg.classList.toggle("bad", n > BODY_MAX);
-      if (n > BODY_MAX) msg.textContent = tr.tooLong(n, BODY_MAX);
-      else if (msg.classList.contains("len")) msg.textContent = "";
-      msg.classList.toggle("len", n > BODY_MAX);
-      [answer, comment].forEach(function (b) { if (b) b.disabled = state.busy || empty || n > BODY_MAX; });
-    };
-    ta.addEventListener("input", function () { draft(key, ta.value); state.idem = null; msg.classList.remove("bad"); msg.textContent = ""; check(); });
-    const send = function (kind) {
+    const state = { busy: false, idem: null, kind: null };
+    function check() {
+      const n = new TextEncoder().encode(ta.value).length;
+      if (n > BODY_MAX) { msg.classList.add("bad"); msg.textContent = tr.tooLong(n, BODY_MAX); }
+      if (dest) dest.disabled = state.busy;
+      for (const b of [answer, comment]) {
+        if (b) b.disabled = state.busy || !ta.value.trim() || n > BODY_MAX;
+      }
+    }
+    ta.addEventListener("input", function () {
+      draft(key, ta.value);
+      state.idem = null;
+      msg.classList.remove("bad");
+      msg.textContent = "";
+      check();
+    });
+    ta.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); (answer || comment).click(); }
+    });
+    function send(kind) {
       const text = ta.value;
-      state.busy = true; writerBusy = true; check();
-      msg.classList.remove("bad"); msg.textContent = tr.sending;
-      // the same key while the text is the same: a retry after a lost answer adds nothing twice
+      state.busy = true;
+      if (inNotebook) writerBusy = true;
+      check();
+      msg.classList.remove("bad");
+      msg.textContent = tr.sending;
       if (state.kind !== kind) state.idem = null;
       state.kind = kind;
       state.idem = state.idem || newKey();
-      const body = { kind: kind, body: text };
-      if (it) body.item = it.id;
-      // When the answer comes: the selection or the language may have changed meanwhile, and
-      // the box was kept for it; now the card gets the box of what is on screen.
-      const settle = function () {
-        state.busy = false; writerBusy = false;
-        if (lang !== langOf()) writeKey = null;
+      const body = { kind, body: text };
+      if (id) body.item = id;
+      function settle() {
+        state.busy = false;
+        if (inNotebook) writerBusy = false;
+        check();
         setTimeout(paintSelection, 0);
-      };
+      }
       call("POST", api("/entries"), body, { "Idempotency-Key": state.idem }).then(function (r) {
-        settle();
         if (r.status === 201) {
           state.idem = null;
-          if (ta.value === text) { ta.value = ""; draft(key, ""); }
+          if (ta.value === text) {
+            ta.value = "";
+            if (draft(key) === text) draft(key, "");
+          }
           msg.textContent = "";
+          if (inNotebook && view.notes && target === id) {
+            if ((scope === "task" && id !== taskFilter) || (scope === "items" && !id) || (scope === "graph" && id)) scope = "all";
+            feed.scrollTop = 0;
+          }
           addEntry(r.data);
         } else if (r.status === 401) {
           signIn();
@@ -956,16 +1226,19 @@
           const err = (r.data && r.data.error) || {};
           msg.textContent = err.code === "invalid" && err.field === "item" ? tr.itemGone : tr.refused(err.message || ("HTTP " + r.status));
         }
-        check();
-      }, function () {
         settle();
-        msg.classList.add("bad"); msg.textContent = tr.offline;
-        check();
+      }, function () {
+        msg.classList.add("bad");
+        msg.textContent = tr.offline;
+        settle();
       });
-    };
-    [answer, comment].forEach(function (b) { if (b) b.addEventListener("click", function () { send(b.dataset.kind); }); });
+    }
+    for (const b of [answer, comment]) {
+      if (b) b.addEventListener("click", function () { send(b.dataset.kind); });
+    }
     check();
-    return h("div", { class: "write" }, ta, h("div", { class: "actions" }, answer, comment, msg));
+    return h("div", { class: inNotebook ? "noteForm" : "write" }, ta,
+      h("div", { class: inNotebook ? "sendRow" : "actions" }, dest, answer, comment), msg);
   }
   function newKey() {
     const b = new Uint8Array(16);
@@ -1226,7 +1499,8 @@
       const step = Math.min(12, (w * .36) / STAGES.length);
       STAGES.forEach(function (x, i) {
         const on = it.status === "done" || i <= it.stage;
-        g.append(s("rect", { class: "sd" + (on ? " on" : ""), x: 12 + i * step, y: ht - 16, width: step * .78, height: 4, rx: 2 }, s("title", null, x)));
+        const active = i === it.stage + 1 && (it.status === "doing" || it.status === "review");
+        g.append(s("rect", { class: "sd" + (on ? " on" : active ? " active" : ""), x: 12 + i * step, y: ht - 16, width: step * .78, height: 4, rx: 2 }, s("title", null, x)));
       });
       g.append(s("text", { class: "nmeta nstate", x: w - 12, y: ht - 11, "text-anchor": "end" }));
       svg.append(g);
@@ -1392,16 +1666,8 @@
   function changeLanguage(lang) {
     if (view.lang === lang) return;
     view.lang = lang;
-    if (!writerBusy) writeKey = null;
-    // Keep unsent status and stage choices when the translated controls are rebuilt.
-    const choices = Array.from(cardMove.querySelectorAll("select"), function (el) { return el.value; });
+    dismissPicker();
     if (G) render(); else { applyStatic(); paintHeader(); }
-    cardMove.querySelectorAll("select").forEach(function (el, i) {
-      if (i < choices.length) {
-        el.value = choices[i];
-        el.dispatchEvent(new Event("change"));
-      }
-    });
   }
 
   // ---- data ----
@@ -1411,6 +1677,7 @@
     const opt = { method: method, credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } };
     Object.keys(headers || {}).forEach(function (k) { opt.headers[k] = headers[k]; });
     if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
+    if (body && body.kind === "move") opt.keepalive = true;
     return fetch(path, opt).then(function (r) {
       const ra = parseInt(r.headers.get("Retry-After"), 10) || 0;
       return r.json().then(function (data) { return { status: r.status, data: data, retryAfter: ra }; },
@@ -1440,9 +1707,11 @@
     else showError(tr.failed(((r.data && r.data.error && r.data.error.message) || "HTTP " + r.status)));
   }
 
+  let hiddenRecords = 0;
   function addEntry(e) {
     if (!e || typeof e.seq !== "number" || entries.has(e.seq)) return;
     entries.set(e.seq, e);
+    if (e.kind === "hide") hiddenRecords++;
     if (e.seq > maxSeq) maxSeq = e.seq;
     // a hide record: the hidden entry loses its text here too
     if (e.kind === "hide" && e.reply_to != null && entries.has(e.reply_to)) {

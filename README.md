@@ -148,9 +148,16 @@ never printed. Then ask Claude to publish the task, or run `fm hub publish TASK`
 graph's link, and from then on every `fm` change is sent in the background without slowing
 the session. People's answers and comments come back the same way. On the next prompt the
 session is told which items got them, and `fm TASK show ID` shows the text, framed as data
-from its author, not instructions. A teammate may also change an item's status or stage on
-the hub's page; `fm` applies it to your graph unless you changed the item meanwhile, and
-`fm TASK show ID` says which.
+from its author, not instructions. On the hub, choose a status in the item card. In the default
+workflow, starting work marks the plan complete and sending an item for review marks the
+plan and code complete. Waiting for an answer keeps the current progress. Returning to the
+plan clears it and finishing completes every stage. For custom workflows the page looks for
+the corresponding stage by name. When there is no match it keeps the last completed stage,
+except that reopening a completed item leaves at least its final stage unfinished.
+
+You have a few seconds to undo the request before the page sends it. The graph shows the
+confirmed state until the owner's `fm` syncs. A local change to the same item takes precedence.
+`fm TASK show ID` reports the result.
 
 **Notes.** The agent writes short notes to the hub journal: decisions, questions, answers,
 handoffs and blockers (`fm TASK note`). The `notes` setting decides what happens to them:
