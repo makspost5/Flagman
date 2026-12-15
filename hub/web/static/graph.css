@@ -228,7 +228,7 @@ svg .pending .nstate { fill: var(--wait); font-weight: 600; }
 
 .detail.writing { width: clamp(345px,28vw,395px); padding: 0; scrollbar-gutter: auto; overflow: hidden; }
 .detail.writing>:not(.notebook), .detail:not(.writing)>.notebook { display: none; }
-.notebook { display: flex; flex-direction: column; height: 100%; font-size: 13px; }
+.notebook { display: flex; flex-direction: column; height: 100%; overflow: auto; font-size: 13px; }
 .nbHead, .scope, .sendRow, .jump, .itemNotes, .backTo { display: flex; align-items: center; gap: 8px; }
 .nbHead { padding: 14px 14px 7px 18px; font-size: 16px; letter-spacing: -.02em; }
 .nbHead>strong { font-weight: 600; }
@@ -237,7 +237,7 @@ svg .pending .nstate { fill: var(--wait); font-weight: 600; }
 .scope button { max-width: 100%; text-overflow: ellipsis; overflow: hidden; flex: none; padding: 7px 0 10px; color: var(--muted); font-size: 12.5px; white-space: nowrap; border-radius: 0; border-bottom: 2px solid transparent; }
 .scope button[aria-pressed=true] { border-bottom-color: var(--doing); color: var(--text); font-weight: 600; }
 .scope button:hover:not(:disabled) { background: none; color: var(--text); }
-.feed { padding: 0 17px; overflow: auto; scrollbar-width: thin; flex: 1; min-height: 0; overscroll-behavior: contain; }
+.feed { padding: 0 17px; overflow: auto; scrollbar-width: thin; flex: 1; min-height: 80px; overscroll-behavior: contain; }
 .jump { color: var(--doing); padding: 0; gap: 5px; text-align: left; background: none; }
 .jump:hover { color: var(--doing); text-decoration: underline; }
 .general { color: var(--muted); }
@@ -343,7 +343,7 @@ button[aria-haspopup=dialog][aria-expanded=true] { box-shadow: 0 0 0 2px color-m
   .notices { top: 12px; bottom: auto; left: 8px; max-width: calc(100% - 16px); }
 }
 @media (max-width: 740px) {
-  .detail.writing { width: auto; height: min(55%, 405px); }
+  .detail.writing { width: auto; height: clamp(320px, 55%, 405px); max-height: calc(100% - 72px); }
   .detail:not(.writing) { bottom: 65px; height: auto; max-height: min(56%, 420px); }
   .picker.destMenu { height: min(303px, calc(100dvh - 24px)); }
   .picker.destMenu .pickOption, .pickOption { min-height: 39px; }
@@ -351,5 +351,17 @@ button[aria-haspopup=dialog][aria-expanded=true] { box-shadow: 0 0 0 2px color-m
   .optionQuery input::placeholder { font-size: 13px; }
 }
 @media (max-height: 500px) {
-  .detail.writing, .detail:not(.writing) { max-height: calc(100% - 68px); top: 3px; bottom: 60px; height: auto; }
+  .detail:not(.writing) { max-height: calc(100% - 68px); top: 3px; bottom: 60px; height: auto; }
+  /* Use the height beside the graph when the header and zoom controls leave too little room for notes. */
+  .detail.writing { position: fixed; inset: 6px 8px 64px auto; width: min(380px, 100% - 16px); height: auto; max-height: none; }
+  .nbHead { padding: 5px 10px 0 14px; }
+  .scope { padding-inline: 14px; }
+  .scope button { padding-block: 4px 6px; }
+  .feed { padding-inline: 14px; }
+  .notebook .entry { padding-block: 6px; }
+  .composer { margin: 4px 10px 8px; padding: 6px 8px; }
+  .composer textarea { display: block; height: 1.5em; }
+}
+@media (max-height: 315px) {
+  .detail.writing { bottom: 6px; }
 }

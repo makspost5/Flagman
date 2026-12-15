@@ -322,6 +322,11 @@ func TestGraphPageInBrowser(t *testing.T) {
 	}
 	html, stderr := runBrowser("--dump-dom")
 	changes.Wait()
+	// A short landscape viewport must leave room to read notes and send one.
+	landscape, _ := runBrowser("--window-size=640,360", "--dump-dom")
+	if !strings.Contains(landscape, `data-notebook="fits"`) {
+		t.Error("the journal or its composer is clipped on a short screen")
+	}
 	// FLAGMAN_HUB_TEST_SCREENSHOT=file.png: a picture of the page too, to look at the design.
 	if shot := os.Getenv("FLAGMAN_HUB_TEST_SCREENSHOT"); shot != "" {
 		abs, _ := filepath.Abs(shot)
@@ -511,6 +516,11 @@ var profileJS = `(function () {
         var b = document.querySelector(".itemNotes");
         if (!b) { setTimeout(openNotes, 50); return; }
         b.click();
+        var feed = document.querySelector(".feed").getBoundingClientRect();
+        var send = document.querySelector(".composer .send").getBoundingClientRect();
+        var panel = document.querySelector(".detail").getBoundingClientRect();
+        if (feed.height >= 80 && send.top >= feed.bottom && send.bottom <= Math.min(innerHeight, panel.bottom) &&
+            send.right <= innerWidth) document.body.dataset.notebook = "fits";
         if (document.querySelector(".scope [aria-pressed=true]").textContent === "A1" &&
             document.querySelector(".destLabel").textContent.startsWith("A1 · ")) document.body.dataset.taskNotes = "open";
       }
