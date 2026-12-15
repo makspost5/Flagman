@@ -39,6 +39,11 @@ All notable changes to Flagman are listed here. The format follows
   text into the item. The hub also keeps the history of each item's status and stage, with
   who changed it (`GET /api/v1/graphs/{id}/items/{item}/history`, in the export as
   `item_changes`), and the card shows it.
+- An item linked to a subgraph gets its status and stage from that graph, so the hub refuses a
+  move of it from the web (`409 subgraph_status`, field `item`), for the status and for the
+  stage alike, and its card shows no move box, only a line saying that the status comes from
+  the subgraph. A move written before the owner linked the item is not applied by `fm`
+  ("the item follows a subgraph"), and the page shows no pending mark for it.
 - Graph list on the hub (#101): `GET /api/v1/graphs` lists the graphs a signed-in person can
   open, each with its title, owner, progress (items done of all) and the items waiting on a
   person. The hub's main page shows them as "My graphs" and "All graphs on the hub"; until now

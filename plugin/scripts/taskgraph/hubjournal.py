@@ -306,6 +306,11 @@ def _apply(state: dict, fresh: list, folder, context: dict) -> list:
                 results[e["seq"]] = ("not_applied", None, "missing")
                 continue
             now = {"status": it.get("status"), "stage": it.get("stage", -1)}
+            if isinstance(it.get("sub"), dict):
+                # linked to a subgraph after the move was written: its status and stage come
+                # from the subgraph, and nothing sets them by hand (LinkedItem)
+                results[e["seq"]] = ("not_applied", it, "linked")
+                continue
             if now != frm:
                 results[e["seq"]] = ("not_applied", it, "changed")
                 continue
@@ -353,7 +358,8 @@ def _when(entry: dict) -> str:
 
 
 _WHY = {"changed": "changed locally", "conflict": "the hub holds another version",
-        "missing": "not in the local graph", "stage": "no such stage in the local graph"}
+        "missing": "not in the local graph", "stage": "no such stage in the local graph",
+        "linked": "the item follows a subgraph"}
 
 
 def _change_words(frm: dict, to: dict, stages: list) -> str:

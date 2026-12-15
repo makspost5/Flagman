@@ -201,6 +201,9 @@ func (s *Service) fail(w http.ResponseWriter, op string, err error) {
 		writeProblem(w, problem)
 	case errors.Is(err, ErrKeyReused):
 		api.Error(w, http.StatusConflict, "idempotency_key_reused", err.Error())
+	case errors.Is(err, ErrSubgraphMove):
+		field := "item"
+		api.ErrorField(w, http.StatusConflict, "subgraph_status", err.Error(), &field, nil)
 	case errors.As(err, &conflict):
 		api.ErrorField(w, http.StatusConflict, "rev_conflict", err.Error(), nil, map[string]any{"rev": conflict.Rev})
 	default:

@@ -191,6 +191,16 @@ func subLinks(snap any) map[string]string {
 	return out
 }
 
+// linkedItem reports whether item of the stored snapshot body links to a subgraph.
+func linkedItem(body, item string) bool {
+	for _, it := range snapItems(body) {
+		if it.ID == item {
+			return it.Sub != ""
+		}
+	}
+	return false
+}
+
 // snapItem is what subgraph summaries read of an item of a snapshot.
 type snapItem struct {
 	ID    string `json:"id"`

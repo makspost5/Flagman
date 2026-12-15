@@ -751,6 +751,13 @@ func TestSubgraphPageInBrowser(t *testing.T) {
 			t.Errorf("before the change, the page lacks %q", want)
 		}
 	}
+	// A3 takes its status from B: its card has no box to move it, only a line saying why
+	if strings.Contains(before, `data-move="status"`) {
+		t.Error("the card of A3, linked to a subgraph, has a box to move it")
+	}
+	if !strings.Contains(before, "Статус и стадию этого пункта задаёт подграф") {
+		t.Error("the card of A3 does not say that its status comes from the subgraph")
+	}
 	if got := node(before, "A3"); got != "doing" {
 		t.Errorf("before the change, A3 is %q, want the computed doing", got)
 	}

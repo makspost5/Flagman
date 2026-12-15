@@ -669,3 +669,32 @@ func TestHistoryResponse(t *testing.T) {
 		t.Fatalf("move seq %d", mv.Seq)
 	}
 }
+
+// An item linked to a subgraph gets its status and stage from it: a move of either is
+// refused with 409 subgraph_status, and writes nothing. The other items still move.
+func TestMoveOfLinkedItem(t *testing.T) {
+	h := newHub(t)
+	ivan := h.person("ivan")
+	h.person("maria")
+	b := h.publish(ivan, minimal)
+	a := h.publish(ivan, withItems(`{"id":"A1","title":"First","stage":0,"status":"doing","sub":"`+b.ID+`"},`+
+		`{"id":"A2","title":"Second","stage":-1,"status":"todo"}`))
+	for _, req := range []map[string]any{
+		{"item": "A1", "status": "done", "base_rev": 1},
+		{"item": "A1", "stage": 1, "base_rev": 1},
+		{"item": "A1", "status": "review", "stage": 2, "base_rev": 1},
+	} {
+		rec := h.move(a.ID, req, web("maria"))
+		er := errOf(t, rec)
+		if rec.Code != http.StatusConflict || er.Error.Code != "subgraph_status" || er.Error.Field == nil || *er.Error.Field != "item" {
+			t.Fatalf("move %v of a linked item: %d %s", req, rec.Code, rec.Body)
+		}
+	}
+	if n := len(h.entries(a.ID, "", web("maria")).Entries); n != 0 {
+		t.Fatalf("refused moves wrote %d entries", n)
+	}
+	h.moved(a.ID, map[string]any{"item": "A2", "status": "doing", "base_rev": 1}, web("maria"))
+	// once the owner unlinks it, it moves again
+	h.put(a.ID, 1, movesSnapshot, ivan)
+	h.moved(a.ID, map[string]any{"item": "A1", "status": "done", "base_rev": 2}, web("maria"))
+}

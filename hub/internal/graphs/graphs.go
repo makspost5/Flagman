@@ -104,6 +104,7 @@ var (
 	ErrWrongChannel  = errors.New("this kind of entry is not written from here")
 	ErrNoHide        = errors.New("only the author of the entry, or an admin on the web, may hide it")
 	ErrHideRecord    = errors.New("a hide record cannot be hidden")
+	ErrSubgraphMove  = errors.New("the status and stage of this item come from its subgraph")
 )
 
 // RevConflict is a PUT based on another revision than the one the hub holds.

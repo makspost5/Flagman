@@ -92,7 +92,7 @@ path instead of `NAME`. Setting both is an error.
 | `/device` | The person confirms a sign-in of `fm` (device flow). |
 | `/tokens` | The person's sign-ins of `fm`, to revoke; admins also revoke everyone's. |
 | `/` | The main page. A signed-in person sees "My graphs" and "All graphs on the hub", each with its title, owner, progress, the items waiting on a person and the last change. |
-| `/g/{id}` | The graph's page: the graph and its list, the card of an item with its notes, answers to the item's question and comments, a box to change the item's status and stage, and its history. An item linked to another graph shows that graph's progress and a link to it, and the graph lists the graphs it is a subgraph of. It updates live. Someone not signed in goes to `/signin` first and comes back. |
+| `/g/{id}` | The graph's page: the graph and its list, the card of an item with its notes, answers to the item's question and comments, a box to change the item's status and stage, and its history. An item linked to another graph shows that graph's progress and a link to it instead of the box, and the graph lists the graphs it is a subgraph of. It updates live. Someone not signed in goes to `/signin` first and comes back. |
 | `/api/v1/info` | Hub and protocol version, limits. No credentials. |
 | `/api/v1/device/code`, `/api/v1/token`, `/api/v1/token/revoke` | Sign-in of `fm` (`POST`), see [protocol](../docs/hub/protocol.md#authentication). |
 | `/api/v1/me` | The signed-in person: id, login, name and role. |

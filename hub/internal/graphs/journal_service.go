@@ -82,6 +82,11 @@ func (s *Service) addEntry(ctx context.Context, who auth.Identity, id string, re
 			if err := checkBaseRev(ctx, tx, id, *req.item, *req.baseRev, cur.meta.Rev, []byte(snap), places); err != nil {
 				return err
 			}
+			// an item linked to a subgraph gets its status and stage from it (design
+			// "Subgraphs"): neither is moved by hand, as fm refuses them too
+			if linkedItem(snap, *req.item) {
+				return ErrSubgraphMove
+			}
 			from, to, p := decideMove(places, stages, *req.item, req.status, req.stage)
 			if p != nil {
 				return p

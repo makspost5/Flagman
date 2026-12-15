@@ -113,6 +113,7 @@ Every error response, except `304` and the stream, has this body:
 | 405 | `method_not_allowed` | | |
 | 409 | `rev_conflict` | The snapshot, or a move whose item changed since, was based on another revision. | `{"rev": N}`, the current one |
 | 409 | `idempotency_key_reused` | The same `Idempotency-Key` came with a different request. | |
+| 409 | `subgraph_status` | A move of an item linked to a subgraph, whose status and stage come from it. Field `item`. | |
 | 413 | `too_large` | The body is over the size limit. | `{"max": N}` bytes |
 | 415 | `unsupported_media_type` | A body that is not `application/json`. | |
 | 429 | `rate_limited`, `too_many_streams` | Too many requests or open streams. `Retry-After` gives seconds. | |
@@ -813,6 +814,11 @@ the owner changed the item meanwhile, the owner's change wins.
   against the current snapshot.
 - `body`: optional, a note; required, as the question, when `status` is `wait-me`
   (`400 invalid`, field `body`). When set, it follows the rules of every entry's `body`.
+- An item of the current snapshot that has `sub` (linked to a subgraph) gets its status and
+  stage from that graph, so neither is moved by hand: a move of it, of the status, the stage
+  or both, gets `409 subgraph_status`, field `item`, after the `base_rev` check. `fm`
+  refuses the same change locally. The page shows no move box for such an item, only a line
+  saying that its status comes from the subgraph.
 
 The hub stores `move` with the entry: `from` is the item in the current snapshot, read
 under the same write lock as the entry, and `rev` is that snapshot's `rev` (the current
@@ -826,6 +832,9 @@ change of the local graph:
 
 - It takes the moves that are not hidden and came from the web (`via: web`). When the same
   item has a later move in the same pull, the earlier one is **superseded** and not applied.
+- A move of an item that is linked to a subgraph in the local graph (the owner linked it
+  after the move was written) is **not applied**: `fm show` says the item follows a
+  subgraph. The page shows no pending mark for an item linked to a subgraph either.
 - A move is **applied** when the local item has exactly the status and stage of `from`, and
   the hub holds the version the client sent last (no conflict, see
   [`PUT .../snapshot`](#put-apiv1graphsidsnapshot)). Otherwise it is **not applied**, and

@@ -78,6 +78,7 @@
       stageOf: function (name) { return "стадия " + name; },
       questionPh: "Вопрос к владельцу: обязателен, когда пункт ждёт ответа…", notePh: "Заметка, если нужна…",
       moveBtn: "Перенести",
+      subMoveOff: "Статус и стадию этого пункта задаёт подграф: здесь их не меняют.",
       moveHelp: "Изменение применит fm владельца при следующей синхронизации. Если владелец уже изменил пункт, останется его вариант.",
       graphChanged: "Граф изменился, пока вы выбирали: проверьте и повторите.",
       pending: function (to) { return "Ждёт fm владельца: → " + to; },
@@ -151,6 +152,7 @@
       stageOf: function (name) { return "stage " + name; },
       questionPh: "A question for the owner: needed when the item waits for an answer…", notePh: "A note, if you like…",
       moveBtn: "Move",
+      subMoveOff: "This item's status and stage come from its subgraph: they are not changed here.",
       moveHelp: "The owner's fm applies the change at its next sync. If the owner has changed the item meanwhile, their version stays.",
       graphChanged: "The graph changed while you were choosing: check and try again.",
       pending: function (to) { return "Waiting for the owner's fm: → " + to; },
@@ -417,8 +419,10 @@
   // Where the newest move e of item it stands: null when there is nothing to show, else
   // whether it waits for the owner's fm or was not applied. moves is where the hub said each
   // item's newest move stood when it sent the snapshot; a move newer than that came after.
+  // An item linked to a subgraph shows none: the hub takes no new move of it, and fm applies
+  // none that came before the link.
   function moveOf(it, e, moves) {
-    if (!e || isAt(it, e.move.to)) return null;
+    if (!e || it.sub != null || isAt(it, e.move.to)) return null;
     const st = own(moves, it.id) ? moves[it.id] : null;
     if (!st || e.seq > st.seq) return { entry: e, pending: isAt(it, e.move.from) };
     if (st.seq !== e.seq || st.taken_rev != null) return null; // taken, or the hub's newest was hidden since
@@ -757,7 +761,9 @@
 
   // The box that moves the item: status, stage, the question or a note. It sends only what
   // changed, with base_rev of the snapshot on screen; the owner's fm applies it.
+  // An item linked to a subgraph has no box: its status and stage come from the subgraph.
   function mover(it) {
+    if (it.sub != null) return h("div", { class: "write move" }, h("h4", null, tr.moveTitle), h("p", { class: "muted help submove" }, tr.subMoveOff));
     const cur = { status: it.status, stage: stageOfItem(it) };
     const status = h("select", { "aria-label": tr.statusLabel, "data-move": "status" },
       STATUSES.map(function (x) { return h("option", { value: x }, tr.status[x]); }));
@@ -809,8 +815,9 @@
         }
         if (r.status === 401) { signIn(); return; }
         const err = (r.data && r.data.error) || {};
-        if (err.code === "rev_conflict") {
-          // the graph moved on: read it again, and say so in the box that comes with it
+        if (err.code === "rev_conflict" || err.code === "subgraph_status") {
+          // the graph moved on (or the item got linked to a subgraph meanwhile): read it
+          // again, and say so in the box that comes with it
           moveNotice = { id: it.id, text: tr.graphChanged };
           moveKey = null;
           wantRev = Math.max(wantRev, (err.details && err.details.rev) || 0);
