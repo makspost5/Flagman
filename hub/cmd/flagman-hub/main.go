@@ -187,6 +187,9 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, onListen fu
 			" or " + config.KeyEmergencyPass)
 	}
 
+	if err := graphs.PrepareCatalog(ctx, st.DB); err != nil {
+		return fmt.Errorf("prepare graph catalog: %w", err)
+	}
 	ln, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
 		return err

@@ -20,14 +20,20 @@ All notable changes to Flagman are listed here. The format follows
   text into the item. The hub also keeps the history of each item's status and stage, with
   who changed it (`GET /api/v1/graphs/{id}/items/{item}/history`, in the export as
   `item_changes`), and the card shows it.
+- The standalone page and the hub now show progress and active conflicts
+  above a full-width graph with color-coded items. Cards open over the graph. Both pages have a
+  full-screen view and a theme switch. The hub catalog has an Overview with miniature graphs
+  and a Table. Both use paged SQLite summaries, with search, filters, note counts and
+  conditional requests for unchanged pages. The account menu saves language and theme per user in the
+  browser and links to device sign-in and active sessions.
 - Graph list on the hub (#101): `GET /api/v1/graphs` lists the graphs a signed-in person can
   open, each with its title, owner, progress (items done of all) and the items waiting on a
-  person. The hub's main page shows them as "My graphs" and "All graphs on the hub"; until now
-  a graph could be opened only by the link its owner shared.
-- The hub's graph page shows its card only when there is something to show: the graph takes the
-  whole width until an item is picked, the notes on the whole graph open from a "Notes" button,
-  and the box for a comment opens from a button (it is open at once when the item waits for an
-  answer or a draft is kept). An item without notes shows no notes block.
+  person. The catalog can show all graphs, just your own or those waiting for an answer.
+- The hub's item card has one status menu. It marks earlier stages complete as you move
+  through the workflow, with a short window to undo a request before sending it.
+  The Notes button beside the zoom controls opens a journal with filters for graph and
+  task notes. Search by task ID or title to attach a note. Items waiting for an answer
+  still open the answer box in the card.
 - Team hub skeleton in `hub/` (2.0.0, #56): the `flagman-hub` Go binary with settings from
   environment variables or a file, SQLite with built-in migrations, `/healthz` and `/readyz`,
   JSON logs, a distroless container image and CI on Linux, macOS and Windows.

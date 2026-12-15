@@ -1,5 +1,15 @@
 :root {
   color-scheme: light dark;
+  --surface: light-dark(#fff, #212228);
+  --line: light-dark(#dce0e7, #393b46);
+  --muted: light-dark(#606778, #b0b3c1);
+  --accent: light-dark(#315dc2, #8da8ff);
+  --done: light-dark(#147553, #60d0a6);
+  --amber: light-dark(#935605, #f7bf5e);
+  --canvas: light-dark(#f6f7fa, #141519);
+  --conflict: light-dark(#b93248, #ff838b);
+  background: var(--canvas);
+  color: light-dark(#20222b, #f2f3f6);
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
@@ -29,9 +39,9 @@ button {
   display: inline-block;
   font: inherit;
   padding: 0.4rem 1rem;
-  border: 1px solid currentColor;
-  border-radius: 4px;
-  background: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
   color: inherit;
   text-decoration: none;
   cursor: pointer;
@@ -114,48 +124,43 @@ h2 {
   margin: 0;
 }
 
-.graphs {
-  list-style: none;
-  padding: 0;
-}
+:root[data-theme="dark"] { color-scheme: dark; }
+:root[data-theme="light"] { color-scheme: light; }
+body { margin: 0; }
+.mast, .mast strong { display: flex; align-items: center; gap: .65rem; }
+.mast { justify-content: space-between; }
+.mast { margin-bottom: 2rem; }
+.mast strong { font-weight: 650; letter-spacing: -.03em; font-size: 1.15rem; }
+.mast img { width: 26px; height: 26px; }
+a { color: var(--accent); }
+input { background: var(--surface); color: inherit; padding: .5rem; border: 1px solid var(--line); border-radius: 7px; box-sizing: border-box; }
+.button, button[type="submit"] { background: #535fc8; color: white; }
+button:hover, .button:hover { box-shadow: 0 0 0 2px var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
-.graphs li {
-  padding: 0.6rem 0;
-  border-bottom: 1px solid rgba(127, 127, 127, 0.3);
+.mast a { text-decoration: none; color: inherit; }
+.mast a:hover { color: var(--accent); }
+.signin { max-width: 29rem; margin: clamp(24px, 10vh, 110px) auto; box-sizing: border-box;
+  background: var(--surface); padding: clamp(20px, 4vw, 36px); border: 1px solid var(--line); border-radius: 18px;
+  width: calc(100% - 32px); box-shadow: 0 8px 40px #090a1b0a; overflow-wrap: anywhere; }
+.signin:has(.tokens) { max-width: 65rem; }
+.signin .mast { margin-bottom: 1.5rem; }
+.signin h1 { font-size: 1.45rem; letter-spacing: -.03em; margin: 0 0 1rem; }
+.signin p { font-size: .94rem; }
+.signin .button { margin-right: .55rem; }
+.signin .button[href^="/auth/oidc"] { display: block; text-align: center; padding: .65rem; margin: 0; }
+.signin .emergency { border-color: var(--line); font-size: .9rem; }
+.emergency input, .code input { background: var(--canvas); max-width: 100%; }
+.signin button[type=submit][value=deny], .tokens button, .signin form[action^="/tokens/"] button {
+  color: var(--conflict); border-color: var(--line); background: var(--surface); }
+.signin .device { border-radius: 10px; padding: 14px; background: var(--canvas); }
+.device dd:first-of-type { letter-spacing: .1em; }
+.confirm { padding-left: 12px; border-left: 3px solid var(--amber); }
+.tableWrap { overflow-x: auto; }
+.tokens { min-width: 470px; font-size: .86rem; }
+.tokens td, .tokens th { border-color: var(--line); vertical-align: middle; padding: .7rem .4rem; }
+.tokens th { color: var(--muted); font-weight: 500; }
+@media (max-width: 520px) {
+  .code button, .actions button { margin: .5rem 0 0; }
+  .code input { width: 100%; }
 }
-
-.graphs li.waits {
-  border-left: 3px solid #e67e22;
-  padding-left: 0.6rem;
-}
-
-.graphs a {
-  font-weight: 600;
-}
-
-.progress {
-  height: 4px;
-  margin: 0.35rem 0;
-  max-width: 20rem;
-  background: rgba(127, 127, 127, 0.25);
-  border-radius: 2px;
-}
-
-.progress .fill {
-  display: block;
-  height: 100%;
-  background: #27ae60;
-  border-radius: 2px;
-}
-
-.fill.w0 { width: 0; }
-.fill.w1 { width: 10%; }
-.fill.w2 { width: 20%; }
-.fill.w3 { width: 30%; }
-.fill.w4 { width: 40%; }
-.fill.w5 { width: 50%; }
-.fill.w6 { width: 60%; }
-.fill.w7 { width: 70%; }
-.fill.w8 { width: 80%; }
-.fill.w9 { width: 90%; }
-.fill.w10 { width: 100%; }

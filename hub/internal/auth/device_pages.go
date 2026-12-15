@@ -20,11 +20,18 @@ var tokenPages = template.Must(template.New("pages").Funcs(template.FuncMap{
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="same-origin">
 <title>{{.}} - Flagman hub</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/hub.css">
+<link rel="stylesheet" href="/profile.css">
+<script src="/profile.js" defer></script>
 </head>
 <body>
 <main class="signin">
-  <h1>{{.}}</h1>
+  <header class="mast">
+    <a href="/"><strong><img src="/favicon.svg" alt="">Flagman</strong></a>
+    <button id="profile" type="button" aria-haspopup="dialog" hidden></button>
+  </header>
+  <h1 data-ru="{{if eq . "Sign in fm"}}Подключить устройство{{else}}Подключения fm{{end}}">{{.}}</h1>
 {{end}}
 {{define "foot"}}</main>
 </body>
@@ -37,35 +44,35 @@ var tokenPages = template.Must(template.New("pages").Funcs(template.FuncMap{
 {{- end}}
 {{- if .Done}}
   <p>{{.Done}}</p>
-  <p class="hint">You can close this page.</p>
+  <p class="hint" data-ru="Страницу можно закрыть.">You can close this page.</p>
 {{- else if .Blocked}}
 {{- else if .Code}}
-  <p>A terminal asks to sign in to this hub as <strong>@{{.User.Login}}</strong>{{if .User.Name}} ({{.User.Name}}){{end}}.
-  Whoever holds this sign-in can read every graph on the hub and write as you.</p>
+  <p><span data-ru="Терминал запрашивает доступ к хабу от имени">A terminal asks to sign in to this hub as</span> <strong>@{{.User.Login}}</strong>{{if .User.Name}} ({{.User.Name}}){{end}}.
+  <span data-ru="Владелец этого подключения сможет читать все графы хаба и писать от вашего имени.">Whoever holds this sign-in can read every graph on the hub and write as you.</span></p>
   <dl class="device">
-    <dt>Code</dt><dd><strong>{{.CodeShown}}</strong></dd>
-    <dt>Requested</dt><dd>{{when .Code.CreatedAt}}</dd>
-    <dt>From address</dt><dd>{{.Code.ClientAddr}}</dd>
-    <dt>Client</dt><dd>{{if .Code.Client}}{{.Code.Client}}{{else}}unknown{{end}}</dd>
+    <dt data-ru="Код">Code</dt><dd><strong>{{.CodeShown}}</strong></dd>
+    <dt data-ru="Время запроса">Requested</dt><dd>{{when .Code.CreatedAt}}</dd>
+    <dt data-ru="Адрес">From address</dt><dd>{{.Code.ClientAddr}}</dd>
+    <dt data-ru="Клиент">Client</dt><dd>{{if .Code.Client}}{{.Code.Client}}{{else}}unknown{{end}}</dd>
   </dl>
-  <p><strong>Confirm only a sign-in you have just started with <code>fm hub login</code> in your own
+  <p class="confirm" data-ru="Подтверждайте только вход, который вы сами начали командой fm hub login в своём терминале. Сверьте коды. Если ссылку прислал кто-то другой, отклоните запрос."><strong>Confirm only a sign-in you have just started with <code>fm hub login</code> in your own
   terminal</strong>, and only if it shows the same code. If someone sent you this link, decline.</p>
   <form method="post" action="/device" class="actions">
     <input type="hidden" name="code" value="{{.CodeShown}}">
-    <button type="submit" name="action" value="approve">Confirm</button>
-    <button type="submit" name="action" value="deny">Decline</button>
+    <button type="submit" name="action" value="approve" data-ru="Подтвердить">Confirm</button>
+    <button type="submit" name="action" value="deny" data-ru="Отклонить">Decline</button>
   </form>
 {{- else}}
-  <p>Enter the code that <code>fm hub login</code> shows in your terminal.</p>
+  <p data-ru="Введите код из терминала, показанный командой fm hub login.">Enter the code that <code>fm hub login</code> shows in your terminal.</p>
   <form method="post" action="/device" class="code">
     <input type="hidden" name="action" value="check">
-    <label>Code
+    <label><span data-ru="Код" data-ru="Код">Code</span>
       <input type="text" name="code" value="{{.Typed}}" autocomplete="off" autocapitalize="characters"
         spellcheck="false" maxlength="32" required autofocus></label>
-    <button type="submit">Continue</button>
+    <button type="submit" data-ru="Продолжить">Continue</button>
   </form>
 {{- end}}
-  <p class="hint"><a href="/tokens">Your sign-ins of fm</a></p>
+  <p class="hint"><a href="/tokens" data-ru="Мои подключения fm">Your sign-ins of fm</a></p>
 {{template "foot"}}{{end}}
 
 {{define "tokens"}}{{template "head" "Sign-ins of fm"}}
@@ -75,11 +82,11 @@ var tokenPages = template.Must(template.New("pages").Funcs(template.FuncMap{
 {{- if .Notice}}
   <p class="notice" role="status">{{.Notice}}</p>
 {{- end}}
-  <p>Signed in as <strong>@{{.User.Login}}</strong>. Each line is a computer where <code>fm hub login</code>
-  signed in as you. Revoke the ones you do not recognise or no longer use; fm there stops at once.</p>
+  <p><span data-ru="Вы вошли как">Signed in as</span> <strong>@{{.User.Login}}</strong>. <span data-ru="Здесь перечислены устройства, подключённые командой fm hub login. Отзовите доступ у незнакомых и ненужных устройств. Доступ прекратится сразу.">Each line is a computer where <code>fm hub login</code>
+  signed in as you. Revoke the ones you do not recognise or no longer use; fm there stops at once.</span></p>
 {{- if .Tokens}}
-  <table class="tokens">
-    <thead><tr><th>Client</th><th>Address</th><th>Signed in</th><th>Last used</th><th>Ends</th><th></th></tr></thead>
+  <div class="tableWrap"><table class="tokens">
+    <thead><tr><th data-ru="Клиент">Client</th><th data-ru="Адрес">Address</th><th data-ru="Вход">Signed in</th><th data-ru="Последняя активность">Last used</th><th data-ru="Истекает">Ends</th><th></th></tr></thead>
     <tbody>
     {{- range .Tokens}}
     <tr>
@@ -88,32 +95,32 @@ var tokenPages = template.Must(template.New("pages").Funcs(template.FuncMap{
       <td>{{when .CreatedAt}}</td>
       <td>{{when .LastUsedAt}}</td>
       <td>{{when .ExpiresAt}}</td>
-      <td><form method="post" action="/tokens/revoke"><input type="hidden" name="id" value="{{.ID}}"><button type="submit">Revoke</button></form></td>
+      <td><form method="post" action="/tokens/revoke"><input type="hidden" name="id" value="{{.ID}}"><button type="submit" data-ru="Отозвать">Revoke</button></form></td>
     </tr>
     {{- end}}
     </tbody>
-  </table>
-  <form method="post" action="/tokens/revoke"><input type="hidden" name="all" value="1"><button type="submit">Revoke all</button></form>
+  </table></div>
+  <form method="post" action="/tokens/revoke"><input type="hidden" name="all" value="1"><button type="submit" data-ru="Отозвать все">Revoke all</button></form>
 {{- else}}
-  <p class="hint">No sign-ins of fm.</p>
+  <p class="hint" data-ru="У вас нет активных подключений fm.">No sign-ins of fm.</p>
 {{- end}}
 {{- if .Admin}}
-  <h2>Everyone</h2>
+  <h2 data-ru="Все пользователи">Everyone</h2>
   {{- if .Holders}}
-  <table class="tokens">
-    <thead><tr><th>Person</th><th>Sign-ins</th><th></th></tr></thead>
+  <div class="tableWrap"><table class="tokens">
+    <thead><tr><th data-ru="Пользователь">Person</th><th data-ru="Подключения">Sign-ins</th><th></th></tr></thead>
     <tbody>
     {{- range .Holders}}
     <tr>
       <td>@{{.User.Login}}{{if .User.Name}} ({{.User.Name}}){{end}}</td>
       <td>{{.Tokens}}</td>
-      <td><form method="post" action="/tokens/revoke-user"><input type="hidden" name="user" value="{{.User.ID}}"><button type="submit">Revoke all</button></form></td>
+      <td><form method="post" action="/tokens/revoke-user"><input type="hidden" name="user" value="{{.User.ID}}"><button type="submit" data-ru="Отозвать все">Revoke all</button></form></td>
     </tr>
     {{- end}}
     </tbody>
-  </table>
+  </table></div>
   {{- else}}
-  <p class="hint">Nobody has signed in fm.</p>
+  <p class="hint" data-ru="Подключений пока нет.">Nobody has signed in fm.</p>
   {{- end}}
 {{- end}}
 {{template "foot"}}{{end}}

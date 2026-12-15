@@ -30,39 +30,46 @@ var page = template.Must(template.New("signin").Parse(`<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="same-origin">
 <title>Sign in - Flagman hub</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/hub.css">
+<link rel="stylesheet" href="/profile.css">
+<script src="/profile.js" defer></script>
 </head>
 <body>
 <main class="signin">
-  <h1>Flagman hub</h1>
+  <header class="mast">
+    <a href="/"><strong><img src="/favicon.svg" alt="">Flagman</strong></a>
+    <button id="profile" type="button" aria-haspopup="dialog" hidden></button>
+  </header>
+  <h1 data-ru="{{if .User}}Ваш профиль{{else}}Вход в хаб{{end}}">{{if .User}}Your profile{{else}}Sign in to Flagman hub{{end}}</h1>
 {{- if .Error}}
   <p class="error" role="alert">{{.Error}}</p>
 {{- end}}
 {{- if .User}}
-  <p>Signed in as <strong>@{{.User.Login}}</strong>{{if .User.Name}} ({{.User.Name}}){{end}}, role <strong>{{.User.Role}}</strong>.</p>
-  <p><a href="{{.Next}}">Continue</a> | <a href="/tokens">Sign-ins of fm</a></p>
+  <p><span data-ru="Вы вошли как">Signed in as</span> <strong>@{{.User.Login}}</strong>{{if .User.Name}} ({{.User.Name}}){{end}}, <span data-ru="роль">role</span> <strong>{{.User.Role}}</strong>.</p>
+  <p><a href="{{.Next}}" class="button" data-ru="Продолжить">Continue</a> <a href="/tokens" data-ru="Подключения fm">Sign-ins of fm</a></p>
   {{- if eq .Via "session"}}
-  <form method="post" action="/auth/signout"><button type="submit">Sign out</button></form>
+  <form method="post" action="/auth/signout"><button type="submit" data-ru="Выйти">Sign out</button></form>
   {{- else if eq .Via "proxy"}}
-  <p class="hint">You are signed in by the company's sign-in proxy; sign out there.</p>
+  <p class="hint" data-ru="Вы вошли через прокси вашей компании. Для выхода используйте его настройки.">You are signed in by the company's sign-in proxy; sign out there.</p>
   {{- end}}
 {{- else}}
   {{- if .OIDC}}
-  <p><a class="button" href="/auth/oidc?next={{.Next}}">Sign in with SSO</a></p>
+  <p><a class="button" href="/auth/oidc?next={{.Next}}" data-ru="Войти через SSO">Sign in with SSO</a></p>
   {{- end}}
   {{- if .Proxy}}
-  <p class="hint">This hub signs people in through the company's sign-in proxy. Open it by the hub's usual address.</p>
+  <p class="hint" data-ru="Для входа откройте хаб по обычному адресу вашей компании.">This hub signs people in through the company's sign-in proxy. Open it by the hub's usual address.</p>
   {{- end}}
   {{- if .Emergency}}
   <form method="post" action="/auth/emergency" class="emergency">
     <input type="hidden" name="next" value="{{.Next}}">
-    <label>Emergency admin password
+    <label><span data-ru="Пароль аварийного доступа">Emergency admin password</span>
       <input type="password" name="password" autocomplete="current-password" required></label>
-    <button type="submit">Sign in as admin</button>
+    <button type="submit" data-ru="Войти как администратор">Sign in as admin</button>
   </form>
   {{- end}}
   {{- if .None}}
-  <p>Sign-in is not set up on this hub. The administrator configures it with the FLAGMAN_HUB_OIDC_*,
+  <p data-ru="Вход в хаб не настроен. Обратитесь к администратору.">Sign-in is not set up on this hub. The administrator configures it with the FLAGMAN_HUB_OIDC_*,
   FLAGMAN_HUB_TRUSTED_PROXIES or FLAGMAN_HUB_EMERGENCY_PASSWORD settings.</p>
   {{- end}}
 {{- end}}

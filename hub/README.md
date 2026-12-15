@@ -12,6 +12,14 @@ run it for a team, install it with [Docker Compose](../docs/hub/install.md),
 [systemd](../docs/hub/install-systemd.md) or [Kubernetes](../docs/hub/install-kubernetes.md),
 then see [Operating the hub](../docs/hub/operations.md).
 
+## Catalog storage
+
+At startup the hub fills missing catalog rows from current snapshots and journal counts.
+This happens once for existing graphs after upgrading. The operation resumes after an
+interruption. Later snapshot writes update the summary in the same transaction. New
+journal entries update the note count. The catalog reads these rows without loading
+snapshots or journal text. The tab validates its last cached first page before reuse.
+
 ## Run
 
 Binary (Go 1.26 or newer):
@@ -91,8 +99,8 @@ path instead of `NAME`. Setting both is an error.
 | `/auth/signout` | End the browser's session (`POST`). |
 | `/device` | The person confirms a sign-in of `fm` (device flow). |
 | `/tokens` | The person's sign-ins of `fm`, to revoke; admins also revoke everyone's. |
-| `/` | The main page. A signed-in person sees "My graphs" and "All graphs on the hub", each with its title, owner, progress, the items waiting on a person and the last change. |
-| `/g/{id}` | The graph's page: the graph and its list, the card of an item with its notes, answers to the item's question and comments, a box to change the item's status and stage, and its history. It updates live. Someone not signed in goes to `/signin` first and comes back. |
+| `/` | The main page. Switch between Overview and Table, search by key, title or owner, filter by ownership or pending answers and open notes directly. |
+| `/g/{id}` | The graph and list update live. Open an item to answer a question, change its status or see its history. The status menu sets completed stages automatically. Use the Notes button beside the zoom controls to read or write notes on the graph or an item. Someone not signed in goes to `/signin` first and comes back. |
 | `/api/v1/info` | Hub and protocol version, limits. No credentials. |
 | `/api/v1/device/code`, `/api/v1/token`, `/api/v1/token/revoke` | Sign-in of `fm` (`POST`), see [protocol](../docs/hub/protocol.md#authentication). |
 | `/api/v1/me` | The signed-in person: id, login, name and role. |
@@ -101,6 +109,11 @@ path instead of `NAME`. Setting both is an error.
 | `/api/v1/graphs/{id}/items/{item}/history` | When the item's status and stage changed and who changed them, see [protocol](../docs/hub/protocol.md#moves-from-the-web). |
 | `/api/v1/graphs/{id}/export` | The graph, its snapshot, its whole journal and the history of its items in one JSON document. Each export is in the [audit](#audit). |
 | `/api/v1/graphs/{id}/stream` | Live updates of the graph for open pages (server-sent events), see [protocol](../docs/hub/protocol.md#live-updates-sse). At most 20 open streams per person. |
+
+**User settings.** Select your initial in the upper right to change the interface language
+and theme, manage fm sign-ins or connect a device. Language and theme are saved per account
+in the current browser. The hub uses the browser language and system theme until you choose.
+On the home page, switch between your graphs and all graphs or search by title, key or owner.
 
 **The live stream behind a proxy.** A stream is a response that stays open; the hub sends a
 `: ping` every 20 seconds and `X-Accel-Buffering: no`, so nginx passes events on at once.

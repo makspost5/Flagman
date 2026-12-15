@@ -397,7 +397,32 @@ updated snapshot first (`updated_at`; answers and comments do not move a graph).
   - `items`: how many items it has, how many are `done`, and how many wait on a person
     (`wait-me`).
 - `mine`: the caller owns the graph.
-- An empty hub answers `{"graphs": []}`. The list has no paging in version 1.
+- An empty hub answers `{"graphs": []}`. Without `preview=1` the list is unchanged and unpaged.
+
+The web catalog requests `GET /api/v1/graphs?preview=1`. Only this mode accepts the
+following optional parameters. Invalid values return `400 invalid` with the parameter name.
+
+- `limit` is 1 through 60, default 24. `offset` is nonnegative, default 0.
+- `scope` is `all` (default), `mine` or `waiting` (graphs with an item in `wait-me`).
+- `q` matches a substring of the key, title, owner's name or login, case insensitive.
+  The trimmed, lowercased query may contain up to 512 UTF-8 bytes.
+
+The hub filters before paging. The result also contains `counts` with the unfiltered
+`all`, `mine` and `waiting` totals and `more: true` when another page is available.
+The list can change between requests. Each graph includes a `preview` object.
+
+| Field | Meaning |
+|---|---|
+| `statuses` | Status of each of the first 18 items in snapshot order, or all if fewer. |
+| `edges` | Up to 36 pairs of zero-based indexes into `statuses`, from prerequisite to dependent. |
+| `conflicts` | Up to 36 pairs in the sample where neither item is done. |
+| `partial` | True when any of these limits truncated the drawing. Counts still cover the whole graph. |
+| `notes` | Journal entries other than hide records. A hidden entry counts once, as in the notebook. |
+
+The preview response has an `ETag`. Send its value in `If-None-Match` on the same
+request. The hub checks access before responding with `304` and no body for an unchanged page.
+The response retains `Cache-Control: no-store`. The catalog keeps one first page per tab in
+session storage and validates it before displaying it again.
 
 ### `DELETE /api/v1/graphs/{id}`
 

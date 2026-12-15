@@ -58,7 +58,11 @@ func (s *Service) publish(ctx context.Context, who auth.Identity, snap any, key 
 		if err := insertGraph(ctx, tx, g); err != nil {
 			return err
 		}
-		if err := insertSnapshot(ctx, tx, g.id, 1, canonical(snap), at); err != nil {
+		bodyBytes := canonical(snap)
+		if err := insertSnapshot(ctx, tx, g.id, 1, bodyBytes, at); err != nil {
+			return err
+		}
+		if err := saveCard(ctx, tx, g.id, summarize(bodyBytes)); err != nil {
 			return err
 		}
 		fresh, err := loadGraph(ctx, tx, g.id)
@@ -149,6 +153,9 @@ func (s *Service) put(ctx context.Context, who auth.Identity, id string, baseRev
 		if err := insertSnapshot(ctx, tx, id, rev, sent, now); err != nil {
 			return err
 		}
+		if err := saveCard(ctx, tx, id, summarize(sent)); err != nil {
+			return err
+		}
 		if err := pruneSnapshots(ctx, tx, id, rev); err != nil {
 			return err
 		}
@@ -184,21 +191,54 @@ func newGraphID() string {
 	return string(b)
 }
 
-// list returns the graphs who can open (today all of them), the most recently updated first.
-// The items waiting on a person come from the graph's stored waits (nextWaits), the rest from
-// its current snapshot.
-func (s *Service) list(ctx context.Context, who auth.Identity, base string) ([]listEntry, error) {
-	out := []listEntry{}
-	err := listGraphs(ctx, s.db, func(m metadata, waits, body string) error {
-		var w map[string]wait
-		if err := json.Unmarshal([]byte(waits), &w); err != nil {
+// PrepareCatalog backfills old installations before serving requests. Each
+// graph commits independently, so interruption does not restart the whole job.
+func PrepareCatalog(ctx context.Context, db *sql.DB) error {
+	ids, err := missingCards(ctx, db)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		err := store.InTx(ctx, db, func(tx *sql.Tx) error {
+			body, err := currentBody(ctx, tx, id)
+			if errors.Is(err, ErrNotFound) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if err := saveCard(ctx, tx, id, summarize([]byte(body))); err != nil {
+				return err
+			}
+			return countExistingNotes(ctx, tx, id)
+		})
+		if err != nil {
 			return err
 		}
-		sum := summarize(body)
-		m.URL = base + "/g/" + m.ID
-		out = append(out, listEntry{metadata: m, Key: sum.key, Title: sum.title, Mine: m.Owner.ID == who.User.ID,
-			Items: itemCount{Total: sum.total, Done: sum.done, Waiting: len(w)}})
-		return nil
-	})
-	return out, err
+	}
+	return nil
+}
+
+func (s *Service) list(ctx context.Context, who auth.Identity, base string, opts listOptions) (graphList, error) {
+	var out graphList
+	rows, err := listGraphs(ctx, s.db, who.User.ID, opts)
+	if err != nil {
+		return out, err
+	}
+	if opts.preview {
+		if len(rows) > opts.limit {
+			out.More = true
+			rows = rows[:opts.limit]
+		}
+		out.Counts, err = catalogCounts(ctx, s.db, who.User.ID)
+		if err != nil {
+			return out, err
+		}
+	}
+	for i := range rows {
+		rows[i].Mine = rows[i].Owner.ID == who.User.ID
+		rows[i].URL = base + "/g/" + rows[i].ID
+	}
+	out.Graphs = rows
+	return out, nil
 }

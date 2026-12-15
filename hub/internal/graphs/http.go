@@ -6,6 +6,7 @@ package graphs
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -282,12 +283,58 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request) {
 		api.Unauthorized(w)
 		return
 	}
-	graphs, err := s.list(r.Context(), who, s.base(r))
+	q := r.URL.Query()
+	opts := listOptions{preview: q.Get("preview") == "1", limit: 24}
+	if opts.preview {
+		opts.scope = q.Get("scope")
+		if opts.scope != "" && opts.scope != "all" && opts.scope != "mine" && opts.scope != "waiting" {
+			api.Invalid(w, "scope", "scope must be all, mine or waiting")
+			return
+		}
+		opts.query = strings.ToLower(strings.TrimSpace(q.Get("q")))
+		if len(opts.query) > 512 {
+			api.Invalid(w, "q", "search text is too long")
+			return
+		}
+		if q.Has("limit") {
+			v, err := strconv.Atoi(q.Get("limit"))
+			if err != nil || v < 1 || v > 60 {
+				api.Invalid(w, "limit", "limit must be between 1 and 60")
+				return
+			}
+			opts.limit = v
+		}
+		if q.Has("offset") {
+			v, err := strconv.Atoi(q.Get("offset"))
+			if err != nil || v < 0 {
+				api.Invalid(w, "offset", "offset must be non-negative")
+				return
+			}
+			opts.offset = v
+		}
+	}
+	out, err := s.list(r.Context(), who, s.base(r), opts)
 	if err != nil {
 		s.fail(w, "list graphs", err)
 		return
 	}
-	api.JSON(w, http.StatusOK, struct {
-		Graphs []listEntry `json:"graphs"`
-	}{graphs})
+	if !opts.preview {
+		api.JSON(w, http.StatusOK, out)
+		return
+	}
+	body, err := json.Marshal(out)
+	if err != nil {
+		s.fail(w, "encode catalog", err)
+		return
+	}
+	// Validate the actual page, including owner details, filters and journal changes.
+	sum := sha256.Sum256(body)
+	tag := `"` + hex.EncodeToString(sum[:]) + `"`
+	w.Header().Set("ETag", tag)
+	if notModified(r, tag) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	writeRaw(w, http.StatusOK, body)
 }

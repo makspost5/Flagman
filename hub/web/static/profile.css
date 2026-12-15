@@ -1,0 +1,28 @@
+#profile {
+  color: #fff; background: #5763bd; border: 1px solid #ffffff25;
+  border-radius: 50%; width: 32px; height: 32px; padding: 0;
+  font: 600 14px/1 system-ui, sans-serif; flex: none; cursor: pointer;
+}
+#profile:hover { background: #4854b0; }
+#profile[hidden] { display: none; }
+.preferences {
+  box-sizing: border-box; width: min(370px, calc(100vw - 28px)); padding: 21px;
+  max-height: 90dvh; border: 1px solid var(--line); border-radius: 16px;
+  color: inherit; background: var(--surface, var(--bg)); font: 14px/1.5 system-ui, sans-serif;
+  box-shadow: 0 16px 70px #080a1933;
+}
+.preferences::backdrop { background: #090b1866; }
+.preferences h2 { font-size: 17px; font-weight: 600; margin: 0 30px 18px 0; }
+.preferences button { font: inherit; border: 0; background: none; color: inherit; cursor: pointer; border-radius: 7px; padding: 6px; }
+.preferences .profileClose { float: right; font-size: 20px; line-height: 1; padding: 3px 8px; }
+.profileName { display: grid; overflow-wrap: anywhere; border-bottom: 1px solid var(--line); padding-bottom: 14px; }
+.profileName span, .preferences > span { color: var(--muted); font-size: 13px; }
+.preferences > span { display: block; margin: 14px 0 5px; }
+.choices { display: flex; padding: 3px; border-radius: 9px; background: var(--canvas); border: 1px solid var(--line); }
+.choices button { flex: 1; }
+.choices button[aria-pressed=true] { background: var(--surface, var(--bg)); font-weight: 600; box-shadow: 0 1px 5px #090a1b22; }
+.preferences > a { display: block; text-decoration: none; padding: 6px 0; }
+.preferences > a:first-of-type { margin-top: 16px; }
+.preferences > a:hover { text-decoration: underline; }
+.preferences form { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+.preferences form button[type=submit] { background: none; color: var(--conflict, #c44b61); padding-inline: 0; }
