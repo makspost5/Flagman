@@ -65,6 +65,427 @@ func xss(tag string) string {
 		`<script>fetch('/xss-hit?` + tag + `-script')</script>"'>`
 }
 
+// TestGraphPageInBrowser opens /g/{id} in a real headless browser, as a teammate does: the
+// page shows the graph and the notes, the answer to a question, a note that comes while the
+// page is open, and runs none of the script that people put into the graph (issue #62).
+// Then the teammate moves an item from its card (#102): the page sends the move, marks the
+// item as waiting for the owner's fm, and shows the item's history.
+// It is skipped when no Chromium-based browser is found, unless
+// FLAGMAN_HUB_TEST_BROWSER_REQUIRED is set (CI on Linux).
+func TestGraphPageInBrowser(t *testing.T) {
+	browser := findBrowser()
+	if browser == "" {
+		if os.Getenv("FLAGMAN_HUB_TEST_BROWSER_REQUIRED") != "" {
+			t.Fatal("no browser found; set FLAGMAN_HUB_TEST_BROWSER")
+		}
+		t.Skip("no Chromium-based browser; set FLAGMAN_HUB_TEST_BROWSER")
+	}
+
+	// The browser talks to a stand-in for oauth2-proxy, which signs every request in as maria.
+	front, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := "http://" + front.Addr().String()
+	cfg := config.Config{Addr: "127.0.0.1:0", DataDir: t.TempDir(), LogLevel: slog.LevelInfo, BaseURL: base,
+		TrustedProxies: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}}
+	ctx, cancel := context.WithCancel(context.Background())
+	addrc := make(chan string, 1)
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, cfg, slog.New(slog.DiscardHandler), func(a string) { addrc <- a }) }()
+	var hubAddr string
+	select {
+	case hubAddr = <-addrc:
+	case err := <-done:
+		cancel()
+		t.Fatalf("serve: %v", err)
+	case <-time.After(10 * time.Second):
+		cancel()
+		t.Fatal("hub did not start")
+	}
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	hub := "http://" + hubAddr
+
+	// as(login) sends a request to the hub as that person, from the hub's own pages.
+	send := func(login, method, path string, body any) (int, []byte, error) {
+		var rd io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			rd = bytes.NewReader(b)
+		}
+		req, _ := http.NewRequest(method, hub+path, rd)
+		req.Header.Set("X-Forwarded-User", login)
+		req.Header.Set("X-Forwarded-Preferred-Username", login)
+		req.Header.Set("Origin", base)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return 0, nil, err
+		}
+		defer resp.Body.Close()
+		out, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, out, nil
+	}
+	// sendRaw is a GET as that person, with the answer's headers.
+	sendRaw := func(login, method, path string) (int, []byte, http.Header, error) {
+		req, _ := http.NewRequest(method, hub+path, nil)
+		req.Header.Set("X-Forwarded-User", login)
+		req.Header.Set("X-Forwarded-Preferred-Username", login)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return 0, nil, nil, err
+		}
+		defer resp.Body.Close()
+		out, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, out, resp.Header, nil
+	}
+	as := func(login, method, path string, body any) (int, []byte) {
+		t.Helper()
+		code, out, err := send(login, method, path, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return code, out
+	}
+
+	// Ivan publishes a graph with markup in every text a person writes, ids included.
+	odd := `B"><img src=/xss-hit?id>` // an item id, which ends up in attributes
+	snapshot := map[string]any{
+		"version": 1, "lang": "en",
+		"task":     map[string]any{"key": "T-1", "title": "Task " + xss("task"), "links": []any{map[string]any{"label": xss("tasklink"), "href": "https://tracker.example.com/T-1"}}},
+		"stages":   []any{"plan", "code <img src=/xss-hit?stage onerror=fetch('/xss-hit?stage-js')>", "done"},
+		"groups":   []any{map[string]any{"id": "G", "title": xss("group")}},
+		"sessions": []any{map[string]any{"id": "S1", "name": "one " + xss("session"), "note": xss("note"), "queue": []any{"A1"}}},
+		"items": []any{
+			map[string]any{"id": "A1", "title": "First " + xss("title"), "group": "G", "session": "S1", "stage": 0, "status": "wait-me",
+				"wait": "Which way? " + xss("wait"), "summary": xss("summary"), "details": []any{xss("details")},
+				// with this, every item is in a cycle: no item has the depth 0 the layout starts from
+				"deps":  []any{map[string]any{"id": odd, "kind": "part"}},
+				"links": []any{map[string]any{"label": xss("link"), "href": "https://git.example.com/pr/1"}}},
+			map[string]any{"id": odd, "title": "Second", "stage": -1, "status": "todo",
+				"deps": []any{map[string]any{"id": "A1", "note": xss("dep")}}},
+			// another cycle, which the hub accepts too, and ids that are names of Object's own properties
+			map[string]any{"id": "constructor", "title": "Cycle one", "stage": -1, "status": "todo",
+				"deps": []any{map[string]any{"id": "__proto__"}}},
+			map[string]any{"id": "__proto__", "title": "Cycle two", "stage": -1, "status": "todo",
+				"deps": []any{map[string]any{"id": "constructor"}}},
+		},
+		"conflicts": []any{map[string]any{"a": "A1", "b": odd, "why": xss("why")}},
+		"history":   []any{map[string]any{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add " + xss("history")}},
+	}
+	code, out := as("ivan", "POST", "/api/v1/graphs", map[string]any{"snapshot": snapshot})
+	if code != http.StatusCreated {
+		t.Fatalf("publish: %d %s", code, out)
+	}
+	var g struct{ ID string }
+	if err := json.Unmarshal(out, &g); err != nil {
+		t.Fatal(err)
+	}
+	entries := "/api/v1/graphs/" + g.ID + "/entries"
+	var hideLater int // the seq of the last entry above
+	for _, e := range []struct{ login, kind, body string }{
+		{"ivan", "comment", "Ivan's note " + xss("comment")},
+		{"maria", "comment", "hidden-text-marker"},
+		{"maria", "answer", "Take the first way. " + xss("answer")},
+		{"maria", "comment", "hidden-live-marker"}, // hidden while the page is open
+	} {
+		code, out := as(e.login, "POST", entries, map[string]any{"kind": e.kind, "item": "A1", "body": e.body})
+		if code != http.StatusCreated {
+			t.Fatalf("%s: %d %s", e.kind, code, out)
+		}
+		var got struct{ Seq int }
+		json.Unmarshal(out, &got)
+		hideLater = got.Seq
+	}
+	if code, out := as("maria", "POST", entries+"/2/hide", map[string]any{}); code != http.StatusOK {
+		t.Fatalf("hide: %d %s", code, out)
+	}
+
+	// The proxy: user headers on every request, /xss-hit counted, and once the page has
+	// opened its stream, a note that the page must show without a reload.
+	target, _ := url.Parse(hub)
+	rp := httputil.NewSingleHostReverseProxy(target)
+	rp.FlushInterval = -1
+	rp.ErrorLog = log.New(io.Discard, "", 0) // the first stream is cut on purpose
+	var mu sync.Mutex
+	var hits []string
+	var changes sync.WaitGroup // the changes made while the page is open
+	streamOpen := true         // the next stream may stay open (once per run of the browser)
+	live := true               // the note that comes while the page is open: on the first run only
+	drive := false             // the page gets drive.js, which acts as the person in the card
+	var movesSent []string     // the bodies of the moves the page sent
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/xss-hit" {
+			mu.Lock()
+			hits = append(hits, r.URL.RawQuery)
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		mu.Lock()
+		driving := drive
+		mu.Unlock()
+		if r.URL.Path == "/drive.js" {
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			io.WriteString(w, driveJS)
+			return
+		}
+		if driving && strings.HasPrefix(r.URL.Path, "/g/") {
+			// the page as the hub serves it, with its headers (the CSP too), plus drive.js:
+			// a script of the same origin, which the CSP allows
+			code, page, hdr, err := sendRaw("maria", "GET", r.URL.Path)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadGateway)
+				return
+			}
+			for k, v := range hdr {
+				if k != "Content-Length" {
+					w.Header()[k] = v
+				}
+			}
+			w.WriteHeader(code)
+			w.Write(bytes.Replace(page, []byte("</head>"), []byte(`<script src="/drive.js" defer></script></head>`), 1))
+			return
+		}
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/entries") {
+			b, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(b))
+			if bytes.Contains(b, []byte(`"kind":"move"`)) {
+				mu.Lock()
+				movesSent = append(movesSent, string(b))
+				mu.Unlock()
+			}
+		}
+		if strings.HasSuffix(r.URL.Path, "/stream") {
+			// The browser dumps the page only once no request is open, so the first stream
+			// ends after two seconds, and later ones get 204, which tells EventSource to stop.
+			mu.Lock()
+			first, post := streamOpen, live
+			streamOpen, live = false, false
+			mu.Unlock()
+			if !first {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			if post {
+				changes.Add(1)
+				go func() {
+					defer changes.Done()
+					time.Sleep(500 * time.Millisecond)
+					// not as(): t.Fatal must not be called from this goroutine
+					if code, out, err := send("ivan", "POST", entries, map[string]any{"kind": "comment", "item": "A1", "body": "live-update-marker"}); err != nil || code != http.StatusCreated {
+						t.Errorf("live note: %d %s %v", code, out, err)
+					}
+					// a hide record for an entry the page already shows
+					if code, out, err := send("maria", "POST", fmt.Sprintf("%s/%d/hide", entries, hideLater), map[string]any{}); err != nil || code != http.StatusOK {
+						t.Errorf("live hide: %d %s %v", code, out, err)
+					}
+				}()
+			}
+			sctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+			defer cancel()
+			r = r.WithContext(sctx)
+		}
+		r.Header.Set("X-Forwarded-User", "maria")
+		r.Header.Set("X-Forwarded-Preferred-Username", "maria")
+		rp.ServeHTTP(w, r)
+	})}
+	go srv.Serve(front)
+	t.Cleanup(func() { srv.Close() })
+
+	// The card of A1 is open (#A1): its question, notes and answer are on the page.
+	page := base + "/g/" + g.ID + "#A1"
+	runBrowser := func(args ...string) (stdout, stderr string) {
+		t.Helper()
+		mu.Lock()
+		streamOpen = true
+		mu.Unlock()
+		cmdCtx, stop := context.WithTimeout(context.Background(), 90*time.Second)
+		defer stop()
+		args = append([]string{"--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+			"--user-data-dir=" + t.TempDir(), "--virtual-time-budget=10000"}, append(args, page)...)
+		cmd := exec.CommandContext(cmdCtx, browser, args...)
+		var out, errb bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &errb
+		if err := cmd.Run(); err != nil && out.Len() == 0 && !strings.HasPrefix(args[len(args)-2], "--screenshot") {
+			t.Fatalf("browser: %v\n%s", err, errb.String())
+		}
+		return out.String(), errb.String()
+	}
+	html, stderr := runBrowser("--dump-dom")
+	changes.Wait()
+	// FLAGMAN_HUB_TEST_SCREENSHOT=file.png: a picture of the page too, to look at the design.
+	if shot := os.Getenv("FLAGMAN_HUB_TEST_SCREENSHOT"); shot != "" {
+		abs, _ := filepath.Abs(shot)
+		runBrowser("--window-size=1440,900", "--screenshot="+abs)
+	}
+
+	mu.Lock()
+	got := append([]string(nil), hits...)
+	mu.Unlock()
+	if len(got) > 0 {
+		t.Errorf("markup from the graph ran in the page: /xss-hit?%s", strings.Join(got, ", /xss-hit?"))
+	}
+	if regexp.MustCompile(`<(?:img|script)[^>]*xss-hit`).MatchString(html) {
+		t.Error("markup from the graph became elements")
+	}
+	for _, want := range []string{
+		`data-rev="1"`,
+		"Answered, waiting for the agent",
+		"Which way? &lt;img src=/xss-hit?wait",     // the question, as text
+		"Ivan's note &lt;img src=/xss-hit?comment", // a note
+		"Take the first way. &lt;img src=/xss-hit?answer",
+		"First &lt;img src=/xss-hit?title",
+		"live-update-marker", // came over the stream after the page loaded
+		"@ivan",
+		"This entry was hidden.",
+		"Cycle one",
+		`id="notesBtn"`, "💬 Notes", // the notes on the whole graph open from a button
+		"<textarea",                          // A1 waits for an answer: its box is open at once
+		"No changes of status or stage yet.", // the history of A1
+		`data-move="status"`,                 // the box that moves A1
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	if !regexp.MustCompile(`<g class="node st-wait-me[^"]*\banswered\b[^"]*" data-id="A1"`).MatchString(html) {
+		t.Error("node A1 is not marked answered")
+	}
+	for _, hidden := range []string{"hidden-text-marker", "hidden-live-marker"} {
+		if strings.Contains(html, hidden) {
+			t.Errorf("the page shows the text of a hidden entry: %s", hidden)
+		}
+	}
+	// the move box and the history come right after the item's state, before its details
+	if m, d := strings.Index(html, `data-move="status"`), strings.Index(html, "<h4>Details</h4>"); m < 0 || d < 0 || m > d ||
+		strings.Index(html, "<h4>History</h4>") > d {
+		t.Error("the move box or the history of A1 is not above its details")
+	}
+	if !regexp.MustCompile(`<h4>Notes \(\d+\)</h4>`).MatchString(html) {
+		t.Error("the notes of A1 have no heading with their count")
+	}
+	if regexp.MustCompile(`<aside class="detail" id="detail" hidden`).MatchString(html) {
+		t.Error("the card is hidden while an item is picked")
+	}
+	// The same page with nothing picked: the card is hidden and the graph has the whole width.
+	page = base + "/g/" + g.ID
+	closed, _ := runBrowser("--dump-dom")
+	for _, want := range []string{`<div class="main nodetail">`, `<aside class="detail" id="detail" hidden`} {
+		if !strings.Contains(closed, want) {
+			t.Errorf("with nothing picked the page lacks %q", want)
+		}
+	}
+	// An item that waits for nothing: its comment box is a button until asked for.
+	page = base + "/g/" + g.ID + "#constructor"
+	quiet, _ := runBrowser("--dump-dom")
+	if !strings.Contains(quiet, `class="opener"`) || strings.Contains(quiet, `<div class="write"><textarea`) {
+		t.Error("the comment box of an item that waits for nothing is open")
+	}
+	if n := strings.Count(html, `<g class="node `); n != 4 {
+		t.Errorf("%d nodes in the graph, want 4", n)
+	}
+	if t.Failed() {
+		t.Logf("page:\n%s\nbrowser:\n%s", html, stderr)
+		return
+	}
+
+	// Maria asks to start "__proto__"; Ivan's fm applies it, with "constructor" started in his
+	// graph (rev 2), and later Ivan puts "__proto__" back (rev 3): that move is over, not waiting.
+	// Then Maria opens the card of "constructor" and moves it to done, with a note full of markup.
+	if code, out := as("maria", "POST", entries, map[string]any{"kind": "move", "item": "__proto__", "status": "doing", "base_rev": 1}); code != http.StatusCreated {
+		t.Fatalf("move: %d %s", code, out)
+	}
+	items := snapshot["items"].([]any)
+	items[2].(map[string]any)["status"], items[2].(map[string]any)["stage"] = "doing", 0
+	items[3].(map[string]any)["status"] = "doing"
+	if code, out := as("ivan", "PUT", "/api/v1/graphs/"+g.ID+"/snapshot", map[string]any{"base_rev": 1, "snapshot": snapshot}); code != http.StatusOK {
+		t.Fatalf("put: %d %s", code, out)
+	}
+	items[3].(map[string]any)["status"] = "todo"
+	if code, out := as("ivan", "PUT", "/api/v1/graphs/"+g.ID+"/snapshot", map[string]any{"base_rev": 2, "snapshot": snapshot}); code != http.StatusOK {
+		t.Fatalf("put: %d %s", code, out)
+	}
+	mu.Lock()
+	drive = true
+	mu.Unlock()
+	page = base + "/g/" + g.ID + "#constructor"
+	html, stderr = runBrowser("--dump-dom")
+	mu.Lock()
+	got, sent := append([]string(nil), hits...), append([]string(nil), movesSent...)
+	mu.Unlock()
+	if len(got) > 0 {
+		t.Errorf("markup from the move's note ran in the page: /xss-hit?%s", strings.Join(got, ", /xss-hit?"))
+	}
+	if len(sent) != 1 || !strings.Contains(sent[0], `"status":"done"`) || !strings.Contains(sent[0], `"base_rev":3`) ||
+		strings.Contains(sent[0], `"stage"`) {
+		t.Errorf("the moves the page sent: %q", sent)
+	}
+	_, out = as("maria", "GET", entries+"?since=5", nil)
+	if !strings.Contains(string(out), `"move":{"from":{"status":"doing","stage":0},"to":{"status":"done","stage":0},"rev":3}`) {
+		t.Errorf("the hub has no move from the card: %s", out)
+	}
+	for _, want := range []string{
+		`data-rev="3"`,
+		"Waiting for the owner's fm: → done, stage plan",              // the move on top of the history
+		"not started, stage none yet → in progress, stage plan",       // Ivan's change, in the history
+		"@ivan (ivan), the owner, in their graph",                     // ... by the owner
+		"in progress, stage plan → done, stage plan",                  // the move in the journal
+		"Merged it myself. &lt;img src=/xss-hit?move",                 // its note, as text
+		`<span class="pending" title="Waiting for the owner's fm: → `, // the mark in the list
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("after the move the page lacks %q", want)
+		}
+	}
+	if !regexp.MustCompile(`<g class="node st-doing[^"]*\bpending\b[^"]*" data-id="constructor"`).MatchString(html) {
+		t.Error("node constructor is not marked as waiting for the owner's fm")
+	}
+	// the move of "__proto__" was taken, though the item is back where it was
+	if n := strings.Count(html, `<span class="pending"`); n != 1 {
+		t.Errorf("%d items marked as waiting in the list, want 1", n)
+	}
+	if regexp.MustCompile(`<g class="node [^"]*\bpending\b[^"]*" data-id="__proto__"`).MatchString(html) {
+		t.Error("node __proto__ is marked as waiting, though its move was taken")
+	}
+	if regexp.MustCompile(`<(?:img|script)[^>]*xss-hit`).MatchString(html) {
+		t.Error("markup from the move's note became elements")
+	}
+	if t.Failed() {
+		t.Logf("page:\n%s\nbrowser:\n%s", html, stderr)
+	}
+}
+
+// driveJS acts as the person in the card of the item on screen, once the page shows rev 3:
+// picks done, writes a note with markup in it, and presses Move. It is served by the test's
+// proxy, so the page's CSP lets it run as a script of the same origin.
+var driveJS = `(function () {
+  "use strict";
+  function step() {
+    var status = document.querySelector('[data-move="status"]');
+    if (!status || document.body.dataset.rev !== "3") { setTimeout(step, 50); return; }
+    status.value = "done";
+    status.dispatchEvent(new Event("change"));
+    var note = document.querySelector('[data-move="note"]');
+    note.value = ` + jsString("Merged it myself. "+xss("move")) + `;
+    note.dispatchEvent(new Event("input"));
+    document.querySelector('[data-move="send"]').click();
+  }
+  step();
+})();
+`
+
+// jsString is s as a JavaScript string literal.
+func jsString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
 // needBrowser is the browser for a test in a real browser. The test is skipped when no
 // Chromium-based browser is found, unless FLAGMAN_HUB_TEST_BROWSER_REQUIRED is set (CI on Linux).
 func needBrowser(t *testing.T) string {
@@ -167,182 +588,6 @@ func headless(t *testing.T, browser, page string, args ...string) (stdout, stder
 		t.Fatalf("browser: %v\n%s", err, errb.String())
 	}
 	return out.String(), errb.String()
-}
-
-// TestGraphPageInBrowser opens /g/{id} in a real headless browser, as a teammate does: the
-// page shows the graph and the notes, the answer to a question, a note that comes while the
-// page is open, and runs none of the script that people put into the graph (issue #62).
-func TestGraphPageInBrowser(t *testing.T) {
-	browser := needBrowser(t)
-	th := startTestHub(t)
-	base, front := th.base, th.front
-	send, as := th.send, th.as
-
-	// Ivan publishes a graph with markup in every text a person writes, ids included.
-	odd := `B"><img src=/xss-hit?id>` // an item id, which ends up in attributes
-	snapshot := map[string]any{
-		"version": 1, "lang": "en",
-		"task":     map[string]any{"key": "T-1", "title": "Task " + xss("task"), "links": []any{map[string]any{"label": xss("tasklink"), "href": "https://tracker.example.com/T-1"}}},
-		"stages":   []any{"plan", "code <img src=/xss-hit?stage onerror=fetch('/xss-hit?stage-js')>", "done"},
-		"groups":   []any{map[string]any{"id": "G", "title": xss("group")}},
-		"sessions": []any{map[string]any{"id": "S1", "name": "one " + xss("session"), "note": xss("note"), "queue": []any{"A1"}}},
-		"items": []any{
-			map[string]any{"id": "A1", "title": "First " + xss("title"), "group": "G", "session": "S1", "stage": 0, "status": "wait-me",
-				"wait": "Which way? " + xss("wait"), "summary": xss("summary"), "details": []any{xss("details")},
-				// with this, every item is in a cycle: no item has the depth 0 the layout starts from
-				"deps":  []any{map[string]any{"id": odd, "kind": "part"}},
-				"links": []any{map[string]any{"label": xss("link"), "href": "https://git.example.com/pr/1"}}},
-			map[string]any{"id": odd, "title": "Second", "stage": -1, "status": "todo",
-				"deps": []any{map[string]any{"id": "A1", "note": xss("dep")}}},
-			// another cycle, which the hub accepts too, and ids that are names of Object's own properties
-			map[string]any{"id": "constructor", "title": "Cycle one", "stage": -1, "status": "todo",
-				"deps": []any{map[string]any{"id": "__proto__"}}},
-			map[string]any{"id": "__proto__", "title": "Cycle two", "stage": -1, "status": "todo",
-				"deps": []any{map[string]any{"id": "constructor"}}},
-		},
-		"conflicts": []any{map[string]any{"a": "A1", "b": odd, "why": xss("why")}},
-		"history":   []any{map[string]any{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add " + xss("history")}},
-	}
-	code, out := as("ivan", "POST", "/api/v1/graphs", map[string]any{"snapshot": snapshot})
-	if code != http.StatusCreated {
-		t.Fatalf("publish: %d %s", code, out)
-	}
-	var g struct{ ID string }
-	if err := json.Unmarshal(out, &g); err != nil {
-		t.Fatal(err)
-	}
-	entries := "/api/v1/graphs/" + g.ID + "/entries"
-	var hideLater int // the seq of the last entry above
-	for _, e := range []struct{ login, kind, body string }{
-		{"ivan", "comment", "Ivan's note " + xss("comment")},
-		{"maria", "comment", "hidden-text-marker"},
-		{"maria", "answer", "Take the first way. " + xss("answer")},
-		{"maria", "comment", "hidden-live-marker"}, // hidden while the page is open
-	} {
-		code, out := as(e.login, "POST", entries, map[string]any{"kind": e.kind, "item": "A1", "body": e.body})
-		if code != http.StatusCreated {
-			t.Fatalf("%s: %d %s", e.kind, code, out)
-		}
-		var got struct{ Seq int }
-		json.Unmarshal(out, &got)
-		hideLater = got.Seq
-	}
-	if code, out := as("maria", "POST", entries+"/2/hide", map[string]any{}); code != http.StatusOK {
-		t.Fatalf("hide: %d %s", code, out)
-	}
-
-	// The proxy: user headers on every request, /xss-hit counted, and once the page has
-	// opened its stream, a note that the page must show without a reload.
-	target, _ := url.Parse(th.hub)
-	rp := httputil.NewSingleHostReverseProxy(target)
-	rp.FlushInterval = -1
-	rp.ErrorLog = log.New(io.Discard, "", 0) // the first stream is cut on purpose
-	var mu sync.Mutex
-	var hits []string
-	var changes sync.WaitGroup // the changes made while the page is open
-	streamOpen := true         // the next stream may stay open (once per run of the browser)
-	live := true               // the note that comes while the page is open: on the first run only
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/xss-hit" {
-			mu.Lock()
-			hits = append(hits, r.URL.RawQuery)
-			mu.Unlock()
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		if strings.HasSuffix(r.URL.Path, "/stream") {
-			// The browser dumps the page only once no request is open, so the first stream
-			// ends after two seconds, and later ones get 204, which tells EventSource to stop.
-			mu.Lock()
-			first, post := streamOpen, live
-			streamOpen, live = false, false
-			mu.Unlock()
-			if !first {
-				w.WriteHeader(http.StatusNoContent)
-				return
-			}
-			if post {
-				changes.Add(1)
-				go func() {
-					defer changes.Done()
-					time.Sleep(500 * time.Millisecond)
-					// not as(): t.Fatal must not be called from this goroutine
-					if code, out, err := send("ivan", "POST", entries, map[string]any{"kind": "comment", "item": "A1", "body": "live-update-marker"}); err != nil || code != http.StatusCreated {
-						t.Errorf("live note: %d %s %v", code, out, err)
-					}
-					// a hide record for an entry the page already shows
-					if code, out, err := send("maria", "POST", fmt.Sprintf("%s/%d/hide", entries, hideLater), map[string]any{}); err != nil || code != http.StatusOK {
-						t.Errorf("live hide: %d %s %v", code, out, err)
-					}
-				}()
-			}
-			sctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-			defer cancel()
-			r = r.WithContext(sctx)
-		}
-		r.Header.Set("X-Forwarded-User", "maria")
-		r.Header.Set("X-Forwarded-Preferred-Username", "maria")
-		rp.ServeHTTP(w, r)
-	})}
-	go srv.Serve(front)
-	t.Cleanup(func() { srv.Close() })
-
-	// The card of A1 is open (#A1): its question, notes and answer are on the page.
-	page := base + "/g/" + g.ID + "#A1"
-	runBrowser := func(args ...string) (stdout, stderr string) {
-		t.Helper()
-		mu.Lock()
-		streamOpen = true
-		mu.Unlock()
-		return headless(t, browser, page, args...)
-	}
-	html, stderr := runBrowser("--dump-dom")
-	changes.Wait()
-	// FLAGMAN_HUB_TEST_SCREENSHOT=file.png: a picture of the page too, to look at the design.
-	if shot := os.Getenv("FLAGMAN_HUB_TEST_SCREENSHOT"); shot != "" {
-		abs, _ := filepath.Abs(shot)
-		runBrowser("--window-size=1440,900", "--screenshot="+abs)
-	}
-
-	mu.Lock()
-	got := append([]string(nil), hits...)
-	mu.Unlock()
-	if len(got) > 0 {
-		t.Errorf("markup from the graph ran in the page: /xss-hit?%s", strings.Join(got, ", /xss-hit?"))
-	}
-	if regexp.MustCompile(`<(?:img|script)[^>]*xss-hit`).MatchString(html) {
-		t.Error("markup from the graph became elements")
-	}
-	for _, want := range []string{
-		`data-rev="1"`,
-		"Answered, waiting for the agent",
-		"Which way? &lt;img src=/xss-hit?wait",     // the question, as text
-		"Ivan's note &lt;img src=/xss-hit?comment", // a note
-		"Take the first way. &lt;img src=/xss-hit?answer",
-		"First &lt;img src=/xss-hit?title",
-		"live-update-marker", // came over the stream after the page loaded
-		"@ivan",
-		"This entry was hidden.",
-		"Cycle one",
-	} {
-		if !strings.Contains(html, want) {
-			t.Errorf("the page lacks %q", want)
-		}
-	}
-	if !regexp.MustCompile(`<g class="node st-wait-me[^"]*\banswered\b[^"]*" data-id="A1"`).MatchString(html) {
-		t.Error("node A1 is not marked answered")
-	}
-	for _, hidden := range []string{"hidden-text-marker", "hidden-live-marker"} {
-		if strings.Contains(html, hidden) {
-			t.Errorf("the page shows the text of a hidden entry: %s", hidden)
-		}
-	}
-	if n := strings.Count(html, `<g class="node `); n != 4 {
-		t.Errorf("%d nodes in the graph, want 4", n)
-	}
-	if t.Failed() {
-		t.Logf("page:\n%s\nbrowser:\n%s", html, stderr)
-	}
 }
 
 // TestSubgraphPageInBrowser opens the page of a graph whose item A3 links to the graph B, and

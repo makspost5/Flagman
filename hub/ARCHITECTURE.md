@@ -25,7 +25,7 @@ net/http server (cmd/flagman-hub)
 | `cmd/flagman-hub` | program | `main` only calls `run(ctx, args, getenv, ...)`. `run` reads the settings, opens the store, builds the services and serves until a signal, then stops gracefully; or runs one of the other commands (`healthcheck`, `backup`). |
 | `internal/server` | server | `routes.go`: every route of the hub in one file. `server.go`: the middleware, plus the small handlers of its own (health, `/api/v1/info`, `/api/v1/me`, static files). |
 | `internal/auth` | feature | Who is calling: web sessions (OIDC, trusted proxy, emergency admin), fm's device flow and tokens, `Identity`. |
-| `internal/graphs` | feature | Graphs: their snapshots, their journal of entries (`journal_*.go`), the live stream (`stream_*.go`), export and deletion. |
+| `internal/graphs` | feature | Graphs: their snapshots, their journal of entries (`journal_*.go`), the history of their items (`history_*.go`), the live stream (`stream_*.go`), export and deletion. |
 | `internal/api` | base | The protocol's common ground: reading JSON bodies by the protocol's rules, and writing answers and errors. |
 | `internal/store` | base | Opening SQLite, migrations, `InTx` (`tx.go`), the time format (`time.go`), the audit log (`audit.go`). |
 | `internal/config` | base | Settings from the environment, checked at start. |
@@ -36,6 +36,10 @@ The journal is not a feature of its own: an entry moves the graph's `last_seq` i
 transaction, refers to items of the current snapshot, and is deleted and exported with the
 graph. So it lives in `graphs`, in files of its own (`journal_http.go`, `journal_service.go`,
 `journal_store.go`, `journal_rules.go`) split the same way as the rest of the package.
+
+The history of items is in `graphs` for the same reason (`history_*.go`): the hub writes it
+in the transaction that stores a snapshot, matches its changes with the `move` entries of
+the journal, and deletes and exports it with the graph.
 
 The live stream is in `graphs` too (`stream_*.go`): its events are the graph's own changes.
 After a transaction commits, the service wakes the graph's open streams (`stream_broker.go`);

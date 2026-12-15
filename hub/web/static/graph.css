@@ -30,6 +30,8 @@ button { font: inherit; color: inherit; }
 /* header */
 .top { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; }
 .mark { width: 18px; height: 18px; align-self: center; }
+.who a { color: var(--doing); text-decoration: none; }
+.who a:hover { text-decoration: underline; }
 h1 { font-size: 15px; font-weight: 600; margin: 0; }
 .sub { color: var(--muted); font-size: 12px; }
 .who { margin-left: auto; color: var(--muted); font-size: 12px; display: flex; gap: 8px; align-items: baseline; }
@@ -151,7 +153,12 @@ svg .cfmark { font-size: 11px; }
 .entry.hidden .text { color: var(--muted); font-style: italic; }
 
 /* writing */
+.wrap > .main.nodetail { grid-template-columns: minmax(0, 1fr); }
+.detail[hidden] { display: none; }
+.detail .close { float: right; border: 0; background: none; color: var(--muted); font-size: 18px; line-height: 1; padding: 0 2px; cursor: pointer; }
+.detail .close:hover { color: var(--text); }
 .write { margin-top: 10px; }
+.write button.opener { color: var(--muted); }
 .write textarea { display: block; width: 100%; min-height: 64px; resize: vertical; font: inherit; color: inherit;
   background: var(--bg); border: 1px solid var(--line); padding: 6px 8px; }
 .write textarea:focus { outline: 1px solid var(--doing); border-color: var(--doing); }
@@ -161,6 +168,21 @@ svg .cfmark { font-size: 11px; }
 .write button:disabled { opacity: .5; cursor: default; }
 .write .msg { font-size: 12px; color: var(--muted); }
 .write .msg.bad { color: var(--conflict); }
+
+/* moving an item, its history */
+.move h4 { margin-top: 12px; }
+.move .pick { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 6px; font-size: 12px; color: var(--muted); }
+.move select { font: inherit; font-size: 12.5px; color: var(--text); background: var(--bg); border: 1px solid var(--line); padding: 2px 4px; }
+.move textarea { min-height: 40px; }
+.move .help { font-size: 11.5px; margin: 4px 0 0; }
+.change { font-size: 12.5px; }
+.history { list-style: none; margin: 0; padding: 0; font-size: 12.5px; }
+.history li { margin: 3px 0; overflow-wrap: anywhere; }
+.moveNote.pending, .row .pending { color: var(--wait); }
+.moveNote.notApplied { color: var(--conflict); }
+.row .pending { font-size: 12px; }
+svg .pending .nstate { fill: var(--wait); font-weight: 600; }
+.k-move { color: var(--ready); }
 
 @media (max-width: 900px) {
   .wrap { height: auto; display: block; }

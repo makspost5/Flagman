@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -132,6 +133,51 @@ func TestFailedMigrationRollsBack(t *testing.T) {
 	}
 	if v, _ := Version(ctx, db); v != 2 {
 		t.Fatalf("version = %d, want 2", v)
+	}
+}
+
+// Migration 0006 starts the history of items of every graph at the rev it has then; a
+// graph created later starts it at its first rev.
+func TestHistoryFromMigration(t *testing.T) {
+	ctx := context.Background()
+	db := openRaw(t, t.TempDir())
+	before := fstest.MapFS{}
+	list, err := listMigrations(Migrations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range list {
+		if name >= "0006" {
+			continue
+		}
+		data, err := fs.ReadFile(Migrations, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[name] = &fstest.MapFile{Data: data}
+	}
+	if _, err := Migrate(ctx, db, before); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		"INSERT INTO users (id, issuer, subject, login, role, created_at, last_seen_at) VALUES ('u1', 'i', 's', 'ivan', 'member', 'x', 'x')",
+		"INSERT INTO graphs (id, owner_id, created_at, rev, updated_at) VALUES ('g1', 'u1', 'x', 7, 'x')",
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := Migrate(ctx, db, Migrations); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO graphs (id, owner_id, created_at, rev, updated_at) VALUES ('g2', 'u1', 'x', 1, 'x')"); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]int64{"g1": 7, "g2": 1} {
+		var got int64
+		if err := db.QueryRow("SELECT history_from FROM graphs WHERE id = ?", id).Scan(&got); err != nil || got != want {
+			t.Errorf("history_from of %s: %d %v, want %d", id, got, err, want)
+		}
 	}
 }
 

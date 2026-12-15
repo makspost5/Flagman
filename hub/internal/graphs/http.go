@@ -108,8 +108,14 @@ func (s *Service) GetSnapshot(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "read snapshot", err)
 		return
 	}
+	moves, err := moveStates(r.Context(), s.db, g.meta.ID)
+	if err != nil {
+		s.fail(w, "read moves", err)
+		return
+	}
 	api.JSON(w, http.StatusOK, snapshotAnswer{
-		Rev: g.meta.Rev, UpdatedAt: g.meta.UpdatedAt, WaitSince: waitSince(g.waits), Snapshot: json.RawMessage(body),
+		Rev: g.meta.Rev, UpdatedAt: g.meta.UpdatedAt, WaitSince: waitSince(g.waits), Moves: moves,
+		Snapshot: json.RawMessage(body),
 	})
 }
 
@@ -117,7 +123,9 @@ type snapshotAnswer struct {
 	Rev       int64            `json:"rev"`
 	UpdatedAt string           `json:"updated_at"`
 	WaitSince map[string]int64 `json:"wait_since"`
-	Snapshot  json.RawMessage  `json:"snapshot"`
+	// Moves is where the newest move of each item stands (protocol "Moves from the web").
+	Moves    map[string]moveState `json:"moves"`
+	Snapshot json.RawMessage      `json:"snapshot"`
 }
 
 // PutSnapshot is PUT /api/v1/graphs/{id}/snapshot: only the owner, on the current base_rev.

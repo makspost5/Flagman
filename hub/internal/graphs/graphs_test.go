@@ -96,6 +96,7 @@ func newHub(t *testing.T) *hub {
 	mux.HandleFunc("GET /api/v1/graphs/{id}/stream", svc.Stream)
 	mux.HandleFunc("GET /api/v1/graphs/{id}/subgraphs", svc.Subgraphs)
 	mux.HandleFunc("GET /api/v1/graphs/{id}/parents", svc.Parents)
+	mux.HandleFunc("GET /api/v1/graphs/{id}/items/{item}/history", svc.ItemHistory)
 	h.h = authn.Middleware(mux)
 	return h
 }

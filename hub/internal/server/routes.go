@@ -51,6 +51,7 @@ func addRoutes(mux *http.ServeMux, o Options) {
 		mux.HandleFunc("GET /api/v1/graphs/{id}/stream", g.Stream)
 		mux.HandleFunc("GET /api/v1/graphs/{id}/subgraphs", g.Subgraphs)
 		mux.HandleFunc("GET /api/v1/graphs/{id}/parents", g.Parents)
+		mux.HandleFunc("GET /api/v1/graphs/{id}/items/{item}/history", g.ItemHistory)
 	}
 
 	// the web page of a graph (web/static/graph.*): it reads the graph through the protocol

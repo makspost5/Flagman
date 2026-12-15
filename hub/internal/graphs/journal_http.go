@@ -42,12 +42,7 @@ func (s *Service) AddEntry(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "add entry", ErrAgentNotOwner)
 		return
 	}
-	var req struct {
-		Kind    json.RawMessage `json:"kind"`
-		Body    json.RawMessage `json:"body"`
-		Item    json.RawMessage `json:"item"`
-		ReplyTo json.RawMessage `json:"reply_to"`
-	}
+	var req entryFields
 	body, ok := api.ReadJSONRaw(w, r, api.SmallBody, &req)
 	if !ok {
 		return
@@ -57,7 +52,7 @@ func (s *Service) AddEntry(w http.ResponseWriter, r *http.Request) {
 		api.Error(w, http.StatusBadRequest, "invalid", "Idempotency-Key must be 1 to 64 characters from A-Z a-z 0-9 - _")
 		return
 	}
-	e, p := readEntry(req.Kind, req.Body, req.Item, req.ReplyTo)
+	e, p := readEntry(req)
 	if p != nil {
 		writeProblem(w, p)
 		return
@@ -76,33 +71,98 @@ func (s *Service) AddEntry(w http.ResponseWriter, r *http.Request) {
 	writeRaw(w, rep.status, rep.body)
 }
 
+// entryFields is the body of POST entries; status, stage and base_rev belong to a move only.
+type entryFields struct {
+	Kind    json.RawMessage `json:"kind"`
+	Body    json.RawMessage `json:"body"`
+	Item    json.RawMessage `json:"item"`
+	ReplyTo json.RawMessage `json:"reply_to"`
+	Status  json.RawMessage `json:"status"`
+	Stage   json.RawMessage `json:"stage"`
+	BaseRev json.RawMessage `json:"base_rev"`
+}
+
 // readEntry checks the fields of a POST entries body that need nothing of the graph.
-func readEntry(kind, body, item, replyTo json.RawMessage) (entryRequest, *Problem) {
+func readEntry(f entryFields) (entryRequest, *Problem) {
 	var e entryRequest
 	var ok bool
-	if e.kind, ok = rawString(kind); !ok || !knownKind(e.kind) {
+	if e.kind, ok = rawString(f.Kind); !ok || !knownKind(e.kind) {
 		return e, &Problem{Code: "invalid", Field: "kind"}
 	}
-	if e.body, ok = rawString(body); !ok {
-		return e, &Problem{Code: "invalid", Field: "body"}
+	move := e.kind == kindMove
+	if !move {
+		for _, x := range []struct {
+			name string
+			raw  json.RawMessage
+		}{{"status", f.Status}, {"stage", f.Stage}, {"base_rev", f.BaseRev}} {
+			if len(x.raw) > 0 { // sent, even as null
+				return e, &Problem{Code: "unknown_field", Field: x.name}
+			}
+		}
 	}
-	if p := checkEntryBody(e.body); p != nil {
-		return e, p
+	if !move || !absent(f.Body) { // the note of a move is optional
+		body, ok := rawString(f.Body)
+		if !ok {
+			return e, &Problem{Code: "invalid", Field: "body"}
+		}
+		if p := checkEntryBody(body); p != nil {
+			return e, p
+		}
+		e.body = &body
 	}
-	if !absent(item) {
-		id, ok := rawString(item)
+	if !absent(f.Item) {
+		id, ok := rawString(f.Item)
 		if !ok {
 			return e, &Problem{Code: "invalid", Field: "item"}
 		}
 		e.item = &id
 	}
-	if !absent(replyTo) {
-		v, err := decode(replyTo)
+	if !absent(f.ReplyTo) {
+		v, err := decode(f.ReplyTo)
 		seq, isInt := asInt(v)
 		if err != nil || !isInt {
 			return e, &Problem{Code: "invalid", Field: "reply_to"}
 		}
 		e.replyTo = &seq
+	}
+	if move {
+		return readMove(e, f)
+	}
+	return e, nil
+}
+
+// readMove checks the fields of a move: item and base_rev are required, and status or stage;
+// a move to wait-me carries its question in the body.
+func readMove(e entryRequest, f entryFields) (entryRequest, *Problem) {
+	if e.item == nil {
+		return e, &Problem{Code: "invalid", Field: "item"}
+	}
+	if !absent(f.Status) {
+		status, ok := rawString(f.Status)
+		if !ok || !statuses[status] {
+			return e, &Problem{Code: "invalid", Field: "status"}
+		}
+		e.status = &status
+	}
+	if !absent(f.Stage) {
+		v, err := decode(f.Stage)
+		stage, isInt := asInt(v)
+		if err != nil || !isInt {
+			return e, &Problem{Code: "invalid", Field: "stage"}
+		}
+		e.stage = &stage
+	}
+	if e.status == nil && e.stage == nil {
+		return e, &Problem{Code: "invalid", Field: "status"}
+	}
+	v, err := decode(f.BaseRev)
+	rev, isInt := asInt(v)
+	if absent(f.BaseRev) || err != nil || !isInt || rev < 0 {
+		return e, &Problem{Code: "invalid", Field: "base_rev"}
+	}
+	e.baseRev = &rev
+	if e.status != nil && *e.status == "wait-me" && e.body == nil {
+		return e, &Problem{Code: "invalid", Field: "body"} // the question
 	}
 	return e, nil
 }

@@ -55,6 +55,7 @@ func TestRoutes(t *testing.T) {
 		{"GET", "/api/v1/graphs/abc/stream", "GET /api/v1/graphs/{id}/stream", "/internal/graphs.(*Service).Stream-fm"},
 		{"GET", "/api/v1/graphs/abc/subgraphs", "GET /api/v1/graphs/{id}/subgraphs", "/internal/graphs.(*Service).Subgraphs-fm"},
 		{"GET", "/api/v1/graphs/abc/parents", "GET /api/v1/graphs/{id}/parents", "/internal/graphs.(*Service).Parents-fm"},
+		{"GET", "/api/v1/graphs/abc/items/A%2F1/history", "GET /api/v1/graphs/{id}/items/{item}/history", "/internal/graphs.(*Service).ItemHistory-fm"},
 		{"GET", "/g/abc", "GET /g/{id}", "handleGraphPage"},
 		{"GET", "/index.html", "GET /", "handleStatic"},
 	} {
