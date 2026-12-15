@@ -43,6 +43,8 @@ const (
 	KeyReverseProxies   = Prefix + "REVERSE_PROXIES"
 	KeyAdmins           = Prefix + "ADMINS"
 	KeyAdminGroups      = Prefix + "ADMIN_GROUPS"
+	KeyAllowedEmails    = Prefix + "ALLOWED_EMAILS"
+	KeyAllowedDomains   = Prefix + "ALLOWED_DOMAINS"
 	KeyEmergencyPass    = Prefix + "EMERGENCY_PASSWORD"
 )
 
@@ -68,6 +70,8 @@ var known = map[string]string{
 	KeyReverseProxies:   "",
 	KeyAdmins:           "",
 	KeyAdminGroups:      "",
+	KeyAllowedEmails:    "",
+	KeyAllowedDomains:   "",
 	KeyEmergencyPass:    "",
 }
 
@@ -86,6 +90,8 @@ type Config struct {
 	ReverseProxies    []netip.Prefix // reverse proxies trusted only for X-Forwarded-For (the client address)
 	Admins            []string       // IdP user names or e-mails that get the admin role
 	AdminGroups       []string       // IdP groups whose members get the admin role
+	AllowedEmails     []string       // verified e-mails that may sign in, lower case; see Allowlist
+	AllowedDomains    []string       // e-mail domains whose verified addresses may sign in, lower case
 	EmergencyPassword string         // password of the local emergency admin; empty = off
 }
 
@@ -101,6 +107,12 @@ type OIDC struct {
 // WebSignIn reports whether people can sign in to the web pages in any way.
 func (c Config) WebSignIn() bool {
 	return c.OIDC.Issuer != "" || len(c.TrustedProxies) > 0 || c.EmergencyPassword != ""
+}
+
+// Allowlist reports whether the list of people who may sign in is on: then only they and the
+// admins of FLAGMAN_HUB_ADMINS and FLAGMAN_HUB_ADMIN_GROUPS get in.
+func (c Config) Allowlist() bool {
+	return len(c.AllowedEmails) > 0 || len(c.AllowedDomains) > 0
 }
 
 // Load resolves the configuration. getenv is os.Getenv in production; environ lists the
@@ -222,6 +234,9 @@ func signIn(c *Config, v map[string]string) error {
 	}
 	c.Admins = list(v[KeyAdmins])
 	c.AdminGroups = list(v[KeyAdminGroups])
+	if err := allowlist(c, v); err != nil {
+		return err
+	}
 
 	c.EmergencyPassword = v[KeyEmergencyPass]
 	if c.EmergencyPassword != "" && len([]rune(c.EmergencyPassword)) < MinEmergencyPassword {
@@ -231,6 +246,31 @@ func signIn(c *Config, v map[string]string) error {
 	if c.WebSignIn() && c.BaseURL == "" {
 		return fmt.Errorf("sign-in needs %s: the hub checks requests against it and builds "+
 			"the sign-in redirect from it", KeyBaseURL)
+	}
+	return nil
+}
+
+// allowlist reads FLAGMAN_HUB_ALLOWED_EMAILS and FLAGMAN_HUB_ALLOWED_DOMAINS: entries are
+// separated by commas or new lines (one per line suits a _FILE) and compared without case.
+// A domain is the part after the @, matched exactly: example.com does not let in
+// dev.example.com. An entry in the wrong list is an error rather than a silent mismatch.
+func allowlist(c *Config, v map[string]string) error {
+	for _, e := range list(strings.ReplaceAll(v[KeyAllowedEmails], "\n", ",")) {
+		local, domain, ok := strings.Cut(e, "@")
+		if !ok || local == "" || domain == "" || strings.Contains(domain, "@") || strings.ContainsAny(e, " \t\r") {
+			return fmt.Errorf("%s: %q is not an e-mail address; put domains into %s", KeyAllowedEmails, e, KeyAllowedDomains)
+		}
+		c.AllowedEmails = append(c.AllowedEmails, strings.ToLower(e))
+	}
+	for _, d := range list(strings.ReplaceAll(v[KeyAllowedDomains], "\n", ",")) {
+		if strings.Contains(d, "@") {
+			return fmt.Errorf("%s: %q has an @; give the domain alone, such as example.com, "+
+				"and put e-mail addresses into %s", KeyAllowedDomains, d, KeyAllowedEmails)
+		}
+		if strings.ContainsAny(d, " \t\r/") || strings.HasPrefix(d, ".") {
+			return fmt.Errorf("%s: %q is not a domain, such as example.com", KeyAllowedDomains, d)
+		}
+		c.AllowedDomains = append(c.AllowedDomains, strings.ToLower(d))
 	}
 	return nil
 }

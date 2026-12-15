@@ -229,6 +229,41 @@ func TestSignInSettings(t *testing.T) {
 	loadErr(t, map[string]string{KeyBaseURL: "https://hub.example/?x"}, KeyBaseURL)
 }
 
+func TestAllowlistSettings(t *testing.T) {
+	if c := load(t, nil); c.Allowlist() || c.AllowedEmails != nil || c.AllowedDomains != nil {
+		t.Fatalf("allowlist on by default: %+v", c)
+	}
+	c := load(t, map[string]string{
+		KeyAllowedEmails:  " Ivan@Example.com, maria@gmail.com ,,",
+		KeyAllowedDomains: "Corp.Example ,example.org",
+	})
+	if !c.Allowlist() || strings.Join(c.AllowedEmails, "|") != "ivan@example.com|maria@gmail.com" ||
+		strings.Join(c.AllowedDomains, "|") != "corp.example|example.org" {
+		t.Fatalf("allowlist: %v %v", c.AllowedEmails, c.AllowedDomains)
+	}
+	// either list alone turns it on
+	if c := load(t, map[string]string{KeyAllowedDomains: "corp.example"}); !c.Allowlist() || c.AllowedEmails != nil {
+		t.Fatalf("domains only: %+v", c)
+	}
+	// a _FILE may have one entry per line
+	path := write(t, "emails", "ivan@example.com\r\nmaria@gmail.com\n\n")
+	if c := load(t, map[string]string{KeyAllowedEmails + "_FILE": path}); strings.Join(c.AllowedEmails, "|") !=
+		"ivan@example.com|maria@gmail.com" {
+		t.Fatalf("from _FILE: %v", c.AllowedEmails)
+	}
+	for _, bad := range []string{"ivan", "example.com", "@example.com", "ivan@", "a@b@c", "iv an@example.com"} {
+		loadErr(t, map[string]string{KeyAllowedEmails: bad}, KeyAllowedEmails)
+	}
+	for _, bad := range []string{"@example.com", "ivan@example.com", ".example.com", "example.com/x", "exa mple.com"} {
+		loadErr(t, map[string]string{KeyAllowedDomains: bad}, KeyAllowedDomains)
+	}
+	// the config file may set them too
+	cfg := write(t, "hub.env", KeyAllowedEmails+"=a@example.com\n"+KeyAllowedDomains+"=example.org\n")
+	if c := load(t, map[string]string{KeyConfig: cfg}); !c.Allowlist() {
+		t.Fatalf("from config file: %+v", c)
+	}
+}
+
 func TestMetricsAddress(t *testing.T) {
 	c := load(t, map[string]string{KeyMetrics: ":9090"})
 	if c.Metrics != ":9090" {
