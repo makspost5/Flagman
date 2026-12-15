@@ -148,10 +148,11 @@ type graph struct {
 // listEntry is one graph of GET /api/v1/graphs (#101).
 type listEntry struct {
 	metadata
-	Key   *string   `json:"key"`
-	Title *string   `json:"title"`
-	Mine  bool      `json:"mine"`
-	Items itemCount `json:"items"`
+	Key     *string   `json:"key"`
+	Title   *string   `json:"title"`
+	Mine    bool      `json:"mine"`
+	Items   itemCount `json:"items"`
+	Preview *preview  `json:"preview,omitempty"`
 }
 
 // itemCount is how far a graph is: its items, those done, and those waiting on a person.
@@ -159,4 +160,22 @@ type itemCount struct {
 	Total   int `json:"total"`
 	Done    int `json:"done"`
 	Waiting int `json:"waiting"`
+}
+
+type listOptions struct {
+	preview       bool
+	offset, limit int
+	scope, query  string
+}
+
+type filterCounts struct {
+	All     int `json:"all"`
+	Mine    int `json:"mine"`
+	Waiting int `json:"waiting"`
+}
+
+type graphList struct {
+	Graphs []listEntry   `json:"graphs"`
+	Counts *filterCounts `json:"counts,omitempty"`
+	More   bool          `json:"more,omitempty"`
 }

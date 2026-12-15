@@ -12,6 +12,14 @@ run it for a team, install it with [Docker Compose](../docs/hub/install.md),
 [systemd](../docs/hub/install-systemd.md) or [Kubernetes](../docs/hub/install-kubernetes.md),
 then see [Operating the hub](../docs/hub/operations.md).
 
+## Catalog storage
+
+At startup the hub fills missing catalog rows from current snapshots and journal counts.
+This happens once for existing graphs after upgrading. The operation resumes after an
+interruption. Later snapshot writes update the summary in the same transaction. New
+journal entries update the note count. The catalog reads these rows without loading
+snapshots or journal text. The tab validates its last cached first page before reuse.
+
 ## Run
 
 Binary (Go 1.26 or newer):
@@ -91,7 +99,7 @@ path instead of `NAME`. Setting both is an error.
 | `/auth/signout` | End the browser's session (`POST`). |
 | `/device` | The person confirms a sign-in of `fm` (device flow). |
 | `/tokens` | The person's sign-ins of `fm`, to revoke; admins also revoke everyone's. |
-| `/` | The main page. A signed-in person sees "My graphs" and "All graphs on the hub", each with its title, owner, progress, the items waiting on a person and the last change. |
+| `/` | The main page. Switch between Overview and Table, search by key, title or owner, filter by ownership or pending answers and open notes directly. |
 | `/g/{id}` | The graph and list update live. Open an item to answer a question, change its status or see its history. The status menu sets completed stages automatically. Use the Notes button beside the zoom controls to read or write notes on the graph or an item. Someone not signed in goes to `/signin` first and comes back. |
 | `/api/v1/info` | Hub and protocol version, limits. No credentials. |
 | `/api/v1/device/code`, `/api/v1/token`, `/api/v1/token/revoke` | Sign-in of `fm` (`POST`), see [protocol](../docs/hub/protocol.md#authentication). |

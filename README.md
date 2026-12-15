@@ -159,6 +159,12 @@ You have a few seconds to undo the request before the page sends it. The graph s
 confirmed state until the owner's `fm` syncs. A local change to the same item takes precedence.
 `fm TASK show ID` reports the result.
 
+**Find a graph.** The hub opens in Overview with small dependency diagrams. Switch to
+Table to compare progress, owners and notes. The browser remembers the layout per account.
+Filter by ownership or by items waiting for an answer, or search by key, title or owner.
+Select the note count to open the journal directly. The catalog loads 24 graphs at a time.
+Search covers the whole catalog.
+
 **Notes.** The agent writes short notes to the hub journal: decisions, questions, answers,
 handoffs and blockers (`fm TASK note`). The `notes` setting decides what happens to them:
 

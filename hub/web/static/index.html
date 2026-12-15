@@ -7,31 +7,46 @@
 <title>Flagman hub</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/hub.css">
+<link rel="stylesheet" href="/catalog.css">
 <link rel="stylesheet" href="/profile.css">
 <script src="/profile.js" defer></script>
 <script src="/index.js" defer></script>
 </head>
 <body>
-<main class="home">
-  <header class="mast">
-    <a href="/?scope=all"><strong><img src="/favicon.svg" alt="">Flagman</strong></a>
+<header class="site">
+    <a id="brand" href="/?scope=all"><strong><img src="/favicon.svg" alt="">Flagman</strong></a>
     <button id="profile" type="button" aria-haspopup="dialog" hidden></button>
-  </header>
+</header>
+<main class="catalog">
   <div id="guest">
     <h1 data-ru="Графы команды">Team graphs</h1>
     <p data-ru="Войдите, чтобы открыть графы вашей команды.">Sign in to see the task graphs on this hub.</p>
     <p><a class="button" href="/signin" data-ru="Войти">Sign in</a></p>
   </div>
   <div id="workspace" hidden>
-    <h1 id="pageTitle"></h1>
-    <div class="filters">
-      <div><button id="mineTab"></button><button id="allTab"></button></div>
-      <input id="search" type="search">
+    <div class="titleRow">
+      <h1 id="pageTitle"></h1>
+      <div class="lookup">
+        <span id="glass"></span>
+        <input id="search" type="search" maxlength="128" autocomplete="off">
+        <button id="clear" hidden></button>
+      </div>
     </div>
+    <div class="toolbar">
+      <div id="filters">
+        <button class="filter" value="all"></button>
+        <button class="filter" value="mine"></button>
+        <button class="filter" value="waiting"></button>
+      </div>
+      <div id="layouts">
+        <button value="maps"></button>
+        <button value="table"></button>
+      </div>
+    </div>
+    <div id="listing"></div>
+    <button id="more" hidden></button>
   </div>
-  <p class="error" id="err" hidden></p>
-  <section id="mine" hidden><ul class="graphs"></ul></section>
-  <section id="all" hidden><ul class="graphs"></ul></section>
+  <p class="error" id="err" role="alert" hidden></p>
 </main>
 </body>
 </html>

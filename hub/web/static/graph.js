@@ -240,7 +240,7 @@
     dir: oneOf(store.get("fm-dir"), ["lr", "tb"]) || (innerWidth < 680 ? "tb" : "lr"),
     tab: oneOf(store.get("fm-tab"), ["graph", "list"]) || "graph",
     sel: hash || null,
-    notes: false, // the notes on the whole graph are open
+    notes: !hash && new URLSearchParams(location.search).get("notes") === "1",
     moved: false // the user panned or zoomed: a redraw keeps the viewBox
   };
   let tr = I18N.en;

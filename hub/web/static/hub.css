@@ -124,46 +124,14 @@ h2 {
   margin: 0;
 }
 
-.graphs {
-  list-style: none;
-  padding: 0;
-}
-
-.graphs a {
-  font-weight: 600;
-}
-
-main.home { max-width: 58rem; margin: 0 auto; padding: 2rem clamp(1rem, 4vw, 3rem); }
 :root[data-theme="dark"] { color-scheme: dark; }
 :root[data-theme="light"] { color-scheme: light; }
 body { margin: 0; }
-.mast, .mast strong, .filters { display: flex; align-items: center; gap: .65rem; }
-.mast, .filters { justify-content: space-between; }
+.mast, .mast strong { display: flex; align-items: center; gap: .65rem; }
+.mast { justify-content: space-between; }
 .mast { margin-bottom: 2rem; }
 .mast strong { font-weight: 650; letter-spacing: -.03em; font-size: 1.15rem; }
 .mast img { width: 26px; height: 26px; }
-.home h1 { margin: 0 0 1.15rem; font-size: 1.65rem; letter-spacing: -.04em; }
-.filters { flex-wrap: wrap; margin-bottom: 1rem; font-size: 14px; }
-.filters div { display: flex; padding: 3px; border-radius: 10px; border: 1px solid var(--line); }
-.filters button { padding: .38rem .75rem; background: none; color: var(--muted); border: none; }
-.filters button[aria-pressed=true] { background: var(--surface); color: inherit; box-shadow: 0 1px 5px #090a1b22; font-weight: 600; }
-.filters input { width: min(100%, 16rem); }
-@media (max-width: 610px) {
-  .filters input, .filters div { width: 100%; }
-  .filters button { flex: 1 1 auto; font-size: 13px; padding-inline: .35rem; }
-}
-.home .graphs { margin: 0; }
-.home .graphs li { position: relative; border: 1px solid var(--line); margin-bottom: .6rem;
-  background: var(--surface); padding: 1rem 1.1rem; border-radius: 12px; }
-.home .graphs li.waits { border-left: 4px solid var(--amber); }
-.home .graphs li:has(a):hover { border-color: var(--accent); }
-.graphs a { color: inherit; text-decoration: none; overflow-wrap: anywhere; }
-.graphs a::after { position: absolute; inset: 0; content: ""; }
-.home .hint { color: var(--muted); font-size: .85rem; opacity: 1; overflow-wrap: anywhere; }
-.home .progress { max-width: none; height: 6px; background: var(--line); border-radius: 3px; margin: .7rem 0; }
-.home .fill { display: block; height: 100%; background: var(--done); border-radius: inherit; }
-.home .needs { color: var(--amber); font-weight: 600; }
-
 a { color: var(--accent); }
 input { background: var(--surface); color: inherit; padding: .5rem; border: 1px solid var(--line); border-radius: 7px; box-sizing: border-box; }
 .button, button[type="submit"] { background: #535fc8; color: white; }

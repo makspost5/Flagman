@@ -2,6 +2,8 @@ package graphs
 
 import (
 	"net/http"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -77,5 +79,62 @@ func TestListGraphs(t *testing.T) {
 	}
 	if rec := h.call("GET", "/api/v1/graphs", "", bearer("tok-nobody")); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("bad token: %d", rec.Code)
+	}
+}
+
+func TestGraphPreviews(t *testing.T) {
+	h := newHub(t)
+	token := h.person("owner")
+	graph := h.publish(token, `{"version":1,"lang":"en","stages":["plan","done"],"items":[
+        {"id":"A","title":"private task","status":"doing","stage":0,"deps":[{"id":"B"}]},
+        {"id":"B","title":"b","status":"review","stage":0,"deps":[{"id":"A"}]},
+        {"id":"C","title":"c","status":"done","stage":1}],
+        "conflicts":[{"a":"A","b":"B","why":"overlap"},{"a":"B","b":"C","why":"resolved"}]}`)
+	path := "/api/v1/graphs/" + graph.ID + "/entries"
+	if r := h.call("POST", path, `{"kind":"comment","body":"private note"}`, web("owner")); r.Code != 201 {
+		t.Fatal(r.Body)
+	}
+	if r := h.call("POST", path+"/1/hide", `{}`, web("owner")); r.Code != 200 {
+		t.Fatal(r.Body)
+	}
+	for _, query := range []string{"", "?preview=1"} {
+		var got struct {
+			Graphs []listEntry `json:"graphs"`
+		}
+		r := h.call("GET", "/api/v1/graphs"+query, "", web("owner"))
+		mustJSON(t, r, &got)
+		if len(got.Graphs) != 1 || strings.Contains(r.Body.String(), "private") {
+			t.Fatalf("unexpected list: %s", r.Body)
+		}
+		p := got.Graphs[0].Preview
+		if query == "" {
+			if p != nil {
+				t.Fatal("default list included a preview")
+			}
+			continue
+		}
+		if p == nil || p.Notes != 1 || p.Partial || strings.Join(p.Statuses, ",") != "doing,review,done" ||
+			len(p.Edges) != 2 || p.Edges[0] != [2]int{1, 0} || len(p.Conflicts) != 1 || p.Conflicts[0] != [2]int{0, 1} {
+			t.Fatalf("preview: %+v", p)
+		}
+	}
+}
+
+func TestBoundedPreview(t *testing.T) {
+	items := make([]previewItem, previewItems+1)
+	for i := range items {
+		items[i].ID = strconv.Itoa(i)
+	}
+	if p := makePreview(items, nil); !p.Partial || len(p.Statuses) != previewItems {
+		t.Fatal(p)
+	}
+	var conflicts []previewConflict
+	for i := 0; i < previewItems; i++ {
+		for j := 0; j < i; j++ {
+			conflicts = append(conflicts, previewConflict{items[i].ID, items[j].ID})
+		}
+	}
+	if p := makePreview(items[:previewItems], conflicts); !p.Partial || len(p.Conflicts) != previewLinks {
+		t.Fatal(p)
 	}
 }

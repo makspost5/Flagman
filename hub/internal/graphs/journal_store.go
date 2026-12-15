@@ -114,6 +114,11 @@ func appendEntry(ctx context.Context, q store.Queryer, graphID string, seq int64
 	if err != nil {
 		return err
 	}
+	if e.kind != "hide" {
+		if _, err = q.ExecContext(ctx, "UPDATE graph_catalog SET notes=notes+1 WHERE graph_id=?", graphID); err != nil {
+			return err
+		}
+	}
 	_, err = q.ExecContext(ctx, "UPDATE graphs SET last_seq = ? WHERE id = ?", seq, graphID)
 	return err
 }

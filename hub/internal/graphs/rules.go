@@ -85,31 +85,35 @@ func etag(rev int64) string { return `"` + strconv.FormatInt(rev, 10) + `"` }
 
 // summary is what the list of graphs shows of a snapshot.
 type summary struct {
-	key, title  *string
-	total, done int
+	key, title           *string
+	total, done, waiting int
+	preview              *preview
 }
 
 // summarize reads the task's key and title and counts the items of a snapshot the hub
 // accepted, and those done. A snapshot it cannot read counts as empty, without a title.
-func summarize(body string) summary {
+func summarize(body []byte) summary {
 	var snap struct {
 		Task *struct {
 			Key   *string `json:"key"`
 			Title *string `json:"title"`
 		} `json:"task"`
-		Items []struct {
-			Status string `json:"status"`
-		} `json:"items"`
+		Items     []previewItem     `json:"items"`
+		Conflicts []previewConflict `json:"conflicts"`
 	}
 	var s summary
-	if err := json.Unmarshal([]byte(body), &snap); err != nil {
+	if err := json.Unmarshal(body, &snap); err != nil {
 		return s
 	}
 	if snap.Task != nil {
 		s.key, s.title = nonEmpty(snap.Task.Key), nonEmpty(snap.Task.Title)
 	}
 	s.total = len(snap.Items)
+	s.preview = makePreview(snap.Items, snap.Conflicts)
 	for _, it := range snap.Items {
+		if it.Status == "wait-me" {
+			s.waiting++
+		}
 		if it.Status == "done" {
 			s.done++
 		}
@@ -120,6 +124,65 @@ func summarize(body string) summary {
 func nonEmpty(p *string) *string {
 	if p == nil || *p == "" {
 		return nil
+	}
+	return p
+}
+
+// Bound each drawing independently of the size of its snapshot.
+// Send only positions in the sample, never item names, note text or dependency details.
+const previewItems = 18
+const previewLinks = 36
+
+type preview struct {
+	Notes     int64    `json:"notes"`
+	Statuses  []string `json:"statuses"`
+	Edges     [][2]int `json:"edges"`
+	Conflicts [][2]int `json:"conflicts"`
+	Partial   bool     `json:"partial"`
+}
+
+type previewItem struct {
+	ID     string `json:"id"`
+	Status string `json:"status"`
+	Deps   []struct {
+		ID string `json:"id"`
+	} `json:"deps"`
+}
+
+type previewConflict struct {
+	A string `json:"a"`
+	B string `json:"b"`
+}
+
+func makePreview(items []previewItem, conflicts []previewConflict) *preview {
+	n := min(len(items), previewItems)
+	p := &preview{Statuses: make([]string, n), Edges: [][2]int{}, Conflicts: [][2]int{}, Partial: n < len(items)}
+	index := make(map[string]int, n)
+	for i, it := range items[:n] {
+		index[it.ID] = i
+		p.Statuses[i] = it.Status
+	}
+	for i, it := range items[:n] {
+		for _, dep := range it.Deps {
+			if j, ok := index[dep.ID]; ok && j != i {
+				if len(p.Edges) == previewLinks {
+					p.Partial = true
+					break
+				}
+				p.Edges = append(p.Edges, [2]int{j, i})
+			}
+		}
+	}
+	for _, c := range conflicts {
+		a, okA := index[c.A]
+		b, okB := index[c.B]
+		if okA && okB && a != b && items[a].Status != "done" && items[b].Status != "done" {
+			if len(p.Conflicts) == previewLinks {
+				p.Partial = true
+				break
+			}
+			p.Conflicts = append(p.Conflicts, [2]int{a, b})
+		}
 	}
 	return p
 }

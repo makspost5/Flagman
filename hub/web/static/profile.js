@@ -50,6 +50,9 @@
     const form = element("form");
     form.method = "post";
     form.action = "/auth/signout";
+    form.addEventListener("submit", function () {
+      try { sessionStorage.removeItem("fm-catalog-v1"); } catch (e) { /* storage disabled */ }
+    });
     const out = element("button");
     out.type = "submit";
     form.append(out);

@@ -233,12 +233,13 @@ func TestGraphPageInBrowser(t *testing.T) {
 		if r.URL.Path == "/drive.js" {
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 			io.WriteString(w, profileJS)
+			io.WriteString(w, catalogJS)
 			if driving {
 				io.WriteString(w, driveJS)
 			}
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/g/") {
+		if r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/g/") {
 			// the page as the hub serves it, with its headers (the CSP too), plus drive.js:
 			// a script of the same origin, which the CSP allows
 			code, page, hdr, err := sendRaw("maria", "GET", r.URL.Path)
@@ -384,6 +385,19 @@ func TestGraphPageInBrowser(t *testing.T) {
 	if regexp.MustCompile(`<aside class="detail" id="detail" hidden`).MatchString(html) {
 		t.Error("the card is hidden while an item is picked")
 	}
+	// A cyclic graph must also work in the catalog. Switching layout reuses
+	// the same cards, without fetching a snapshot, journal or another page.
+	page = base + "/?scope=all"
+	catalog, _ := runBrowser("--dump-dom")
+	if !strings.Contains(catalog, `data-layouts="ready"`) || !strings.Contains(catalog, `class="openGraph" href="/g/`+g.ID+`"`) ||
+		!strings.Contains(catalog, `href="/g/`+g.ID+`?notes=1"`) || !strings.Contains(catalog, "Task &lt;img src=/xss-hit?task") {
+		t.Error("catalog layouts, title, progress or links are missing")
+	}
+	page = base + "/g/" + g.ID + "?notes=1"
+	notes, _ := runBrowser("--dump-dom")
+	if !strings.Contains(notes, `class="detail writing"`) || !strings.Contains(notes, `class="destTrigger"`) {
+		t.Error("catalog notes link did not open the notebook")
+	}
 	// The same page with nothing picked: the card is hidden and the graph has the whole width.
 	page = base + "/g/" + g.ID
 	closed, _ := runBrowser("--dump-dom")
@@ -495,6 +509,25 @@ func TestGraphPageInBrowser(t *testing.T) {
 		t.Logf("page:\n%s\nbrowser:\n%s", html, stderr)
 	}
 }
+
+var catalogJS = `(function () {
+  if (location.pathname !== "/") return;
+  function check() {
+    var card = document.querySelector("#listing.maps .project");
+    if (!card) { setTimeout(check, 50); return; }
+    var sample = card.querySelectorAll(".mini g").length === 4 && card.querySelector(".miniEdge") &&
+      card.querySelector(".numbers").textContent === "0 / 4";
+    document.querySelector('#layouts [value="table"]').click();
+    var table = document.querySelector("#listing.table .project");
+    var lists = performance.getEntriesByType("resource").filter(function (e) {
+      return new URL(e.name).pathname.startsWith("/api/v1/graphs");
+    });
+    if (sample && table && !table.querySelector(".mini") && lists.length === 1 &&
+        new URL(lists[0].name).searchParams.get("preview") === "1") document.body.dataset.layouts = "ready";
+  }
+  check();
+})();
+`
 
 // Use the account menu so the test is independent of the browser's locale.
 var profileJS = `(function () {
