@@ -52,7 +52,7 @@
       dependents: "От него зависят", conflicts: "Конфликты", details: "Подробности", links: "Ссылки",
       waitsFor: "ждёт: ",
       notes: "Заметки", graphNotes: "Заметки ко всему графу", noNotes: "Заметок пока нет.",
-      notesBtn: function (n) { return "💬 Заметки" + (n ? " (" + n + ")" : ""); }, writeNote: "Написать заметку", close: "Закрыть",
+      writeNote: "Написать заметку", close: "Закрыть",
       pick: "Выберите пункт на графе или в списке, чтобы увидеть его карточку.",
       kind: { decision: "решение", question: "вопрос", answer: "ответ", handoff: "передача", blocker: "блокер", comment: "комментарий", move: "перенос" },
       viaAgent: "через агента",
@@ -118,7 +118,7 @@
       dependents: "Needed by", conflicts: "Conflicts", details: "Details", links: "Links",
       waitsFor: "waits for: ",
       notes: "Notes", graphNotes: "Notes on the whole graph", noNotes: "No notes yet.",
-      notesBtn: function (n) { return "💬 Notes" + (n ? " (" + n + ")" : ""); }, writeNote: "Write a note", close: "Close",
+      writeNote: "Write a note", close: "Close",
       pick: "Pick an item in the graph or the list to see its card.",
       kind: { decision: "decision", question: "question", answer: "answer", handoff: "handoff", blocker: "blocker", comment: "comment", move: "move" },
       viaAgent: "via agent",
@@ -670,7 +670,8 @@
     highlight(view.sel);
     document.querySelectorAll(".row").forEach(function (r) { r.classList.toggle("sel", r.dataset.go === view.sel); });
     if (!G) return;
-    notesBtn.textContent = tr.notesBtn(graphEntries());
+    $("noteCount").textContent = String(graphEntries());
+    notesBtn.setAttribute("aria-expanded", String(!it && view.notes));
     notesBtn.classList.toggle("on", !it && view.notes);
     const open = !!it || view.notes;
     if (open !== panelOpen) {

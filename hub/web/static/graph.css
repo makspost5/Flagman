@@ -59,13 +59,18 @@ button:disabled { cursor: default; opacity: .5; }
 .graphbox.grabbing { cursor: grabbing; }
 .graphbox > svg { display: block; width: 100%; height: 100%; }
 .graphbox .empty { padding: 14px 16px; color: var(--muted); cursor: default; }
-.graphwrap.empty .zoomctl, .graphwrap.empty .ghelp { display: none; }
-.zoomctl { position: absolute; bottom: 14px; right: 16px; padding: 4px; background: var(--bg); box-shadow: var(--shadow);
+.main:has(.graphwrap:is(.empty, [hidden])) .zoomctl, .graphwrap.empty .ghelp { display: none; }
+.bottomTools { position: absolute; bottom: 14px; right: 16px; display: flex; align-items: stretch; gap: 10px; }
+.notesBtn { display: flex; align-items: center; gap: 7px; padding: 5px 12px; font-size: 13px;
+  background: var(--bg); box-shadow: var(--shadow); border: 1px solid var(--line); border-radius: 11px; }
+.notesBtn svg { width: 17px; height: 17px; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; fill: none; }
+.notesBtn b { background: var(--soft); color: var(--muted); font-size: 11px; padding: 2px 6px; border-radius: 5px; }
+.zoomctl { padding: 4px; background: var(--bg); box-shadow: var(--shadow);
   border: 1px solid var(--line); border-radius: 11px; gap: 3px; font-size: 13px; }
 .zoomctl .group { padding: 0; border: 0; }
 #scale { min-width: 50px; font-variant-numeric: tabular-nums; }
 .ghelp { position: absolute; left: 16px; bottom: 20px; max-width: 42%; color: var(--muted); font-size: 12px; pointer-events: none; }
-.list { overflow: auto; padding: 6px 16px; }
+.list { overflow: auto; padding: 6px 16px 70px; }
 .panel, .detail { position: absolute; z-index: 2; top: 14px; bottom: 70px; right: 16px; width: clamp(330px, 26vw, 390px);
   padding: 16px 18px; border-radius: 14px; border: 1px solid var(--line); box-shadow: var(--shadow); background: var(--bg);
   overflow: auto; scrollbar-width: thin; scrollbar-gutter: stable; overscroll-behavior: contain; overflow-wrap: anywhere; }
@@ -96,7 +101,7 @@ body.focus .top, body.focus .ghelp { display: none; }
   .mark { width: 20px; height: 20px; }
   .tools { gap: 2px; }
   .tools button, .group button { padding-inline: 6px; }
-  .zoomctl { right: 50%; transform: translateX(50%); bottom: 10px; white-space: nowrap; }
+  .bottomTools { right: 50%; transform: translateX(50%); bottom: 10px; white-space: nowrap; gap: 6px; }
   .zoomctl button { padding-inline: 6px; }
   .panel, .detail { left: 8px; right: 8px; width: auto; top: auto; bottom: 68px; height: min(370px, 46%); padding: 12px; }
   .summary { gap: 6px; }
@@ -109,7 +114,10 @@ body.focus .top, body.focus .ghelp { display: none; }
   .overview, .summary { gap: 5px; }
   #conflicts { padding-inline: 4px; }
   #remaining { font-size: 11px; }
+  .notesBtn { padding: 5px 8px; gap: 4px; }
+  .notesBtn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
+@media (max-width: 360px) { .zoomctl button[data-t="fit"] { display: none; } }
 @media (pointer: coarse) { .tools button, .zoomctl button, .group button { min-height: 40px; } textarea { font-size: 16px; } }
 @media (prefers-reduced-motion: no-preference) {
   .panel:not([hidden]), .detail:not([hidden]) { animation: appear .12s ease-out; }
@@ -186,7 +194,8 @@ svg .cflabel { paint-order: stroke; stroke: var(--canvas); stroke-width: 4; }
 .k-decision { color: var(--doing); } .k-handoff { color: var(--review); }
 .entry.hidden .text { color: var(--muted); font-style: italic; }
 
-.homeLink { color: var(--text); font-size: 19px; text-decoration: none; padding: 0 6px; }
+.brandLink { display: grid; place-items: center; border-radius: 7px; padding: 3px; }
+.brandLink:hover { background: var(--soft); }
 .sessions { grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
 .sessions > :nth-child(3n) { grid-column: 1 / -1; }
 .row .state { font-weight: 600; }

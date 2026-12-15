@@ -95,7 +95,7 @@
     return call("/api/v1/graphs").then(function (r) {
       if (r.status !== 200 || !r.data || !Array.isArray(r.data.graphs)) { fail(why(r)); return; }
       graphs = r.data.graphs;
-      mineOnly = graphs.some(function (g) { return g.mine; });
+      mineOnly = new URLSearchParams(location.search).get("scope") !== "all" && graphs.some(function (g) { return g.mine; });
       $("workspace").hidden = false;
       paint();
     });

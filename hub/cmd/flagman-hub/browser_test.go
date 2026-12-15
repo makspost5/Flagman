@@ -351,7 +351,8 @@ func TestGraphPageInBrowser(t *testing.T) {
 		"@ivan",
 		"This entry was hidden.",
 		"Cycle one",
-		`id="notesBtn"`, "💬 Notes", // the notes on the whole graph open from a button
+		`class="bottomTools"`, `id="notesBtn"`, `data-t="notes">Notes</span>`,
+		`class="brandLink" href="/?scope=all"`,
 		"<textarea",                          // A1 waits for an answer: its box is open at once
 		"No changes of status or stage yet.", // the history of A1
 		`data-move="status"`,                 // the box that moves A1

@@ -171,6 +171,7 @@ button:hover, .button:hover { box-shadow: 0 0 0 2px var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
 .mast a { text-decoration: none; color: inherit; }
+.mast a:hover { color: var(--accent); }
 .signin { max-width: 29rem; margin: clamp(24px, 10vh, 110px) auto; box-sizing: border-box;
   background: var(--surface); padding: clamp(20px, 4vw, 36px); border: 1px solid var(--line); border-radius: 18px;
   width: calc(100% - 32px); box-shadow: 0 8px 40px #090a1b0a; overflow-wrap: anywhere; }
