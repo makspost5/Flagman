@@ -234,6 +234,7 @@ func TestGraphPageInBrowser(t *testing.T) {
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 			io.WriteString(w, profileJS)
 			io.WriteString(w, catalogJS)
+			io.WriteString(w, draftsJS)
 			if driving {
 				io.WriteString(w, driveJS)
 			}
@@ -295,8 +296,12 @@ func TestGraphPageInBrowser(t *testing.T) {
 			defer cancel()
 			r = r.WithContext(sctx)
 		}
-		r.Header.Set("X-Forwarded-User", "maria")
-		r.Header.Set("X-Forwarded-Preferred-Username", "maria")
+		login := "maria"
+		if strings.Contains(r.Referer(), "draft=other") {
+			login = "ivan"
+		}
+		r.Header.Set("X-Forwarded-User", login)
+		r.Header.Set("X-Forwarded-Preferred-Username", login)
 		rp.ServeHTTP(w, r)
 	})}
 	go srv.Serve(front)
@@ -393,10 +398,16 @@ func TestGraphPageInBrowser(t *testing.T) {
 		!strings.Contains(catalog, `href="/g/`+g.ID+`?notes=1"`) || !strings.Contains(catalog, "Task &lt;img src=/xss-hit?task") {
 		t.Error("catalog layouts, title, progress or links are missing")
 	}
-	page = base + "/g/" + g.ID + "?notes=1"
+	if !strings.Contains(catalog, `data-retry="first"`) {
+		t.Error("retry after failed search used the offset of another query")
+	}
+	page = base + "/g/" + g.ID + "?notes=1&draft=write"
 	notes, _ := runBrowser("--dump-dom")
 	if !strings.Contains(notes, `class="detail writing"`) || !strings.Contains(notes, `class="destTrigger"`) {
 		t.Error("catalog notes link did not open the notebook")
+	}
+	if !strings.Contains(notes, `data-drafts="isolated"`) {
+		t.Errorf("a draft must survive reload for the same person only: %s", regexp.MustCompile(`data-drafts="[^"]*"`).FindString(notes))
 	}
 	// The same page with nothing picked: the card is hidden and the graph has the whole width.
 	page = base + "/g/" + g.ID
@@ -524,6 +535,49 @@ var catalogJS = `(function () {
     });
     if (sample && table && !table.querySelector(".mini") && lists.length === 1 &&
         new URL(lists[0].name).searchParams.get("preview") === "1") document.body.dataset.layouts = "ready";
+    // Simulate a transient failure after changing the query on a paged list.
+    const realFetch = window.fetch;
+    let failed = false;
+    window.fetch = function (path, options) {
+      const params = new URL(path, location.href).searchParams;
+      if (params.get("q") === "Task") {
+        if (!failed) {
+          failed = true;
+          return Promise.resolve(new Response(null, {status: 503}));
+        }
+        if (params.get("offset") === "0") document.body.dataset.retry = "first";
+      }
+      return realFetch(path, options);
+    };
+    const search = document.getElementById("search");
+    search.value = "Task";
+    search.dispatchEvent(new Event("input"));
+    function retry() {
+      if (document.getElementById("err").hidden) { setTimeout(retry, 50); return; }
+      document.getElementById("more").click();
+    }
+    retry();
+  }
+  check();
+})();
+`
+
+// Two accounts open the same notebook in the same tab, without an explicit sign-out.
+var draftsJS = `(function () {
+  const phase = new URLSearchParams(location.search).get("draft");
+  if (!phase) return;
+  function check() {
+    const input = document.querySelector(".composer textarea");
+    if (!input) { setTimeout(check, 50); return; }
+    if (phase === "write") {
+      input.value = "private draft";
+      input.dispatchEvent(new Event("input"));
+      location.replace("?notes=1&draft=reload");
+    } else if (phase === "reload" && input.value === "private draft") {
+      location.replace("?notes=1&draft=other");
+    } else if (phase === "other" && !input.value && document.getElementById("profile").textContent === "I") {
+      document.body.dataset.drafts = "isolated";
+    } else document.body.dataset.drafts = phase;
   }
   check();
 })();

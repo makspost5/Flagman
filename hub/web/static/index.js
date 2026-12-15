@@ -139,7 +139,7 @@
   }
   const search = $("search");
   let page = [], counts = { all: 0, mine: 0, waiting: 0 }, more = false, offset = 0;
-  let controller, timer, account;
+  let controller, timer, account, renderedQuery;
   const cacheKey = "fm-catalog-v1";
 
   function paintToolbar() {
@@ -201,6 +201,9 @@
     if (controller) controller.abort();
     controller = new AbortController();
     const signal = controller.signal;
+    // A failed search leaves the previous results visible. Only continue their own query.
+    const query = JSON.stringify([filter, search.value.trim()]);
+    append = append && query === renderedQuery;
     const params = new URLSearchParams({ preview: "1", scope: filter, limit: "24", offset: append ? String(offset) : "0" });
     if (search.value.trim()) params.set("q", search.value.trim());
     const path = "/api/v1/graphs?" + params;
@@ -231,7 +234,7 @@
         const tag = response.headers.get("ETag");
         try { sessionStorage.setItem(cacheKey, JSON.stringify({ user: account, path, tag, data })); } catch (e) { forget(); }
       }
-      if (!append) { page = []; offset = 0; }
+      if (!append) { page = []; offset = 0; renderedQuery = query; }
       const seen = new Set(page.map(g => g.id));
       const added = data.graphs.filter(g => !seen.has(g.id));
       page.push(...added);

@@ -19,6 +19,17 @@
     return a;
   }
 
+  // Covers the settings menu and the sign-out form on the sign-in page.
+  document.addEventListener("submit", function (e) {
+    if (!e.target.matches('form[action="/auth/signout"]')) return;
+    try {
+      sessionStorage.removeItem("fm-catalog-v1");
+      for (const key of Object.keys(sessionStorage)) {
+        if (key.startsWith("fm-draft-")) sessionStorage.removeItem(key);
+      }
+    } catch (e) { /* storage disabled */ }
+  });
+
   window.setupProfile = function (me, onLanguage) {
     const langKey = "fm-lang:" + me.id;
     const themeKey = "fm-theme:" + me.id;
@@ -50,9 +61,6 @@
     const form = element("form");
     form.method = "post";
     form.action = "/auth/signout";
-    form.addEventListener("submit", function () {
-      try { sessionStorage.removeItem("fm-catalog-v1"); } catch (e) { /* storage disabled */ }
-    });
     const out = element("button");
     out.type = "submit";
     form.append(out);

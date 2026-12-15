@@ -28,8 +28,7 @@ All notable changes to Flagman are listed here. The format follows
   browser and links to device sign-in and active sessions.
 - Graph list on the hub (#101): `GET /api/v1/graphs` lists the graphs a signed-in person can
   open, each with its title, owner, progress (items done of all) and the items waiting on a
-  person. The hub's main page shows them as "My graphs" and "All graphs on the hub"; until now
-  a graph could be opened only by the link its owner shared.
+  person. The catalog can show all graphs, just your own or those waiting for an answer.
 - The hub's item card has one status menu. It marks earlier stages complete as you move
   through the workflow, with a short window to undo a request before sending it.
   The Notes button beside the zoom controls opens a journal with filters for graph and

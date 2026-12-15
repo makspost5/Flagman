@@ -1146,12 +1146,13 @@
 
   // The writing box keeps its text through every redraw of the card: it is rebuilt only
   // when the selection changes, and drafts are kept per item for the session of the tab.
-  const draftKey = "fm-draft-" + graphId + "-";
+  let draftKey = null; // No persistent drafts without a verified account.
   const localDrafts = new Map();
   function draft(key, v) {
     // Keep unsent text even when the browser disallows session storage.
     if (v === undefined && localDrafts.has(key)) return localDrafts.get(key);
     if (v !== undefined) localDrafts.set(key, v);
+    if (!draftKey) return "";
     try {
       if (v === undefined) return sessionStorage.getItem(draftKey + key) || "";
       if (v) sessionStorage.setItem(draftKey + key, v); else sessionStorage.removeItem(draftKey + key);
@@ -1823,9 +1824,14 @@
   paintHeader();
   setInterval(function () { paintHeader(); }, 30000);
   if (!graphId) { showError(tr.gone); return; }
+  // A restored page may have been opened by the previous signed-in person.
+  window.addEventListener("pageshow", function (e) { if (e.persisted) location.reload(); });
   call("GET", "/api/v1/me").then(function (r) {
     if (r.status === 401) { signIn(); return; }
-    if (r.status === 200) window.setupProfile(r.data, changeLanguage);
+    if (r.status === 200 && r.data && r.data.id) {
+      draftKey = "fm-draft-" + JSON.stringify([r.data.id, graphId]) + ":";
+      window.setupProfile(r.data, changeLanguage);
+    }
     try { sessionStorage.removeItem("fm-signin"); } catch (e) { }
     pullSnapshot();
     connect();
