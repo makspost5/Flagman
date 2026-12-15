@@ -434,6 +434,7 @@ func TestGraphPageInBrowser(t *testing.T) {
 	}
 	for _, want := range []string{
 		`data-rev="3"`,
+		`data-panels="stable"`,
 		"Waiting for the owner's fm: → done, stage plan",              // the move on top of the history
 		"not started, stage none yet → in progress, stage plan",       // Ivan's change, in the history
 		"@ivan (ivan), the owner, in their graph",                     // ... by the owner
@@ -471,6 +472,21 @@ var driveJS = `(function () {
   function step() {
     var status = document.querySelector('[data-move="status"]');
     if (!status || document.body.dataset.rev !== "3") { setTimeout(step, 50); return; }
+    var detail = document.getElementById("detail");
+    var node = document.querySelector('.node[data-id="constructor"]');
+    function position() {
+      return JSON.stringify([node.getBoundingClientRect(), node.ownerSVGElement.getAttribute("viewBox")]);
+    }
+    document.querySelector('[data-zoom="in"]').click();
+    var before = position();
+    var fits = detail.scrollWidth <= detail.clientWidth;
+    document.getElementById("summary").click();
+    var stable = fits && detail.hidden && !document.getElementById("info").hidden && before === position();
+    document.getElementById("dismiss").click();
+    stable = stable && before === position();
+    node.dispatchEvent(new MouseEvent("click", {bubbles: true}));
+    if (stable && !detail.hidden && before === position()) document.body.dataset.panels = "stable";
+    status = document.querySelector('[data-move="status"]');
     status.value = "done";
     status.dispatchEvent(new Event("change"));
     var note = document.querySelector('[data-move="note"]');

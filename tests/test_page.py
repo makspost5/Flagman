@@ -125,7 +125,10 @@ class PageTests(unittest.TestCase):
 
     def test_graph_panels_leave_zoom_and_layout_unchanged(self):
         graph = make_graph()
-        graph["conflicts"] = [{"a": "2", "b": "3", "why": "shared file"}]
+        graph["conflicts"] = [
+            {"a": "2", "b": "3", "why": "shared file"},
+            {"a": "2", "b": "4", "why": "shared view"},
+        ]
         script = """
         window.addEventListener("load", () => {
           const get = id => document.getElementById(id);
@@ -144,6 +147,13 @@ class PageTests(unittest.TestCase):
           check("detail");
           get("conflicts").click();
           check("info");
+          const line = box.querySelector('.cfl[data-b="4"]');
+          line.dispatchEvent(new MouseEvent("click", {bubbles: true}));
+          box.dispatchEvent(new MouseEvent("mouseleave"));
+          const pair = Array.from(box.querySelectorAll(".node.alarm"), n => n.dataset.id).sort();
+          const reason = get("hints").querySelector(".warning.current");
+          if (pair.join() === "2,4" && line.classList.contains("on") &&
+              reason.textContent.includes("shared view")) check("info");
           get("dismiss").click();
           if (before === position() && get("info").hidden && get("detail").hidden) steps.push("closed");
           get("theme").click();
@@ -153,7 +163,7 @@ class PageTests(unittest.TestCase):
         """
         dom = self._open(model.dump(graph) + script, "?lang=en&tab=graph")
         self.assertEqual(dom.err_text(), "")
-        self.assertEqual(dom.first("body").get("data-panels"), "info,detail,info,closed:1 / 4")
+        self.assertEqual(dom.first("body").get("data-panels"), "info,detail,info,info,closed:1 / 4")
 
     def test_page_brand_mark_and_tab_title(self):
         dom = self._open_graph(make_graph(), "?lang=en")
@@ -281,6 +291,7 @@ class PageTests(unittest.TestCase):
         dom = self._open_graph(g, "?lang=en")
         self.assertEqual(dom.err_text(), "")
         self.assertNotIn("data-live", dom.first("g", **{"class": "cfl"}))
+        self.assertIsNone(dom.first("tspan", **{"class": "cfmark"}))
         self.assertNotIn("should not run without an agreement", dom.text)
         g["items"][1]["status"] = "done"  # both done
         self.assertNotIn("should not run without an agreement", self._open_graph(g, "?lang=en").text)

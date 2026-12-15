@@ -247,6 +247,7 @@
 
   // The graph and list keep their viewport when a panel opens.
   const info = $("info");
+  let focusedConflict = null;
   function liveConflict(c) {
     return byId[c.a] && byId[c.b] && byId[c.a].state !== "done" && byId[c.b].state !== "done";
   }
@@ -271,16 +272,25 @@
     $("conflicts").hidden = !conflicts.length;
     $("conflicts").textContent = "⚠ " + tr.conflicts + " " + conflicts.length;
     $("hints").querySelectorAll("li").forEach(function (li) {
-      li.classList.toggle("warning", li.textContent.includes("⚠"));
+      li.classList.toggle("warning", !!li.querySelector(".warn"));
     });
+    if (!info.hidden) focusConflict(conflicts, focusedConflict);
+  }
+  function focusConflict(pairs, conflict) {
+    const index = conflict === true ? 0 : pairs.findIndex(function (c) {
+      return conflict && c.a === conflict.a && c.b === conflict.b;
+    });
+    focusedConflict = pairs[index] || null;
+    const rows = $("hints").querySelectorAll(".warning");
+    rows.forEach(function (row, i) { row.classList.toggle("current", i === index); });
+    return rows[index];
   }
   function showInfo(conflict) {
     if (!G) return;
     closePanels();
     info.hidden = false;
-    const at = conflict && $("hints").querySelector(".warning");
-    const pair = conflict && (G.conflicts || []).find(liveConflict);
-    if (pair) highlight(pair.a);
+    const at = focusConflict((G.conflicts || []).filter(liveConflict), conflict);
+    highlight(null);
     info.scrollTop = at ? at.offsetTop - 48 : 0;
     $("dismiss").focus({ preventScroll: true });
   }
@@ -337,7 +347,7 @@
       else if (document.body.classList.contains("focus")) toggleFull();
       return;
     }
-    if (e.ctrlKey || e.altKey || e.metaKey || e.target instanceof Element && e.target.closest("textarea, input, select, [contenteditable]")) return;
+    if (!(e.target instanceof Element) || e.ctrlKey || e.altKey || e.metaKey || e.target.closest("textarea, input, select, [contenteditable]")) return;
     if (e.code === "KeyF" && !e.repeat) toggleFull();
     if (view.tab !== "graph") return;
     if (e.key === "0") fit();
@@ -345,7 +355,7 @@
     if ((e.key === "Enter" || e.key === " ") && e.target.matches(".node, .cfl")) {
       e.preventDefault();
       if (e.target.matches(".node")) select(e.target.dataset.id);
-      else select(e.target.dataset.a);
+      else showInfo(e.target.dataset);
     }
   });
 
@@ -417,7 +427,7 @@
     if (has("review")) return "review";
     return "todo";
   }
-  function conflictsOf(id) { return (G.conflicts || []).filter(function (c) { return c.a === id || c.b === id; }); }
+  function conflictsOf(id) { return (G.conflicts || []).filter(function (c) { return (c.a === id || c.b === id) && liveConflict(c); }); }
   function stageName(n) { return n == null ? STAGES[LAST] : STAGES[n]; }
   function stateLabel(it) { return it.answered ? tr.answered : tr.state[it.state]; }
   // A place of an item ({status, stage}) in words: "done, stage review".
@@ -1276,7 +1286,8 @@
     const k = Math.min(bw / natural.w, Math.max(1, bh - 56) / natural.h, 1.65);
     vb = { w: bw / k, h: bh / k, x: 0, y: 0 };
     vb.x = (natural.w - vb.w) / 2;
-    vb.y = (natural.h - vb.h + 56 / k) / 2;
+    // Leave space below a short graph for the mobile card, even while the card is closed.
+    vb.y = (natural.h - vb.h + 56 / k) * (bw <= 740 ? 0.15 : 0.5);
     applyVB();
   }
   function zoomAt(mx, my, f) {
@@ -1337,14 +1348,18 @@
   }
   // The links of one item stay bright and its conflict lines show; everything else is dimmed.
   function highlight(id) {
+    const pair = !info.hidden && focusedConflict;
+    if (pair) id = pair.a;
     const it = id && own(byId, id) ? byId[id] : null, near = dict();
-    if (it) {
+    if (pair) {
+      near[pair.a] = near[pair.b] = true;
+    } else if (it) {
       near[id] = true;
       (it.deps || []).forEach(function (d) { near[d.id] = true; });
       (dependents[id] || []).forEach(function (r) { near[r.id] = true; });
       conflictsOf(id).forEach(function (c) { near[c.a] = true; near[c.b] = true; });
     }
-    const mine = function (e) { return !!it && (e.dataset.a === id || e.dataset.b === id); };
+    const mine = function (e) { return !pair && !!it && (e.dataset.a === id || e.dataset.b === id); };
     box.querySelectorAll(".node").forEach(function (n) {
       n.classList.toggle("sel", n.dataset.id === view.sel);
       n.classList.toggle("dim", !!it && !near[n.dataset.id]);
@@ -1352,8 +1367,9 @@
     box.querySelectorAll(".edge").forEach(function (e) { e.classList.toggle("dim", !!it && !mine(e)); e.classList.toggle("hl", mine(e)); });
     const alarm = new Set();
     box.querySelectorAll(".cfl").forEach(function (g) {
-      g.classList.toggle("on", mine(g));
-      if (mine(g) && g.hasAttribute("data-live")) { alarm.add(g.dataset.a); alarm.add(g.dataset.b); }
+      const selected = pair ? g.dataset.a === pair.a && g.dataset.b === pair.b : mine(g);
+      g.classList.toggle("on", selected);
+      if (selected && g.hasAttribute("data-live")) { alarm.add(g.dataset.a); alarm.add(g.dataset.b); }
     });
     box.querySelectorAll(".node").forEach(function (n) { n.classList.toggle("alarm", alarm.has(n.dataset.id)); });
   }
@@ -1365,8 +1381,13 @@
   box.addEventListener("mouseleave", function () { highlight(view.sel); });
   document.addEventListener("click", function (e) {
     if (dragged) { dragged = false; return; }
-    const warning = e.target.closest(".cfl"); if (warning) { select(warning.dataset.a); return; }
-    const n = e.target.closest(".node"); if (n) { select(n.dataset.id); return; }
+    const warning = e.target.closest(".cfl"); if (warning) { showInfo(warning.dataset); return; }
+    const n = e.target.closest(".node");
+    if (n) {
+      if (e.target.closest(".cfmark")) showInfo(conflictsOf(n.dataset.id)[0]);
+      else select(n.dataset.id);
+      return;
+    }
     const c = e.target.closest("[data-go]");
     if (c) { e.preventDefault(); if (!c.classList.contains("row")) setTab("graph"); select(c.dataset.go); return; }
     if (e.target.closest("#graph")) closePanels();

@@ -144,7 +144,7 @@ main.home { max-width: 64rem; margin: 0 auto; padding: 2rem clamp(1rem, 4vw, 3re
 .graphs a::after { position: absolute; inset: 0; content: ""; }
 .home .hint { color: var(--muted); font-size: .85rem; opacity: 1; overflow-wrap: anywhere; }
 .home .progress { max-width: none; height: 6px; background: var(--line); border-radius: 3px; margin: .7rem 0; }
-.home .fill { background: var(--done); }
+.home .fill { display: block; height: 100%; background: var(--done); border-radius: inherit; }
 .home .needs { color: var(--amber); font-weight: 600; }
 
 a { color: var(--accent); }
