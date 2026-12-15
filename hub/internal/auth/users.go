@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -48,6 +49,7 @@ type identity struct {
 	Login           string // wanted login, before it is made unique
 	Name            string
 	Role            Role
+	Facts           *facts // stored in users.facts; nil for the emergency admin
 }
 
 // users stores people and web sessions.
@@ -75,17 +77,17 @@ func (u *users) upsert(ctx context.Context, id identity) (user User, err error) 
 					return err
 				}
 			}
-			_, err = tx.ExecContext(ctx, "UPDATE users SET name = ?, role = ?, last_seen_at = ? WHERE id = ?",
-				nullable(id.Name), string(id.Role), now, user.ID)
+			_, err = tx.ExecContext(ctx, "UPDATE users SET name = ?, role = ?, facts = ?, last_seen_at = ? WHERE id = ?",
+				nullable(id.Name), string(id.Role), factsJSON(id.Facts), now, user.ID)
 			return err
 		case errors.Is(err, sql.ErrNoRows):
 			user.ID = "u_" + randomID(10)
 			if user.Login, err = freeLogin(ctx, tx, id.Login); err != nil {
 				return err
 			}
-			_, err = tx.ExecContext(ctx, `INSERT INTO users (id, issuer, subject, login, name, role, created_at, last_seen_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, user.ID, id.Issuer, id.Subject, user.Login, nullable(id.Name),
-				string(id.Role), now, now)
+			_, err = tx.ExecContext(ctx, `INSERT INTO users (id, issuer, subject, login, name, role, facts, created_at, last_seen_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, user.ID, id.Issuer, id.Subject, user.Login, nullable(id.Name),
+				string(id.Role), factsJSON(id.Facts), now, now)
 			return err
 		default:
 			return err
@@ -99,6 +101,130 @@ func (u *users) upsert(ctx context.Context, id identity) (user User, err error) 
 	}
 	user.Name, user.Role = id.Name, id.Role
 	return user, nil
+}
+
+func factsJSON(f *facts) any {
+	if f == nil {
+		return nil
+	}
+	b, err := json.Marshal(f)
+	if err != nil {
+		return nil // a struct of strings always encodes
+	}
+	return string(b)
+}
+
+// ended is what endSignIns removed.
+type ended struct {
+	Sessions, Tokens int64
+}
+
+func (e ended) any() bool { return e.Sessions > 0 || e.Tokens > 0 }
+
+// endSignIns ends every sign-in of a person: web sessions, fm's sign-ins (refresh tokens and,
+// with them, their access tokens) and device codes they approved that fm has not collected.
+func endSignIns(ctx context.Context, q store.Queryer, userID string) (ended, error) {
+	var e ended
+	res, err := q.ExecContext(ctx, "DELETE FROM web_sessions WHERE user_id = ?", userID)
+	if err != nil {
+		return ended{}, err
+	}
+	if e.Sessions, err = res.RowsAffected(); err != nil {
+		return ended{}, err
+	}
+	if res, err = q.ExecContext(ctx, "DELETE FROM refresh_tokens WHERE user_id = ?", userID); err != nil {
+		return ended{}, err
+	}
+	if e.Tokens, err = res.RowsAffected(); err != nil {
+		return ended{}, err
+	}
+	_, err = q.ExecContext(ctx, "DELETE FROM device_codes WHERE user_id = ?", userID)
+	return e, err
+}
+
+// refuse ends the sign-ins of a person the allowlist keeps out, if the hub knows them. It
+// adds nobody: a person refused at their first sign-in leaves no row behind.
+func (u *users) refuse(ctx context.Context, issuer, subject string) (user User, e ended, err error) {
+	err = store.InTx(ctx, u.db, func(tx *sql.Tx) error {
+		var name sql.NullString
+		err := tx.QueryRowContext(ctx, "SELECT id, login, name, role FROM users WHERE issuer = ? AND subject = ?",
+			issuer, subject).Scan(&user.ID, &user.Login, &name, &user.Role)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		user.Name = name.String
+		e, err = endSignIns(ctx, tx, user.ID)
+		return err
+	})
+	if err != nil {
+		return User{}, ended{}, err
+	}
+	return user, e, nil
+}
+
+// keepOut ends, at start, the sign-ins of everyone the allowlist keeps out, deciding from the
+// facts of their last sign-in. A person without stored facts (last signed in before the hub
+// stored them) is kept out too: they sign in again, and then the hub knows. The emergency
+// admin is not affected. It returns the people whose sign-ins it ended, after the commit.
+func (u *users) keepOut(ctx context.Context, a access) ([]store.AuditRecord, error) {
+	var records []store.AuditRecord
+	err := store.InTx(ctx, u.db, func(tx *sql.Tx) error {
+		records = nil
+		rows, err := tx.QueryContext(ctx, "SELECT id, login, facts FROM users WHERE issuer <> ? ORDER BY id", issuerLocal)
+		if err != nil {
+			return err
+		}
+		type person struct {
+			id, login string
+			facts     sql.NullString
+		}
+		var out []person
+		for rows.Next() {
+			var p person
+			if err := rows.Scan(&p.id, &p.login, &p.facts); err != nil {
+				rows.Close()
+				return err
+			}
+			out = append(out, p)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, p := range out {
+			var f facts
+			reason := "not_listed"
+			if !p.facts.Valid || json.Unmarshal([]byte(p.facts.String), &f) != nil {
+				reason = "unknown"
+			} else if a.allowed(f) {
+				continue
+			}
+			e, err := endSignIns(ctx, tx, p.id)
+			if err != nil {
+				return err
+			}
+			if !e.any() {
+				continue
+			}
+			r := store.AuditRecord{Event: "access_removed", Attrs: []any{"user", p.id, "login", p.login,
+				"reason", reason, "sessions", e.Sessions, "tokens", e.Tokens}}
+			if err := u.audit.Add(ctx, tx, r); err != nil {
+				return err
+			}
+			records = append(records, r)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range records {
+		u.audit.Emit(r)
+	}
+	return records, nil
 }
 
 // freeLogin returns want, or want2, want3... whichever is not taken. The transaction holds

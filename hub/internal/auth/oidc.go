@@ -214,13 +214,18 @@ type claims struct {
 	Groups        []string
 }
 
-// adminNames are the names FLAGMAN_HUB_ADMINS is compared with. An e-mail counts only when
+// facts decide the person's role and whether they may sign in. An e-mail counts only when
 // the provider verified it: many let people type any address into their profile.
-func (c claims) adminNames() []string {
-	if c.EmailVerified {
-		return []string{c.Username, c.Email}
+func (c claims) facts() facts {
+	f := facts{Groups: c.Groups}
+	if c.Username != "" {
+		f.Names = append(f.Names, c.Username)
 	}
-	return []string{c.Username}
+	if c.EmailVerified && c.Email != "" {
+		f.Email = c.Email
+		f.Names = append(f.Names, c.Email)
+	}
+	return f
 }
 
 // exchange trades the code for tokens and returns the checked claims of the ID token.
