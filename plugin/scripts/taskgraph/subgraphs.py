@@ -142,7 +142,7 @@ def check_hub(folder: Path, sub: dict, user_agent: str) -> str | None:
         sess.request("GET", "/api/v1/graphs/%s" % gid)
     except hubclient.HubError as exc:
         if exc.status == 404:
-            raise GraphError("the hub has no graph %s (or it is not shared with you); "
+            raise GraphError("the hub has no graph %s; "
                              "check the id or link" % gid) from None
         return "could not check graph %s on the hub (%s); linked anyway" \
             % (gid, hubclient.clean(str(exc)))

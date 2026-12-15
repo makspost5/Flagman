@@ -848,7 +848,7 @@ class SubTargetCheckTests(SyncTestCase):
         before = (self.folder / store.FILE).read_bytes()
         code, _, err = self.fm("sub", "3", "abc123")
         self.assertEqual(code, 1)
-        self.assertIn("the hub has no graph abc123", err)
+        self.assertIn("the hub has no graph abc123; check the id or link", err)
         self.assertEqual((self.folder / store.FILE).read_bytes(), before)
 
     def test_a_hub_that_cannot_answer_only_warns(self):
