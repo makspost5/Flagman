@@ -22,7 +22,9 @@ All notable changes to Flagman are listed here. The format follows
   `item_changes`), and the card shows it.
 - The standalone page and the hub now show progress and active conflicts
   above a full-width graph with color-coded items. Cards open over the graph. Both pages have a
-  full-screen view and a theme switch. The hub graph list shows progress bars.
+  full-screen view and a theme switch. The hub graph list shows progress bars and supports
+  search by key, title or owner. The account menu saves language and theme per user in the
+  browser and links to device sign-in and active sessions.
 - Graph list on the hub (#101): `GET /api/v1/graphs` lists the graphs a signed-in person can
   open, each with its title, owner, progress (items done of all) and the items waiting on a
   person. The hub's main page shows them as "My graphs" and "All graphs on the hub"; until now

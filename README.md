@@ -252,7 +252,7 @@ next `fm` change also replaces that `taskgraph.html` with the new page; reload t
 pick it up.
 
 The progress bar shows how many items are done and how many remain. Select the graph title
-or the bar to see the breakdown by status, sessions, notifications and **Recent changes**
+or the bar to see the breakdown by status, sessions and **Recent changes**
 (the last 15, newest first). Select a conflict to see which items overlap and why.
 Cards open over the graph and keep your zoom and position. Press **Esc** to close a card.
 Use the arrow buttons to switch direction. Press **F** for full screen, **+** or **−** to
@@ -260,6 +260,9 @@ zoom, and **0** or **Fit** to see the whole graph.
 
 Query parameters:
 `?lang=ru|en`, `?dir=lr|tb`, `?tab=graph|list`, `?poll=MS` (refresh interval, at least 200).
+
+Open **User settings** in the toolbar to switch between Russian and English or manage
+notifications. The standalone page remembers these choices in your browser.
 
 While items wait on you, the tab title starts with their count, `(2) Task map SHOP-1 · Flagman`,
 and the favicon gets a red badge. The **Notifications** button (off by default, remembered in the

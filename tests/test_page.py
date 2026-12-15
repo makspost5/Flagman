@@ -123,6 +123,21 @@ class PageTests(unittest.TestCase):
         self.assertEqual(dom.first("body").get("data-rev"), "7")
         self.assertIn("updated 2026-01-02 03:04", dom.text)
 
+    def test_page_language_belongs_to_preferences(self):
+        script = """
+        window.addEventListener("load", () => {
+          const prefs = document.getElementById("preferences");
+          document.getElementById("settings").click();
+          if (!prefs.open || document.querySelector("#info [data-lang]")) return;
+          prefs.querySelector('[data-lang="ru"]').click();
+          document.getElementById("closePrefs").click();
+          document.body.dataset.language = document.documentElement.lang + ":" +
+              localStorage.getItem("fm-lang") + ":" + String(prefs.open);
+        });
+        """
+        dom = self._open(model.dump(make_graph()) + script, "?lang=en")
+        self.assertEqual(dom.first("body").get("data-language"), "ru:ru:false")
+
     def test_graph_panels_leave_zoom_and_layout_unchanged(self):
         graph = make_graph()
         graph["conflicts"] = [

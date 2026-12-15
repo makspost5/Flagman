@@ -232,10 +232,13 @@ func TestGraphPageInBrowser(t *testing.T) {
 		mu.Unlock()
 		if r.URL.Path == "/drive.js" {
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-			io.WriteString(w, driveJS)
+			io.WriteString(w, profileJS)
+			if driving {
+				io.WriteString(w, driveJS)
+			}
 			return
 		}
-		if driving && strings.HasPrefix(r.URL.Path, "/g/") {
+		if strings.HasPrefix(r.URL.Path, "/g/") {
 			// the page as the hub serves it, with its headers (the CSP too), plus drive.js:
 			// a script of the same origin, which the CSP allows
 			code, page, hdr, err := sendRaw("maria", "GET", r.URL.Path)
@@ -336,6 +339,7 @@ func TestGraphPageInBrowser(t *testing.T) {
 	}
 	for _, want := range []string{
 		`data-rev="1"`,
+		`data-language="profile"`,
 		`id="completed">0 / 4`, `id="remaining">Remaining 4`, `id="percentage">0%`,
 		`class="diagram"`, `id="infoBar"`,
 		"Answered, waiting for the agent",
@@ -463,6 +467,26 @@ func TestGraphPageInBrowser(t *testing.T) {
 		t.Logf("page:\n%s\nbrowser:\n%s", html, stderr)
 	}
 }
+
+// Use the account menu so the test is independent of the browser's locale.
+var profileJS = `(function () {
+  "use strict";
+  function choose() {
+    var button = document.getElementById("profile");
+    if (button.hidden) { setTimeout(choose, 50); return; }
+    button.click();
+    var dialog = document.getElementById("preferences");
+    dialog.querySelector('[lang="ru"]').click();
+    var switched = dialog.open && document.documentElement.lang === "ru";
+    dialog.querySelector('[lang="en"]').click();
+    if (switched && document.documentElement.lang === "en" && !document.querySelector("#info [data-lang]")) {
+      document.body.dataset.language = "profile";
+    }
+    dialog.close();
+  }
+  choose();
+})();
+`
 
 // driveJS acts as the person in the card of the item on screen, once the page shows rev 3:
 // picks done, writes a note with markup in it, and presses Move. It is served by the test's

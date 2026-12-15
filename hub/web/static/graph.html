@@ -7,6 +7,8 @@
 <title>Flagman hub</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/graph.css">
+<link rel="stylesheet" href="/profile.css">
+<script src="/profile.js" defer></script>
 <script src="/graph.js" defer></script>
 </head>
 <body>
@@ -24,6 +26,7 @@
       <button id="attention" hidden></button>
       <button id="theme" data-tt="theme"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 14A9 9 0 0 1 10 4 9 9 0 1 0 20 14Z"/></svg></button>
       <button id="full" data-tt="full"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6"/></svg></button>
+      <button type="button" id="profile" aria-haspopup="dialog" hidden></button>
     </div>
   </header>
   <p class="banner" id="stale" hidden></p>
@@ -58,7 +61,6 @@
     <aside class="detail" id="detail" hidden></aside>
     <aside id="info" class="panel" hidden>
       <button class="close" id="dismiss" data-tt="close">×</button>
-      <div class="tools group"><button data-lang="ru">RU</button><button data-lang="en">EN</button></div>
       <h3 id="infoTitle"></h3>
       <div class="sub" id="sub"></div>
       <div id="totals"></div>
@@ -67,7 +69,6 @@
       <ul class="hints" id="hints"></ul>
       <details id="sessionsBox"><summary data-t="sessions"></summary><div class="sessions" id="sessions"></div></details>
       <details id="changes" hidden><summary data-t="changes"></summary><ol class="changes" id="changeList"></ol></details>
-      <div class="who" id="who"></div>
     </aside>
   </div>
 </div>

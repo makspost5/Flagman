@@ -183,6 +183,14 @@ details.item[open] summary { border-bottom: 1px solid var(--line); }
 details.item .body { padding: 6px 0 10px; }
 .why { color: var(--muted); font-size: 12px; }
 #notify.on { color: var(--doing); background: var(--soft); }
+#preferences { padding: 20px; width: min(360px, calc(100vw - 28px)); background: var(--bg); color: var(--text);
+  border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); }
+#preferences::backdrop { background: #090b1866; }
+#preferences .close { float: right; font-size: 19px; line-height: 1; }
+#preferences h2 { font-size: 17px; margin: 0 0 18px; }
+#preferences p { color: var(--muted); margin: 0 0 6px; }
+#preferences .group button { flex: 1; }
+#notify { margin-top: 12px; }
 </style>
 </head>
 <body>
@@ -203,6 +211,7 @@ details.item .body { padding: 6px 0 10px; }
     </div>
     <div class="tools">
         <button id="attention" hidden></button>
+      <button id="settings" data-tt="settings" aria-haspopup="dialog"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="9" r="3"/><path d="M6 19a6 6 0 0 1 12 0"/></svg></button>
       <button id="theme" data-tt="theme"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 14A9 9 0 0 1 10 4 9 9 0 1 0 20 14Z"/></svg></button>
       <button id="full" data-tt="full"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6"/></svg></button>
     </div>
@@ -237,8 +246,6 @@ details.item .body { padding: 6px 0 10px; }
     <aside class="detail" id="detail" hidden></aside>
     <aside id="info" class="panel" hidden>
       <button class="close" id="dismiss" data-tt="close">×</button>
-      <div class="tools group"><button data-lang="ru">RU</button><button data-lang="en">EN</button></div>
-      <button id="notify" data-t="notify" hidden></button>
       <h3 id="infoTitle"></h3>
       <div class="sub" id="sub"></div>
       <div id="totals"></div>
@@ -251,6 +258,13 @@ details.item .body { padding: 6px 0 10px; }
     </aside>
   </div>
 </div>
+<dialog id="preferences" aria-labelledby="prefTitle">
+  <button class="close" id="closePrefs" data-tt="close">×</button>
+  <h2 id="prefTitle" data-t="settings"></h2>
+  <p data-t="language"></p>
+  <div class="tools group"><button data-lang="ru">Русский</button><button data-lang="en">English</button></div>
+  <button id="notify" data-t="notify" hidden></button>
+</dialog>
 <script src="taskgraph.js"></script>
 <script>
 (function () {
@@ -258,6 +272,7 @@ details.item .body { padding: 6px 0 10px; }
   // Every UI string of the page. Stage names, titles and notes are task data and are never translated.
   const I18N = {
     ru: {
+      settings: "Настройки пользователя", language: "Язык интерфейса",
       overview: "Сводка графа", theme: "Сменить тему", full: "Во весь экран (F)", left: "Осталось",
       stagesDone: "Пройдено стадий", needsYou: "Ждут вас", close: "Закрыть",
       title: "Карта",
@@ -306,6 +321,7 @@ details.item .body { padding: 6px 0 10px; }
       notifyTitle: function (key) { return "Ждёт тебя · " + (key ? key + " · " : "") + "Flagman"; }
     },
     en: {
+      settings: "User settings", language: "Language",
       overview: "Graph overview", theme: "Switch theme", full: "Full screen (F)", left: "Remaining",
       stagesDone: "Stages reached", needsYou: "Waiting", close: "Close",
       title: "Task map",
@@ -386,6 +402,8 @@ details.item .body { padding: 6px 0 10px; }
   let depth = {}, cols = [];
 
   // The graph and list keep their viewport when a panel opens.
+  $("settings").addEventListener("click", function () { $("preferences").showModal(); });
+  $("closePrefs").addEventListener("click", function () { $("preferences").close(); });
   const info = $("info");
   let focusedConflict = null;
   function liveConflict(c) {
@@ -482,6 +500,7 @@ details.item .body { padding: 6px 0 10px; }
   $("restore").addEventListener("click", toggleFull);
   document.addEventListener("fullscreenchange", function () { focusMode(!!document.fullscreenElement); });
   document.addEventListener("keydown", function (e) {
+    if ($("preferences").open) return;
     if (e.key === "Escape") {
       if (!info.hidden || !$("detail").hidden) closePanels();
       else if (document.body.classList.contains("focus")) toggleFull();
@@ -532,7 +551,7 @@ details.item .body { padding: 6px 0 10px; }
       e.title = tr[e.dataset.tt];
       if (e.id !== "title" && e.id !== "summary") e.setAttribute("aria-label", e.title);
     });
-    document.querySelectorAll("[data-lang]").forEach(function (b) { b.classList.toggle("on", b.dataset.lang === lang); });
+    document.querySelectorAll("[data-lang]").forEach(function (b) { b.classList.toggle("on", b.dataset.lang === lang); b.setAttribute("aria-pressed", b.dataset.lang === lang); });
     document.title = tr.title + (G && G.task && G.task.key ? " " + G.task.key : "") + " · Flagman";
     paintNotify();
   }

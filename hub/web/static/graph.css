@@ -104,6 +104,7 @@ body.focus .top, body.focus .ghelp { display: none; }
 }
 @media (max-width: 520px) {
   .top h1 { flex-basis: calc(100% - 34px); }
+  .top > .tools { flex-wrap: wrap; flex: 1; }
   .top button, .tools button { padding-inline: 5px; }
   .overview, .summary { gap: 5px; }
   #conflicts { padding-inline: 4px; }
@@ -186,9 +187,6 @@ svg .cflabel { paint-order: stroke; stroke: var(--canvas); stroke-width: 4; }
 .entry.hidden .text { color: var(--muted); font-style: italic; }
 
 .homeLink { color: var(--text); font-size: 19px; text-decoration: none; padding: 0 6px; }
-.who { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 8px; color: var(--muted); font-size: 13px; }
-.who form { display: inline; }
-.who a { display: block; }
 .sessions { grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
 .sessions > :nth-child(3n) { grid-column: 1 / -1; }
 .row .state { font-weight: 600; }

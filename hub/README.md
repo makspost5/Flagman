@@ -102,6 +102,11 @@ path instead of `NAME`. Setting both is an error.
 | `/api/v1/graphs/{id}/export` | The graph, its snapshot, its whole journal and the history of its items in one JSON document. Each export is in the [audit](#audit). |
 | `/api/v1/graphs/{id}/stream` | Live updates of the graph for open pages (server-sent events), see [protocol](../docs/hub/protocol.md#live-updates-sse). At most 20 open streams per person. |
 
+**User settings.** Select your initial in the upper right to change the interface language
+and theme, manage fm sign-ins or connect a device. Language and theme are saved per account
+in the current browser. The hub uses the browser language and system theme until you choose.
+On the home page, switch between your graphs and all graphs or search by title, key or owner.
+
 **The live stream behind a proxy.** A stream is a response that stays open; the hub sends a
 `: ping` every 20 seconds and `X-Accel-Buffering: no`, so nginx passes events on at once.
 Keep the proxy's read timeout above 20 seconds (nginx `proxy_read_timeout`, 60 seconds by

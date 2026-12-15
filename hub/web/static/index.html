@@ -7,19 +7,31 @@
 <title>Flagman hub</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/hub.css">
+<link rel="stylesheet" href="/profile.css">
+<script src="/profile.js" defer></script>
 <script src="/index.js" defer></script>
 </head>
 <body>
 <main class="home">
-  <h1><img src="/favicon.svg" alt="">Flagman hub</h1>
-  <p id="who" class="hint"></p>
+  <header class="mast">
+    <strong><img src="/favicon.svg" alt="">Flagman</strong>
+    <button id="profile" type="button" aria-haspopup="dialog" hidden></button>
+  </header>
   <div id="guest">
-    <p>The hub is running. Sign in to see the task graphs on it.</p>
-    <p><a class="button" href="/signin">Sign in</a></p>
+    <h1 data-ru="Графы команды">Team graphs</h1>
+    <p data-ru="Войдите, чтобы открыть графы вашей команды.">Sign in to see the task graphs on this hub.</p>
+    <p><a class="button" href="/signin" data-ru="Войти">Sign in</a></p>
+  </div>
+  <div id="workspace" hidden>
+    <h1 id="pageTitle"></h1>
+    <div class="filters">
+      <div><button id="mineTab"></button><button id="allTab"></button></div>
+      <input id="search" type="search">
+    </div>
   </div>
   <p class="error" id="err" hidden></p>
-  <section id="mine" hidden><h2></h2><ul class="graphs"></ul></section>
-  <section id="all" hidden><h2></h2><ul class="graphs"></ul></section>
+  <section id="mine" hidden><ul class="graphs"></ul></section>
+  <section id="all" hidden><ul class="graphs"></ul></section>
 </main>
 </body>
 </html>

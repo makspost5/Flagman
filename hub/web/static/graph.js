@@ -35,7 +35,6 @@
       loading: "Загрузка…",
       failed: function (m) { return "Не удалось загрузить граф: " + m; },
       owner: "владелец",
-      signOut: "Выйти",
       sessions: "Сессии", changes: "Последние изменения",
       allGraphs: "Все графы", tabGraph: "Граф", tabList: "Список",
       dirLr: "→ Слева направо", dirLrTip: "Зависимости слева направо",
@@ -102,7 +101,6 @@
       loading: "Loading…",
       failed: function (m) { return "Could not load the graph: " + m; },
       owner: "owner",
-      signOut: "Sign out",
       sessions: "Sessions", changes: "Recent changes",
       allGraphs: "All graphs", tabGraph: "Graph", tabList: "List",
       dirLr: "→ Left to right", dirLrTip: "Dependencies left to right",
@@ -230,7 +228,7 @@
   const api = function (rest) { return "/api/v1/graphs/" + graphId + (rest || ""); };
   let hash = ""; try { hash = decodeURIComponent(location.hash.slice(1)); } catch (e) { }
   const view = {
-    lang: oneOf(store.get("fm-lang"), ["ru", "en"]),
+    lang: document.documentElement.lang,
     dir: oneOf(store.get("fm-dir"), ["lr", "tb"]) || (innerWidth < 680 ? "tb" : "lr"),
     tab: oneOf(store.get("fm-tab"), ["graph", "list"]) || "graph",
     sel: hash || null,
@@ -238,7 +236,7 @@
     moved: false // the user panned or zoomed: a redraw keeps the viewBox
   };
   let tr = I18N.en;
-  let me = null, meta = null, snap = null, gone = false;
+  let meta = null, snap = null, gone = false;
   const entries = new Map(); // seq -> entry, hide records included
   let maxSeq = 0;
   let G = null, STAGES = [], LAST = -1, byId = dict(), sessById = dict(), groupIdx = dict(), dependents = dict(), counts = dict();
@@ -310,18 +308,6 @@
     const i = waiting.findIndex(function (it) { return it.id === view.sel; });
     if (waiting.length) select(waiting[(i + 1) % waiting.length].id);
   });
-  const systemTheme = matchMedia("(prefers-color-scheme: dark)");
-  function applyTheme() {
-    const theme = oneOf(store.get("fm-theme"), ["dark", "light"]);
-    document.documentElement.dataset.theme = theme || (systemTheme.matches ? "dark" : "light");
-  }
-  applyTheme();
-  systemTheme.addEventListener("change", applyTheme);
-  $("theme").addEventListener("click", function () {
-    const root = document.documentElement;
-    root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
-    store.set("fm-theme", root.dataset.theme);
-  });
   function focusMode(on) {
     document.body.classList.toggle("focus", on);
     $("restore").hidden = !on;
@@ -342,6 +328,7 @@
   $("restore").addEventListener("click", toggleFull);
   document.addEventListener("fullscreenchange", function () { focusMode(!!document.fullscreenElement); });
   document.addEventListener("keydown", function (e) {
+    if (document.querySelector("dialog[open]")) return;
     if (e.key === "Escape") {
       if (!info.hidden || !$("detail").hidden) closePanels();
       else if (document.body.classList.contains("focus")) toggleFull();
@@ -380,8 +367,7 @@
   }
 
   function langOf() {
-    const l = view.lang || (G && G.lang);
-    return l === "ru" || l === "en" ? l : "en";
+    return view.lang === "ru" ? "ru" : "en";
   }
   function applyStatic() {
     const lang = langOf();
@@ -392,7 +378,6 @@
       e.title = tr[e.dataset.tt];
       if (e.id !== "title" && e.id !== "summary") e.setAttribute("aria-label", e.title);
     });
-    document.querySelectorAll("[data-lang]").forEach(function (b) { b.classList.toggle("on", b.dataset.lang === lang); });
   }
   function setTitle() {
     const T = (G && G.task) || {};
@@ -557,16 +542,6 @@
     const stale = $("stale");
     stale.hidden = synced == null || synced < STALE_MIN;
     if (!stale.hidden) stale.textContent = tr.stale(tr.span(synced));
-    const who = $("who"); who.replaceChildren();
-    if (me) {
-      const home = h("a", null, tr.allGraphs);
-      home.href = "/";
-      add(who, home);
-      add(who, person(me));
-      // a plain form: the browser sends Origin with it, as the hub requires
-      const f = h("form", { method: "post", action: "/auth/signout" }, h("button", { type: "submit" }, tr.signOut));
-      add(who, f);
-    }
     setTitle();
   }
 
@@ -1413,14 +1388,20 @@
     if (G) { renderGraph(d); highlight(view.sel); }
   }
   document.querySelectorAll(".tabs button[data-dir]").forEach(function (b) { b.addEventListener("click", function () { setDir(b.dataset.dir); }); });
-  document.querySelectorAll("[data-lang]").forEach(function (b) {
-    b.addEventListener("click", function () {
-      view.lang = b.dataset.lang;
-      store.set("fm-lang", view.lang);
-      if (!writerBusy) writeKey = null; // the writing box has words in it too; its text is kept as a draft
-      if (G) render(); else { applyStatic(); paintHeader(); }
+  function changeLanguage(lang) {
+    if (view.lang === lang) return;
+    view.lang = lang;
+    if (!writerBusy) writeKey = null;
+    // Keep unsent status and stage choices when the translated controls are rebuilt.
+    const choices = Array.from(cardMove.querySelectorAll("select"), function (el) { return el.value; });
+    if (G) render(); else { applyStatic(); paintHeader(); }
+    cardMove.querySelectorAll("select").forEach(function (el, i) {
+      if (i < choices.length) {
+        el.value = choices[i];
+        el.dispatchEvent(new Event("change"));
+      }
     });
-  });
+  }
 
   // ---- data ----
 
@@ -1574,7 +1555,7 @@
   if (!graphId) { showError(tr.gone); return; }
   call("GET", "/api/v1/me").then(function (r) {
     if (r.status === 401) { signIn(); return; }
-    if (r.status === 200) { me = r.data; paintHeader(); }
+    if (r.status === 200) window.setupProfile(r.data, changeLanguage);
     try { sessionStorage.removeItem("fm-signin"); } catch (e) { }
     pullSnapshot();
     connect();
