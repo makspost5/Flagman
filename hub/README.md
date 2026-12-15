@@ -88,6 +88,8 @@ path instead of `NAME`. Setting both is an error.
 | `FLAGMAN_HUB_REVERSE_PROXIES` | empty | Addresses or CIDR ranges of other reverse proxies in front of the hub (nginx, Traefik), comma-separated. The hub takes the client's address from the `X-Forwarded-For` they append, for limits, `/device` and the audit; it never takes people from their headers. List only the proxies' own addresses, and each must append the address it got the request from (nginx `$proxy_add_x_forwarded_for`); otherwise clients can make up their address. |
 | `FLAGMAN_HUB_ADMINS` | empty | IdP user names or e-mails, comma-separated, that get the `admin` role. |
 | `FLAGMAN_HUB_ADMIN_GROUPS` | empty | Groups, comma-separated, whose members get the `admin` role. |
+| `FLAGMAN_HUB_ALLOWED_EMAILS` | empty | E-mails, comma-separated (or one per line in a `_FILE`), of the people who may sign in. With this or the next setting set, nobody else gets in: [Sign-in](#sign-in), "Who may sign in". |
+| `FLAGMAN_HUB_ALLOWED_DOMAINS` | empty | E-mail domains, comma-separated, such as `example.com`, whose people may sign in. Matches the part after `@` exactly: `example.com` does not let in `dev.example.com`. |
 | `FLAGMAN_HUB_EMERGENCY_PASSWORD` | empty | Password of the emergency admin, at least 16 characters. Empty: the emergency admin is off. Prefer `FLAGMAN_HUB_EMERGENCY_PASSWORD_FILE`. |
 
 ## Endpoints
@@ -167,6 +169,38 @@ The hub warns in its log while the emergency admin is on. Unset the setting once
 Every start of the hub ends the emergency admin's sessions, so after unsetting or changing the
 password nobody stays signed in with the old one.
 
+**Who may sign in.** Without a list, everyone the identity provider signs in gets in: with a
+company's IdP, only staff have accounts. With `FLAGMAN_HUB_ALLOWED_EMAILS` or
+`FLAGMAN_HUB_ALLOWED_DOMAINS` set, only these people get in, plus the admins of
+`FLAGMAN_HUB_ADMINS` and `FLAGMAN_HUB_ADMIN_GROUPS`; the emergency admin is not affected. Only
+e-mails count, compared without case, and only when the IdP marks them verified (the
+`email_verified` claim), the same as for `FLAGMAN_HUB_ADMINS`; never user names, which people
+choose themselves on a public IdP. In the trusted header mode the hub takes
+`X-Forwarded-Email` as verified, since `oauth2-proxy` passes only verified e-mails (unless it
+runs with `--insecure-oidc-allow-unverified-email`), and when there is no e-mail header, a user
+header that is an e-mail. Someone not on the list sees a page that says so (`403`), without
+anything about the list, and gets no session; the hub adds no person for them. Since `/device`
+needs a web session, they cannot sign `fm` in either. The check runs at every sign-in, and in
+the trusted header mode within a minute, like the role. The list changes only with a restart:
+at start, when the list is on, the hub ends the web sessions and `fm` sign-ins of everyone it
+keeps out, decided from what their last sign-in said (stored with the person). People who have
+not signed in since the hub began to store it (migration 0007) are signed out once and sign in
+again. A refused sign-in also ends any sign-ins the hub still holds for that person.
+Refusals are logged with the e-mail and the client's address and are in the [audit](#audit).
+
+**Public identity providers.** With Google, GitLab.com or Microsoft personal accounts anyone
+can make an account. When `FLAGMAN_HUB_OIDC_ISSUER` is `https://accounts.google.com`,
+`https://gitlab.com` or `https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0`
+and neither list is set, the hub refuses to start and names the two settings. Other public
+providers are not on this list; set the allowlist for them too.
+[The install guide](../docs/hub/install.md#sign-in-with-google) shows Google.
+
+**Open without sign-in.** Graph data needs a session or a token, and anything else answers
+`401`. These stay open: `/healthz`, `/readyz`, `/version`, `/api/v1/info` (versions and
+limits), the sign-in pages (`/signin`, `/auth/*`, `/device`, the device flow endpoints of
+`fm`), the web app's static files, and `/metrics` (routes and counts only, no graph data; move
+it off the public address with `FLAGMAN_HUB_METRICS_ADDR`).
+
 **Roles.** Everyone who signs in is a `member`: reads every graph, comments, answers, moves
 items of any graph and publishes their own graphs. A move from the web never changes the
 snapshot: the owner's `fm` applies it to the owner's graph, unless the owner changed the item
@@ -211,19 +245,24 @@ tokens never are.
 JSON lines on stdout, one per request: method, path, status, duration; audit events as lines
 with `"msg":"audit"`. Query strings and request bodies are never logged; paths are cut at 256
 bytes. Health checks and scrapes of `/metrics` are logged at `debug` level. The start line
-gives the schema version and how many migrations were applied.
+gives the schema version, how many migrations were applied and whether the allowlist is on.
 
 ## Audit
 
 The hub records these actions in the `audit` table of its database and as `"msg":"audit"`
 lines on stdout: `sign_in`, `sign_out`, `role_changed`, `device_approved`, `device_denied`,
-`token_issued`, `token_revoked`, `emergency_sessions_ended`, `graph_published`,
-`graph_archived`, `graph_restored`, `item_moved`, `entry_hidden`, `graph_exported` and
+`token_issued`, `token_revoked`, `emergency_sessions_ended`, `sign_in_refused`,
+`access_removed`, `graph_published`, `graph_archived`, `graph_restored`, `item_moved`,
+`entry_hidden`, `graph_exported` and
 `graph_deleted`. A record names the person and the
 graph by id, and may include the login and the client's address; it stays when they are
 deleted, and the hub never removes records: keep or trim the table by your data-protection
 rules. `sign_in_failed` goes to stdout only: anyone can cause it, and the table must not
-grow with it.
+grow with it. `sign_in_refused` (the allowlist turned someone away) has the e-mail, whether
+the IdP verified it, the client's address, and the person if the hub knew them; it needs an
+account at the IdP, so the table keeps it, but at most 100 an hour (more go to stdout only),
+and in the trusted header mode at most one a minute per person. `access_removed` is written at
+start for each person whose sessions and `fm` sign-ins the allowlist ended.
 
 When an entry is hidden, its text and the reason are kept in the audit table only (column
 `private`), never on stdout, so that a secret pasted into the journal does not spread into
