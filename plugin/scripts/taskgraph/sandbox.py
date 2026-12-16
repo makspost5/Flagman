@@ -13,12 +13,23 @@ DOCS = "docs/agents.md in the Flagman repository"
 
 
 def in_codex_hook() -> bool:
-    return bool(os.environ.get("PLUGIN_ROOT"))  # Codex sets it for a plugin's hooks
+    """Codex gives a plugin's hooks its folder under both names, Claude Code only under one."""
+    root = os.environ.get("PLUGIN_ROOT")
+    return bool(root) and root == os.environ.get("CLAUDE_PLUGIN_ROOT")
 
 
 def in_codex_command() -> bool:
     """A command the agent runs, in the sandbox or approved to leave it."""
     return not in_codex_hook() and (active() or bool(os.environ.get("CODEX_THREAD_ID")))
+
+
+def blocked(exc: BaseException | None) -> bool:
+    """The error comes from a refused file or connection, which leaving the sandbox would fix."""
+    while exc is not None:
+        if isinstance(exc, OSError) and not isinstance(exc, FileNotFoundError):
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False
 
 
 def active() -> bool:

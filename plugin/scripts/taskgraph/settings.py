@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 
 KEYS = ("tasks_dir", "lang", "watch_files", "auto_graph", "auto_graph_min")
@@ -31,16 +32,16 @@ def clean(value) -> str:
 
 
 def load() -> dict:
-    """The file's settings; {} when it is missing. ValueError when it is damaged."""
+    """The file as it is, keys of other versions too; {} when there is none. ValueError when it
+    is damaged, OSError when it cannot be read."""
     try:
         text = path().read_text(encoding="utf-8-sig")
-    except OSError:
+    except FileNotFoundError:
         return {}
     data = json.loads(text)
     if not isinstance(data, dict):
         raise ValueError("not a JSON object")
-    return {k: str(data[k]) for k in KEYS
-            if isinstance(data.get(k), (str, int)) and not isinstance(data.get(k), bool)}
+    return data
 
 
 def save(data: dict) -> None:
@@ -49,7 +50,14 @@ def save(data: dict) -> None:
     try:
         with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
-        os.replace(str(tmp), str(path()))
+        for attempt in range(20):  # on Windows a reader holding the file refuses it
+            try:
+                os.replace(str(tmp), str(path()))
+                break
+            except PermissionError:
+                if attempt == 19:
+                    raise
+                time.sleep(0.05)
     finally:
         try:
             tmp.unlink()
@@ -63,9 +71,10 @@ def lookup(key: str) -> tuple[str, str]:
     if value:
         return value, "plugin"
     try:
-        value = clean(load().get(key))
-    except ValueError:  # `fm config` reports a damaged file; everything else goes on without it
-        value = ""
+        value = load().get(key)
+    except (OSError, ValueError):  # `fm config` reports it; everything else goes on without it
+        return "", ""
+    value = clean(str(value) if type(value) is int else value)
     return value, "file" if value else ""
 
 

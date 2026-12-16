@@ -14,9 +14,10 @@ from unittest import mock
 from tests import helpers
 from tests.test_hook import HOOK_SH, HookCase
 from tests.test_hub_journal import JournalTestCase
-from taskgraph import cli, hook, hubstate, sandbox, settings, store
+from taskgraph import cli, hook, hubstate, hubsync, sandbox, settings, store
 
 ROOT = helpers.ROOT
+CODEX_HOOK = {"PLUGIN_ROOT": "/p", "CLAUDE_PLUGIN_ROOT": "/p"}  # what Codex sets for hooks
 HOOK_CMD = ROOT / "plugin" / "scripts" / "hook.cmd"
 
 
@@ -39,17 +40,6 @@ def plan(n: int, cwd, sid="s1") -> dict:
 
 
 class AgentCase(HookCase):
-    """HookCase with a home folder of its own and no sandbox or host variables."""
-
-    def setUp(self):
-        super().setUp()
-        self.home = self.tmp / "home"
-        self.home.mkdir()
-        os.environ.update(HOME=str(self.home), USERPROFILE=str(self.home))
-        for name in list(os.environ):
-            if name.startswith((settings.ENV, "CODEX_")) or name == "PLUGIN_ROOT":
-                del os.environ[name]
-
     def text(self, payload):
         return hook.post_tool_text(payload, self.state, "fm")
 
@@ -97,10 +87,10 @@ class CodexEventTests(AgentCase):
         self.assertIsNone(self.text(plan(7, far)), "once per session")
 
     def test_fm_command_in_codex(self):
-        with mock.patch.dict(os.environ, PLUGIN_ROOT="x"):
+        with mock.patch.dict(os.environ, **CODEX_HOOK):
             cmd = hook._fm_cmd()
         if os.name == "nt":
-            self.assertTrue(cmd.startswith('& "') and cmd.endswith('/bin/fm.cmd"'), cmd)
+            self.assertTrue(cmd.startswith("& '") and cmd.endswith("/bin/fm.cmd'"), cmd)
         else:
             self.assertEqual(cmd, hook._fm_cmd())
 
@@ -108,11 +98,11 @@ class CodexEventTests(AgentCase):
 class LauncherTests(AgentCase):
     """The same events through the launchers the agents start."""
 
-    def launch(self, argv, payload):
-        env = dict(os.environ, CLAUDE_PLUGIN_DATA=str(self.state), PLUGIN_ROOT="x",
-                   CLAUDE_PLUGIN_ROOT=str(ROOT / "plugin"))
+    def launch(self, argv, payload, root=ROOT / "plugin", cwd=None):
+        env = dict(os.environ, CLAUDE_PLUGIN_DATA=str(self.state), PLUGIN_ROOT=str(root),
+                   CLAUDE_PLUGIN_ROOT=str(root))
         return subprocess.run(argv, input=json.dumps(payload).encode("utf-8"),
-                              capture_output=True, env=env)
+                              capture_output=True, env=env, cwd=cwd)
 
     def check(self, post, prompt, stop=None):
         r = self.launch(post, patch(update("status.md"), cwd=self.task))
@@ -143,21 +133,51 @@ class LauncherTests(AgentCase):
 
     @unittest.skipUnless(os.name == "nt", "commandWindows is for Windows")
     def test_command_windows(self):
-        """As Codex does it: the variable is filled in, then PowerShell runs the command."""
+        """As Codex runs it: in PowerShell, with the plugin's folder in the environment."""
         data = json.loads((ROOT / "plugin" / "hooks" / "hooks.json").read_text(encoding="utf-8"))
-        spaced = self.tmp / "dir with space" / "plugin"
-        shutil.copytree(ROOT / "plugin", spaced)
-        for shell in (["powershell", "-NoProfile", "-Command"], ["cmd", "/c"]):
-            with self.subTest(shell=shell[0]):
-                shutil.rmtree(self.state)
-                self.state.mkdir()
-                commands = [data["hooks"][e][0]["hooks"][0]["commandWindows"]
-                            .replace("${CLAUDE_PLUGIN_ROOT}", str(spaced))
-                            for e in ("PostToolUse", "UserPromptSubmit", "Stop")]
-                if shell[0] == "cmd":  # cmd takes the line as it is, without a list's quoting
-                    self.check(*("cmd /s /c \"%s\"" % c for c in commands))
-                else:
-                    self.check(*(shell + [c] for c in commands))
+        commands = [["powershell", "-NoProfile", "-Command", data["hooks"][e][0]["hooks"][0]
+                     ["commandWindows"]] for e in ("PostToolUse", "UserPromptSubmit", "Stop")]
+        for i, name in enumerate(("dir with space", "a(b)", "a&b", "a & b", "a$b", "a'b")):
+            with self.subTest(folder=name):
+                root = self.tmp / name / "plugin"
+                shutil.copytree(ROOT / "plugin", root)
+                r = self.launch(commands[0], patch(update("status.md"), cwd=self.task, sid=name), root)
+                self.assertEqual((r.returncode, r.stderr), (0, b""), r.stdout)
+                self.assertIn(b"Task graph K-1", r.stdout)
+                for c in commands[1:]:
+                    r = self.launch(c, {"session_id": name}, root)
+                    self.assertEqual((r.returncode, r.stdout, r.stderr), (0, b"", b""))
+                self.assertEqual(list(self.state.glob("reminded-*")), [])
+
+    @unittest.skipUnless(os.name == "nt", "cmd is for Windows")
+    def test_a_python_in_the_current_folder_is_not_run(self):
+        repo, ran = self.tmp / "repo", self.tmp / "ran"
+        repo.mkdir()
+        for name in ("py.cmd", "python.cmd"):
+            (repo / name).write_text('@echo x>"%s"\r\n' % ran, encoding="ascii")
+        os.environ.pop("NODEFAULTCURRENTDIRECTORYINEXEPATH", None)  # it would hide the bug
+        r = subprocess.run(["cmd", "/c", "py"], cwd=repo, capture_output=True)
+        self.assertTrue(ran.exists(), "the trap works: %s" % r.stderr)
+        ran.unlink()
+        r = self.launch([str(HOOK_CMD), "post-tool"], patch(update("status.md"), cwd=self.task),
+                        cwd=repo)
+        self.assertIn(b"Task graph K-1", r.stdout)
+        r = subprocess.run([str(ROOT / "plugin" / "bin" / "fm.cmd"), "--version"], cwd=repo,
+                           capture_output=True)
+        self.assertIn(b"flagman ", r.stdout)
+        self.assertFalse(ran.exists())
+
+    def test_stop_is_nothing_outside_codex(self):
+        argv = [helpers.find_bash(), HOOK_SH.as_posix(), "stop"]
+        (self.home / ".flagman").mkdir()
+        (self.home / ".flagman" / "config.json").write_text("broken", encoding="utf-8")
+        env = dict(os.environ, CLAUDE_PLUGIN_DATA=str(self.state), PLUGIN_ROOT="/other",
+                   CLAUDE_PLUGIN_ROOT=str(ROOT / "plugin"))
+        r = subprocess.run(argv, input=b"x" * 300000, capture_output=True, env=env)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, b"", b""))
+        self.assertFalse((self.state / "hook-errors.log").exists())
+        self.launch(argv, {"session_id": "s"})
+        self.assertTrue((self.state / "hook-errors.log").exists(), "in Codex it does run")
 
     @unittest.skipUnless(os.name == "nt", "hook.cmd is for Windows")
     def test_hook_cmd_is_silent_on_bad_input(self):
@@ -199,6 +219,19 @@ class ConfigTests(AgentCase):
             with self.subTest(arg=arg):
                 self.assertEqual(self.run_fm("config", arg)[0], 1)
         self.assertFalse(settings.path().exists())
+
+    def test_unknown_keys_stay(self):
+        settings.path().write_text('{"future": [1], "auto_graph_min": 8}', encoding="utf-8")
+        self.assertEqual(settings.get("auto_graph_min"), "8")
+        self.run_fm("config", "lang=ru")
+        self.assertEqual(json.loads(settings.path().read_text(encoding="utf-8")),
+                         {"future": [1], "auto_graph_min": 8, "lang": "ru"})
+
+    def test_a_file_that_cannot_be_read_is_not_replaced(self):
+        settings.path().mkdir()  # opening a folder fails on every system
+        code, _, err = self.run_fm("config", "lang=ru")
+        self.assertEqual((code, settings.get("lang")), (1, ""))
+        self.assertIn("cannot read", err)
 
     def test_damaged_file(self):
         settings.path().write_text("{", encoding="utf-8")
@@ -251,13 +284,30 @@ class SandboxTests(AgentCase):
             with self.denied(exc), mock.patch.dict(os.environ, CODEX_SANDBOX_NETWORK_DISABLED="1"):
                 self.assertIn("sandbox", self.run_fm(str(self.task), "start", "3")[2])
 
-    def test_hint_after_a_failed_hub_command(self):
+    def test_hint_only_when_the_sandbox_is_the_reason(self):
+        def fails(*args, error=None):
+            with mock.patch.object(settings, "save", side_effect=error):
+                return self.run_fm(*args)[2]
+        denied = PermissionError(13, "Permission denied")
+        self.assertNotIn("hint:", fails("config", "lang=ru", error=denied))
         with mock.patch.dict(os.environ, CODEX_SANDBOX_NETWORK_DISABLED="1"):
-            code, _, err = self.run_fm("hub", "publish", str(self.task))
-        self.assertEqual(code, 1)
-        self.assertIn(sandbox.HUB_HINT, err)
-        self.assertNotIn("hint:", self.run_fm("hub", "publish", str(self.task))[2])
+            self.assertIn(sandbox.HUB_HINT, fails("config", "lang=ru", error=denied))
+            self.assertNotIn("hint:", fails("config", "lang=de"))
+            self.assertNotIn("hint:", fails("hub", "publish", str(self.task)))  # the hub is off
 
+    def test_a_lock_being_deleted_is_retried(self):
+        real, left = os.open, [3]
+
+        def busy(path, *args, **kw):
+            if str(path).endswith(store.LOCK_SUFFIX) and left[0]:
+                left[0] -= 1
+                raise PermissionError(13, "Permission denied")
+            return real(path, *args, **kw)
+        with mock.patch.object(store.os, "open", busy), mock.patch.object(store.os, "name", "nt"), \
+                mock.patch.object(Path, "exists", side_effect=PermissionError(13, "denied")):
+            lock = self.task / ("x" + store.LOCK_SUFFIX)
+            store._acquire(lock)
+        self.assertEqual(left, [0])
 
     def test_hub_files_closed_to_the_sandbox(self):
         real = os.stat
@@ -284,8 +334,7 @@ class CodexHubTests(JournalTestCase):
 
     def setUp(self):
         super().setUp()
-        self.cursor = hubstate.state_dir(self.gid) / "cursor.json"
-        os.utime(self.cursor, (time.time() - 60, time.time() - 60))
+        helpers.clean_env(self)
 
     def status(self) -> str:
         return next(i["status"] for i in self.graph_hub.graphs[self.gid]["snapshot"]["items"]
@@ -309,14 +358,13 @@ class CodexHubTests(JournalTestCase):
             with self.subTest(mode=mode):
                 self.fm("set", "3", "status=todo")
                 self.sync()
-                os.utime(self.cursor, (time.time() - 60, time.time() - 60))
                 self.assertEqual(self.change({"CODEX_SANDBOX_NETWORK_DISABLED": "1"}),
                                  sandbox.NOT_SENT)
                 hubstate.unmark(self.folder)  # the sandbox would have refused the mark
                 self.spawned.clear()
                 self.hook(mode)
                 self.assertEqual(self.spawned, [], "Claude Code: fm itself asks for syncs")
-                with mock.patch.dict(os.environ, PLUGIN_ROOT="x"):
+                with mock.patch.dict(os.environ, **CODEX_HOOK):
                     self.hook(mode)
                     self.assertEqual(self.spawned, [1])
                     self.sync()
@@ -324,13 +372,26 @@ class CodexHubTests(JournalTestCase):
                     self.hook(mode)
                     self.assertEqual(self.spawned, [1], "sent: nothing more to ask for")
 
+    def test_a_change_during_the_sync_is_not_lost(self):
+        self.fm("set", "4", "summary=x")
+        with mock.patch.object(hubsync, "_send_put", wraps=hubsync._send_put) as send:
+            def once(*args):
+                os.utime(self.folder / "taskgraph.js", (5, 5))  # written after it was read
+                return mock.DEFAULT
+            send.side_effect = once
+            self.sync()
+        self.assertTrue(send.called)
+        self.assertTrue(hubstate.changed_since_sync(self.entry()))
+        hubstate.mark(self.folder)
+        self.sync()
+        self.assertFalse(hubstate.changed_since_sync(self.entry()))
+
     def test_a_stopped_graph_asks_for_nothing(self):
         state = self.state()
         state["problem"] = {"code": "conflict", "rev": 9}
         hubstate.save_state(self.gid, state)
-        os.utime(self.cursor, (time.time() - 60, time.time() - 60))
-        with mock.patch.dict(os.environ, PLUGIN_ROOT="x"):
-            os.utime(self.folder / "taskgraph.js")
+        with mock.patch.dict(os.environ, **CODEX_HOOK):
+            os.utime(self.folder / "taskgraph.js", (1, 1))
             self.spawned.clear()
             self.hook("stop")
         self.assertEqual(self.spawned, [])
@@ -343,7 +404,7 @@ class SpawnTests(unittest.TestCase):
     def test_no_background_process_from_a_codex_command(self):
         with mock.patch.object(hubstate.subprocess, "Popen") as popen:
             for env, n in (({"CODEX_THREAD_ID": "t"}, 0), ({"CODEX_SANDBOX": "seatbelt"}, 0),
-                           ({"CODEX_THREAD_ID": "t", "PLUGIN_ROOT": "x"}, 1)):
+                           (dict(CODEX_HOOK, CODEX_THREAD_ID="t"), 1)):
                 popen.reset_mock()
                 with mock.patch.dict(os.environ, env):
                     hubstate.spawn()

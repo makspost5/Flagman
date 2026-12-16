@@ -178,13 +178,18 @@ def after_write(folder) -> bool:
 
 
 def changed_since_sync(entry: dict) -> bool:
-    """The graph file is newer than its last sync, and nothing stops the graph's syncs."""
+    """The graph file is not the one the last sync read, and nothing stops the graph's syncs."""
+    now = graph_mtime(entry["folder"])
+    state = load_state(entry["id"])
+    return now is not None and now != state.get("read_mtime") \
+        and (state.get("problem") or {}).get("code") not in BLOCKING
+
+
+def graph_mtime(folder) -> float | None:
     try:
-        cursor = state_dir(entry["id"]) / "cursor.json"
-        newer = (Path(entry["folder"]) / "taskgraph.js").stat().st_mtime > cursor.stat().st_mtime
+        return (Path(folder) / "taskgraph.js").stat().st_mtime
     except OSError:
-        return False
-    return newer and (load_state(entry["id"]).get("problem") or {}).get("code") not in BLOCKING
+        return None
 
 
 def spawn() -> None:

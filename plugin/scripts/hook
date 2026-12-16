@@ -9,7 +9,12 @@
 case "$1" in
     post-tool) _fm_max=8192 ;;
     prompt) _fm_max=2048 ;;
-    stop) [ -n "${PLUGIN_ROOT:-}" ] || exit 0; _fm_max=2048 ;;  # only Codex needs it
+    stop)  # only Codex needs it (taskgraph/sandbox.py tells it the same way)
+        if [ -z "${PLUGIN_ROOT:-}" ] || [ "$PLUGIN_ROOT" != "${CLAUDE_PLUGIN_ROOT:-}" ]; then
+            cat >/dev/null 2>&1
+            exit 0
+        fi
+        _fm_max=2048 ;;
     *) exit 0 ;;
 esac
 IFS= read -r -d '' -n "$_fm_max" _fm_input || true

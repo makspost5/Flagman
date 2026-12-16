@@ -39,13 +39,10 @@ class HookCase(unittest.TestCase):
         self.root_file.write_text("x", encoding="utf-8")
         self.state = self.tmp / "state"
         self.state.mkdir()
-        # a watch_files setting of the Claude Code session running the tests must not leak in
-        env = mock.patch.dict(os.environ)
-        env.start()
-        self.addCleanup(env.stop)
-        os.environ.pop("CLAUDE_PLUGIN_OPTION_WATCH_FILES", None)
-        for name in ("CLAUDE_PLUGIN_OPTION_AUTO_GRAPH", "CLAUDE_PLUGIN_OPTION_AUTO_GRAPH_MIN", "CLAUDE_PLUGIN_OPTION_TASKS_DIR"):
-            os.environ.pop(name, None)
+        # settings of the person or the agent session running the tests must not leak in
+        self.home = self.tmp / "home"
+        self.home.mkdir()
+        helpers.clean_env(self, self.home)
 
     def post(self, path, sid="s1"):
         return hook.handle_post_tool(

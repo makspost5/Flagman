@@ -33,6 +33,8 @@ def config(args: list[str], cwd: str, out) -> int:
         data = settings.load()
     except ValueError as exc:
         raise GraphError("%s is damaged (%s); fix or delete it" % (settings.path(), exc)) from None
+    except OSError as exc:
+        raise GraphError("cannot read %s: %s" % (settings.path(), exc)) from None
     for arg in args:
         key, sep, value = arg.partition("=")
         if not sep or key not in settings.KEYS:

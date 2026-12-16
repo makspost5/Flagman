@@ -93,7 +93,7 @@ def _acquire(lock: Path) -> None:
             pass
         except PermissionError as exc:
             # on Windows a lock being deleted reports this for a moment; retry
-            denied = 0 if lock.exists() else denied + 1
+            denied = 0 if os.path.exists(str(lock)) else denied + 1
             if os.name != "nt" or denied >= DENIED_RETRIES:
                 raise _blocked(lock.parent, exc) from None
         except OSError as exc:  # a read-only file system, no such folder

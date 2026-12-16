@@ -351,7 +351,7 @@ def _fm_cmd() -> str:
     fm = Path(__file__).resolve().parent.parent.parent / "bin" / "fm"
     if os.name == "nt" and sandbox.in_codex_hook():
         # Codex does not put the plugin's bin/ on PATH and runs commands in PowerShell
-        return '& "%s.cmd"' % fm.as_posix()
+        return "& '%s.cmd'" % fm.as_posix().replace("'", "''")
     if os.name == "nt":
         # plain `fm` from the plugin's bin/ on PATH: PowerShell runs fm.cmd, Git Bash
         # runs fm. `bash` in PowerShell is WSL, and an extensionless path opens the

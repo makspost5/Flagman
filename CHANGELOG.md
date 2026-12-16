@@ -189,6 +189,9 @@ All notable changes to Flagman are listed here. The format follows
 
 ### Fixed
 
+- `fm.cmd` looked for Python in the current folder before PATH, so a repository could bring its own
+  `py.exe` (#114). A task folder `fm` may not write in is named as such within a second, not
+  reported as locked after five.
 - Hub web forms refused as cross-site (#98): the hub's `Referrer-Policy: no-referrer` made
   browsers send `Origin: null` on its own forms, so confirming an `fm hub login` code,
   signing out or answering on a graph page failed in Chrome and Edge. The pages now use

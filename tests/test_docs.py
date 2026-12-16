@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests import helpers  # noqa: F401  (puts plugin/scripts on sys.path)
+from tests import helpers
 from taskgraph import cli
 
 GUIDE = Path(__file__).resolve().parent.parent / "docs" / "workflow.md"
@@ -20,6 +20,7 @@ def fenced_blocks(text: str) -> list[str]:
 
 class WorkflowGuideTests(unittest.TestCase):
     def test_architect_commands_build_the_documented_graph(self):
+        helpers.no_settings(self)
         text = GUIDE.read_text(encoding="utf-8")
         setup = text.split("\n## 3.", 1)[0]
         blocks = fenced_blocks(setup)

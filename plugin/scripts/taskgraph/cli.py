@@ -576,13 +576,6 @@ def _run(argv: list[str], cwd: str, out, err) -> int:
 
 def main(argv: list[str], cwd: str | None = None, out=None, err=None) -> int:
     err = err if err is not None else sys.stderr
-    code = _main(argv, cwd, out, err)
-    if code == 1 and sandbox.active() and (argv[:1] in (["hub"], ["config"]) or "note" in argv[1:4]):
-        err.write(sandbox.HUB_HINT)
-    return code
-
-
-def _main(argv: list[str], cwd: str | None, out, err) -> int:
     out = out if out is not None else sys.stdout
     cwd = cwd if cwd is not None else str(Path.cwd())
     try:
@@ -590,9 +583,9 @@ def _main(argv: list[str], cwd: str | None, out, err) -> int:
     except UsageError as exc:
         err.write("error: %s\n%s" % (exc, USAGE if exc.usage else ""))
         return 2
-    except GraphError as exc:
-        err.write("error: %s\n" % exc)
-        return 1
-    except Exception as exc:  # hand-edited file, disk trouble: one line, no traceback
+    except Exception as exc:  # GraphError, a hand-edited file, disk trouble: no traceback
         err.write("error: %s\n" % (str(exc) or type(exc).__name__))
+        if sandbox.active() and sandbox.blocked(exc) \
+                and (argv[:1] in (["hub"], ["config"]) or "note" in argv[1:4]):
+            err.write(sandbox.HUB_HINT)
         return 1
