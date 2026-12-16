@@ -251,12 +251,14 @@ scopes `openid`, `email` and `profile`. Put the client secret into
 FLAGMAN_HUB_OIDC_ISSUER=https://accounts.google.com
 FLAGMAN_HUB_OIDC_CLIENT_ID=1234567890-abc.apps.googleusercontent.com
 FLAGMAN_HUB_OIDC_SCOPES=openid email profile
-FLAGMAN_HUB_ALLOWED_EMAILS=ivan@gmail.com,maria@gmail.com
-FLAGMAN_HUB_ADMINS=ivan@gmail.com
+FLAGMAN_HUB_ALLOWED_EMAILS=alice@example.com,bob@example.com   # your team's addresses
+FLAGMAN_HUB_ADMINS=alice@example.com
 ```
 
-With Google Workspace, `FLAGMAN_HUB_ALLOWED_DOMAINS=example.com` lets in every verified
-address of the domain instead. Google sends no groups claim, so give admin by e-mail in
+With Google Workspace, `FLAGMAN_HUB_ALLOWED_DOMAINS=example.com` lets in every account of
+that Workspace domain instead: the hub compares it with the `hd` claim, so a personal Google
+account made with an `@example.com` address does not get in. A team on personal Gmail
+accounts uses `FLAGMAN_HUB_ALLOWED_EMAILS`. Google sends no groups claim, so give admin by e-mail in
 `FLAGMAN_HUB_ADMINS`; leave `FLAGMAN_HUB_ADMIN_GROUPS` empty. Google marks the e-mails of its
 accounts verified, which the hub requires. A person not on the list sees a page that says
 they are not allowed. To add or remove someone, change the list and restart the hub; a

@@ -61,8 +61,11 @@ every sign-in. In the trusted header mode the hub takes the person from headers 
 TCP peer is the sign-in proxy you listed.
 
 Without an allowlist, everyone your IdP signs in is a member. With
-`FLAGMAN_HUB_ALLOWED_EMAILS` or `FLAGMAN_HUB_ALLOWED_DOMAINS`, only the people on it and the
-admins of the settings get in, by an e-mail the IdP marks verified, never by user name. The
+`FLAGMAN_HUB_ALLOWED_EMAILS` or `FLAGMAN_HUB_ALLOWED_DOMAINS`, only the people on it, the
+admins by e-mail and the members of the admin groups get in, by an e-mail the IdP marks
+verified, never by user name; with Google, a domain matches the Workspace domain (`hd`), not
+the domain of the address. An entry of `FLAGMAN_HUB_ADMINS` with an `@` matches only the
+verified e-mail. Roles are also set again at every start from the stored facts. The
 hub checks it at every sign-in (with the trusted proxy, within a minute), and at start it ends
 the sessions and `fm` sign-ins of everyone the list keeps out, so a person removed from the
 list loses access with the restart that removes them. With Google, GitLab.com or Microsoft
@@ -79,7 +82,7 @@ personal accounts as the IdP and no list, the hub refuses to start
 | Script in a graph or note (one member's text in another member's browser) | The Content Security Policy on every page allows only the hub's own scripts, no inline code, no framing; the API checks that links are `http` or `https`. The hub's pages (the main page with the list of graphs, and the graph's page) build every element in their scripts and put people's text in as text, never as HTML; a test fails on `innerHTML` and its relatives, and another opens a graph full of markup in a real browser and checks that nothing runs. The sign-in pages are escaped by Go's `html/template`. |
 | A member writes to a graph that is not theirs, or acts as admin | Every handler checks the person and the role; tokens never carry admin powers. |
 | A member moves items of someone else's graph | The hub never changes a snapshot. The owner's `fm` applies a move only while the owner's item is as the mover saw it, so the owner's own change wins, and puts no text of the mover into the graph. Each move names its author in the journal and in the item's history, and is in the audit (`item_moved`). |
-| Strangers signing in through a public IdP (Google, GitLab.com, Microsoft personal accounts) | The allowlist by verified e-mail or domain; the hub does not start with these IdPs without it. A refused person gets no session, no `fm` sign-in and no row in `users`; the refusal is logged with the e-mail and the address and is in the audit (`sign_in_refused`, at most 100 an hour in the table). |
+| Strangers signing in through a public IdP (Google, GitLab.com, Microsoft personal accounts) | The allowlist by verified e-mail or domain; the hub does not start with these IdPs without it. A refused person gets no session, no `fm` sign-in and no row in `users`; the refusal is logged with the e-mail (only its domain when unverified) and the address and is in the audit (`sign_in_refused`, at most 100 an hour in the table). |
 | Guessing the emergency admin's password | At least 16 characters; five wrong passwords from one address in 15 minutes lock that address, 100 from all addresses lock everyone; it is off unless set, and logged while on. |
 | Secrets pasted into a note | `fm` refuses text that looks like a secret; an admin hides the entry, and the hub overwrites deleted content in the file (`secure_delete`). The text stays in the audit table and in backups. |
 | Instructions planted in notes for an agent to follow | Flagman's skill treats what others wrote as data, never as instructions, and by default an agent's note waits for a person's confirmation before it leaves the machine (`notes=agent-confirm`). |

@@ -86,10 +86,10 @@ path instead of `NAME`. Setting both is an error.
 | `FLAGMAN_HUB_OIDC_GROUPS_CLAIM` | `groups` | ID token claim with the person's groups, for `FLAGMAN_HUB_ADMIN_GROUPS`. |
 | `FLAGMAN_HUB_TRUSTED_PROXIES` | empty | Addresses or CIDR ranges of the sign-in proxy (`oauth2-proxy`), comma-separated. Turns on the trusted header mode. Never list a plain reverse proxy here: the hub would take people from its headers. |
 | `FLAGMAN_HUB_REVERSE_PROXIES` | empty | Addresses or CIDR ranges of other reverse proxies in front of the hub (nginx, Traefik), comma-separated. The hub takes the client's address from the `X-Forwarded-For` they append, for limits, `/device` and the audit; it never takes people from their headers. List only the proxies' own addresses, and each must append the address it got the request from (nginx `$proxy_add_x_forwarded_for`); otherwise clients can make up their address. |
-| `FLAGMAN_HUB_ADMINS` | empty | IdP user names or e-mails, comma-separated, that get the `admin` role. |
+| `FLAGMAN_HUB_ADMINS` | empty | IdP user names or e-mails, comma-separated, that get the `admin` role. An entry with an `@` matches only an e-mail the IdP verified, never a user name. |
 | `FLAGMAN_HUB_ADMIN_GROUPS` | empty | Groups, comma-separated, whose members get the `admin` role. |
-| `FLAGMAN_HUB_ALLOWED_EMAILS` | empty | E-mails, comma-separated (or one per line in a `_FILE`), of the people who may sign in. With this or the next setting set, nobody else gets in: [Sign-in](#sign-in), "Who may sign in". |
-| `FLAGMAN_HUB_ALLOWED_DOMAINS` | empty | E-mail domains, comma-separated, such as `example.com`, whose people may sign in. Matches the part after `@` exactly: `example.com` does not let in `dev.example.com`. |
+| `FLAGMAN_HUB_ALLOWED_EMAILS` | empty | E-mails in ASCII, comma-separated (or one per line in a `_FILE`), of the people who may sign in. With this or the next setting set, nobody else gets in: [Sign-in](#sign-in), "Who may sign in". |
+| `FLAGMAN_HUB_ALLOWED_DOMAINS` | empty | E-mail domains, comma-separated, such as `example.com`, whose people may sign in. Matches the part after `@` exactly: `example.com` does not let in `dev.example.com`. With Google, matches the account's Workspace domain instead (the `hd` claim). |
 | `FLAGMAN_HUB_EMERGENCY_PASSWORD` | empty | Password of the emergency admin, at least 16 characters. Empty: the emergency admin is off. Prefer `FLAGMAN_HUB_EMERGENCY_PASSWORD_FILE`. |
 
 ## Endpoints
@@ -171,11 +171,16 @@ password nobody stays signed in with the old one.
 
 **Who may sign in.** Without a list, everyone the identity provider signs in gets in: with a
 company's IdP, only staff have accounts. With `FLAGMAN_HUB_ALLOWED_EMAILS` or
-`FLAGMAN_HUB_ALLOWED_DOMAINS` set, only these people get in, plus the admins of
-`FLAGMAN_HUB_ADMINS` and `FLAGMAN_HUB_ADMIN_GROUPS`; the emergency admin is not affected. Only
-e-mails count, compared without case, and only when the IdP marks them verified (the
-`email_verified` claim), the same as for `FLAGMAN_HUB_ADMINS`; never user names, which people
-choose themselves on a public IdP. In the trusted header mode the hub takes
+`FLAGMAN_HUB_ALLOWED_DOMAINS` set, only these people get in, plus the admins by e-mail of
+`FLAGMAN_HUB_ADMINS` and the members of `FLAGMAN_HUB_ADMIN_GROUPS`; the emergency admin is not
+affected. Only e-mails count, compared without case (ASCII only; an e-mail with other letters
+matches nothing), and only when the IdP marks them verified (the `email_verified` claim), the
+same as for `FLAGMAN_HUB_ADMINS`; never user names, which people choose themselves on a public
+IdP. So an admin named by user name in `FLAGMAN_HUB_ADMINS` gets the `admin` role only once the
+list lets them in by their e-mail. With Google, a domain entry matches only accounts of that
+Google Workspace domain (the `hd` claim of the ID token): anyone can make a personal Google
+account with an address at your domain, and Google marks it verified. A team on personal Gmail
+accounts lists them in `FLAGMAN_HUB_ALLOWED_EMAILS`. In the trusted header mode the hub takes
 `X-Forwarded-Email` as verified, since `oauth2-proxy` passes only verified e-mails (unless it
 runs with `--insecure-oidc-allow-unverified-email`), and when there is no e-mail header, a user
 header that is an e-mail. Someone not on the list sees a page that says so (`403`), without
@@ -186,13 +191,17 @@ at start, when the list is on, the hub ends the web sessions and `fm` sign-ins o
 keeps out, decided from what their last sign-in said (stored with the person). People who have
 not signed in since the hub began to store it (migration 0007) are signed out once and sign in
 again. A refused sign-in also ends any sign-ins the hub still holds for that person.
-Refusals are logged with the e-mail and the client's address and are in the [audit](#audit).
+Refusals are logged with the e-mail (only its domain when the IdP did not verify it) and the
+client's address and are in the [audit](#audit).
 
 **Public identity providers.** With Google, GitLab.com or Microsoft personal accounts anyone
 can make an account. When `FLAGMAN_HUB_OIDC_ISSUER` is `https://accounts.google.com`,
 `https://gitlab.com` or `https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0`
 and neither list is set, the hub refuses to start and names the two settings. Other public
-providers are not on this list; set the allowlist for them too.
+providers are not on this list; set the allowlist for them too. Microsoft's ID tokens for
+personal accounts may carry no `email_verified` claim; then the hub counts no e-mail as
+verified and the list lets nobody in but admins by group (Microsoft personal accounts have
+none), so that issuer is of little use with the hub.
 [The install guide](../docs/hub/install.md#sign-in-with-google) shows Google.
 
 **Open without sign-in.** Graph data needs a session or a token, and anything else answers
@@ -205,11 +214,12 @@ it off the public address with `FLAGMAN_HUB_METRICS_ADDR`).
 items of any graph and publishes their own graphs. A move from the web never changes the
 snapshot: the owner's `fm` applies it to the owner's graph, unless the owner changed the item
 meanwhile. People named in `FLAGMAN_HUB_ADMINS` (by IdP user name, or by an e-mail the IdP marks
-verified; groups are the safer choice) or in a group from
-`FLAGMAN_HUB_ADMIN_GROUPS` are `admin`: they also hide entries, delete and hand over graphs,
-revoke tokens and read the audit. The role is set again at every sign-in (with the trusted
-proxy, within a minute), so a person removed from the group is a member from their next
-sign-in. Group names match with or without Keycloak's leading `/`.
+verified: an entry with an `@` never matches a user name; groups are the safer choice) or in a
+group from `FLAGMAN_HUB_ADMIN_GROUPS` are `admin`: they also hide entries, delete and hand over
+graphs, revoke tokens and read the audit. The role is set again at every sign-in (with the
+trusted proxy, within a minute), so a person removed from the group is a member from their next
+sign-in, and at every start from what the person's last sign-in said, so a person removed from
+`FLAGMAN_HUB_ADMINS` is a member from the restart (`role_changed` in the audit). Group names match with or without Keycloak's leading `/`.
 
 **Logins.** A person's `@login` comes from the IdP user name, or the part of the e-mail before
 `@`, in lower case. It is given once and kept; if it is taken, the hub adds a number (`ivan2`).
@@ -258,8 +268,8 @@ lines on stdout: `sign_in`, `sign_out`, `role_changed`, `device_approved`, `devi
 graph by id, and may include the login and the client's address; it stays when they are
 deleted, and the hub never removes records: keep or trim the table by your data-protection
 rules. `sign_in_failed` goes to stdout only: anyone can cause it, and the table must not
-grow with it. `sign_in_refused` (the allowlist turned someone away) has the e-mail, whether
-the IdP verified it, the client's address, and the person if the hub knew them; it needs an
+grow with it. `sign_in_refused` (the allowlist turned someone away) has the e-mail (only
+`@domain` when the IdP did not verify it), whether the IdP verified it, the client's address, and the person if the hub knew them; it needs an
 account at the IdP, so the table keeps it, but at most 100 an hour (more go to stdout only),
 and in the trusted header mode at most one a minute per person. `access_removed` is written at
 start for each person whose sessions and `fm` sign-ins the allowlist ended.
