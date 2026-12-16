@@ -22,7 +22,7 @@ All notable changes to Flagman are listed here. The format follows
   proxy; at start the hub ends the sessions and `fm` tokens of everyone the list keeps out
   (`access_removed`). With Google, GitLab.com or Microsoft personal accounts as the issuer and
   no list, the hub does not start. The install guide shows sign-in with Google, and the README
-  lists what stays open without sign-in. Migration 0007 stores with each person what their last
+  lists what stays open without sign-in. Migration 0009 stores with each person what their last
   sign-in said (verified e-mail, user name, groups, Google's `hd`).
 - Status and stage of an item from the hub's web page (#102): a new journal entry kind,
   `move`, written from the card of an item (`status`, `stage`, `base_rev`; feature

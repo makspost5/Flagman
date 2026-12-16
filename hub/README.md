@@ -193,7 +193,7 @@ needs a web session, they cannot sign `fm` in either. The check runs at every si
 the trusted header mode within a minute, like the role. The list changes only with a restart:
 at start, when the list is on, the hub ends the web sessions and `fm` sign-ins of everyone it
 keeps out, decided from what their last sign-in said (stored with the person). People who have
-not signed in since the hub began to store it (migration 0007) are signed out once and sign in
+not signed in since the hub began to store it (migration 0009) are signed out once and sign in
 again. A refused sign-in also ends any sign-ins the hub still holds for that person.
 Refusals are logged with the e-mail (only its domain when the IdP did not verify it) and the
 client's address and are in the [audit](#audit).
@@ -224,7 +224,8 @@ graphs, revoke tokens and read the audit. The role is set again at every sign-in
 trusted proxy, within a minute), so a person removed from the group is a member from their next
 sign-in, and at every start from what the person's last sign-in said, so a person removed from
 `FLAGMAN_HUB_ADMINS` is a member from the restart (`role_changed` in the audit), or from their
-next sign-in if they have not signed in since migration 0007. Group names match with or without Keycloak's leading `/`.
+next sign-in if they have not signed in since migration 0009.
+Group names match with or without Keycloak's leading `/`.
 
 **Logins.** A person's `@login` comes from the IdP user name, or the part of the e-mail before
 `@`, in lower case. It is given once and kept; if it is taken, the hub adds a number (`ivan2`).
@@ -297,7 +298,7 @@ binary and applied at start. A hub refuses to start on a database written by a n
 run the newer version or restore a backup made for this one. `flagman-hub backup` makes
 backups while the hub runs; `flagman-hub restore` puts one back ([Restore](../docs/hub/operations.md#restore)).
 
-Upgrading to schema 7 (who may sign in): an entry of `FLAGMAN_HUB_ADMINS` with an `@` now
+Upgrading to schema 9 (who may sign in): an entry of `FLAGMAN_HUB_ADMINS` with an `@` now
 matches only an e-mail the IdP marks verified, never a user name, and every start sets the
 roles again. Entra ID and ADFS send user names with an `@` (UPNs), and Entra ID often sends no
 `email_verified`: an admin named by UPN loses the role. Before you upgrade, give admin by
