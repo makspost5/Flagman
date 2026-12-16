@@ -576,9 +576,24 @@ var catalogJS = `(function () {
       await wait("move", () => !action() && $("#notice button"));
       $("#notice button").click();
       await wait("undo", action);
+      if (pages() !== before) return;
+
+      // Start hiding completed graphs, then archive the still-visible finished
+      // project. Deliver the archive response after the filtered page replaces it.
+      const realFetch = window.fetch;
+      window.fetch = async function (path, options) {
+        const response = await realFetch(path, options);
+        if (path.endsWith("/archive")) {
+          while ($("#listing[aria-busy]")) await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        return response;
+      };
+      done.click();
       action().click();
-      await wait("moved", () => !action());
-      if (pages() === before && $("#archiveLink").search === "?archived=1") {
+      await wait("moved", () => !action() && $("#notice button"));
+      window.fetch = realFetch;
+      if ($(".project") && $('#filters [value="all"] small').textContent === "1" &&
+          $("#archiveLink").search === "?archived=1") {
         document.body.dataset.archive = "ready";
       }
     }

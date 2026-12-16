@@ -167,6 +167,8 @@
   async function moveGraph(g, target, request = controller, index = page.indexOf(g)) {
     if (moving) return;
     moving = true;
+    // The current request can finish and replace the page before the PUT returns.
+    const loading = list.hasAttribute("aria-busy");
     const notice = $("notice");
     clearTimeout(noticeTimer);
     notice.hidden = true;
@@ -185,7 +187,7 @@
       notice.hidden = false;
       noticeTimer = setTimeout(() => { notice.hidden = true; notice.replaceChildren(); }, 7000);
       const removing = target !== archived;
-      if (request !== controller || request.signal.aborted || list.hasAttribute("aria-busy") ||
+      if (loading || request !== controller || request.signal.aborted || list.hasAttribute("aria-busy") ||
           index < 0 || (removing && page.length === 1 && more)) {
         await load();
         return;
