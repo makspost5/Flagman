@@ -16,9 +16,8 @@ func markArchived(ctx context.Context, q store.Queryer, id string, archived bool
 // Snapshot revisions are immutable. Read and compress outside the write lock,
 // then swap representations in one short statement per revision. An interrupted
 // pass leaves every revision readable and the next attempt skips packed rows.
-func packHistory(ctx context.Context, db *sql.DB, id string, latest int64) error {
+func packHistory(ctx context.Context, db *sql.DB, id string, rev, latest int64) error {
 	p := newPacker()
-	var rev int64
 	for rev < latest {
 		var body []byte
 		err := db.QueryRowContext(ctx, `SELECT rev,body FROM snapshots

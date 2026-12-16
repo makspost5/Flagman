@@ -20,6 +20,11 @@ interruption. Later snapshot writes update the summary in the same transaction. 
 journal entries update the note count. The catalog reads these rows without loading
 snapshots or journal text. The tab validates its last cached first page before reuse.
 
+The active catalog and Archive use separate ranges of the same indexes. The hub
+compresses archived revisions individually with gzip when it saves space. Restoring
+a graph leaves those revisions compressed. SQLite can reuse the freed pages even if
+the database file stays the same size.
+
 ## Run
 
 Binary (Go 1.26 or newer):
@@ -105,6 +110,7 @@ path instead of `NAME`. Setting both is an error.
 | `/api/v1/device/code`, `/api/v1/token`, `/api/v1/token/revoke` | Sign-in of `fm` (`POST`), see [protocol](../docs/hub/protocol.md#authentication). |
 | `/api/v1/me` | The signed-in person: id, login, name and role. |
 | `/api/v1/graphs`, `/api/v1/graphs/{id}`, `/api/v1/graphs/{id}/snapshot` | List the graphs, publish a graph, its metadata and delete, read and replace its snapshot, see [protocol](../docs/hub/protocol.md#snapshots). The hub keeps the last 200 snapshots of each graph. Links to graphs are built from `FLAGMAN_HUB_BASE_URL`; set it behind a proxy, or they use the address and scheme the request came with. |
+| `/api/v1/graphs/{id}/archive` | Owners and web admins can [archive or restore](../docs/hub/protocol.md#put-apiv1graphsidarchive) a graph for the whole team. |
 | `/api/v1/graphs/{id}/entries`, `/api/v1/graphs/{id}/entries/{seq}/hide` | The graph's journal: read and add entries, hide one, see [protocol](../docs/hub/protocol.md#journal-entries). |
 | `/api/v1/graphs/{id}/items/{item}/history` | When the item's status and stage changed and who changed them, see [protocol](../docs/hub/protocol.md#moves-from-the-web). |
 | `/api/v1/graphs/{id}/export` | The graph, its snapshot, its whole journal and the history of its items in one JSON document. Each export is in the [audit](#audit). |
@@ -113,7 +119,9 @@ path instead of `NAME`. Setting both is an error.
 **User settings.** Select your initial in the upper right to change the interface language
 and theme, manage fm sign-ins or connect a device. Language and theme are saved per account
 in the current browser. The hub uses the browser language and system theme until you choose.
-On the home page, switch between your graphs and all graphs or search by title, key or owner.
+On the home page and in Archive, switch between your graphs and all graphs or search by
+title, key or owner. Clear **Show completed** to hide finished graphs in both sections.
+The browser remembers this setting per account.
 
 **The live stream behind a proxy.** A stream is a response that stays open; the hub sends a
 `: ping` every 20 seconds and `X-Accel-Buffering: no`, so nginx passes events on at once.
@@ -210,7 +218,8 @@ gives the schema version and how many migrations were applied.
 The hub records these actions in the `audit` table of its database and as `"msg":"audit"`
 lines on stdout: `sign_in`, `sign_out`, `role_changed`, `device_approved`, `device_denied`,
 `token_issued`, `token_revoked`, `emergency_sessions_ended`, `graph_published`,
-`item_moved`, `entry_hidden`, `graph_exported` and `graph_deleted`. A record names the person and the
+`graph_archived`, `graph_restored`, `item_moved`, `entry_hidden`, `graph_exported` and
+`graph_deleted`. A record names the person and the
 graph by id, and may include the login and the client's address; it stays when they are
 deleted, and the hub never removes records: keep or trim the table by your data-protection
 rules. `sign_in_failed` goes to stdout only: anyone can cause it, and the table must not

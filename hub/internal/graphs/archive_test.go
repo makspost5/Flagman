@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/makspost5/Flagman/hub/internal/auth"
 )
 
 func TestArchiveCatalog(t *testing.T) {
@@ -21,7 +23,7 @@ func TestArchiveCatalog(t *testing.T) {
 	change := func(want int, data string, opts ...opt) {
 		t.Helper()
 		r := h.call("PUT", path+"/archive", data, opts...)
-		if r.Code != want {
+		if r.Code != want || (want == 204 && r.Body.Len() != 0) {
 			t.Fatalf("archive: got %d, want %d: %s", r.Code, want, r.Body)
 		}
 	}
@@ -33,7 +35,11 @@ func TestArchiveCatalog(t *testing.T) {
 	change(400, `{"archived":"false"}`, web("ivan"))
 	tag := h.call("GET", list, "", web("ivan")).Header().Get("ETag")
 	st := sent{owner: g.Owner.ID, rev: g.Rev, graphAt: h.clock}
-	change(204, archive, web("ivan"))
+	var examples map[string]struct {
+		Status int `json:"status"`
+	}
+	readFixture(t, "responses.json", &examples)
+	change(examples["PUT /api/v1/graphs/{id}/archive"].Status, archive, web("ivan"))
 	change(204, archive, bearer(ivan))
 	var audits int
 	if err := h.st.DB.QueryRow("SELECT count(*) FROM audit WHERE graph_id=? AND event='graph_archived'", g.ID).Scan(&audits); err != nil || audits != 1 {
@@ -93,6 +99,28 @@ func TestArchiveCatalog(t *testing.T) {
 	check("&show_completed=0&scope=mine", 0, filterCounts{All: 1})
 	put(2, waiting)
 	check("&show_completed=0", 2, filterCounts{2, 1, 1})
+}
+
+func TestArchiveCatchesConcurrentSync(t *testing.T) {
+	h := newHub(t)
+	tok := h.person("ivan")
+	g := h.publish(tok, minimal)
+	ctx := context.Background()
+	stale, err := loadGraph(ctx, h.st.DB, g.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The owner syncs again after the archive handler read the metadata.
+	snap := withItems(`{"id":"A1","title":"Task","stage":0,"status":"doing","summary":"` + strings.Repeat("data", 300) + `"}`)
+	h.put(g.ID, 1, snap, tok)
+	who := auth.Identity{Kind: auth.Web, User: auth.User{ID: g.Owner.ID}}
+	if err := h.svc.setArchive(ctx, who, stale, true); err != nil {
+		t.Fatal(err)
+	}
+	var packed bool
+	if err := h.st.DB.QueryRow("SELECT packed IS NOT NULL FROM snapshots WHERE graph_id=? AND rev=2", g.ID).Scan(&packed); err != nil || !packed {
+		t.Fatalf("latest revision left unpacked: %v", err)
+	}
 }
 
 func TestArchiveSnapshotStorage(t *testing.T) {

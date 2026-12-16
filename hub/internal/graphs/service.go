@@ -93,38 +93,58 @@ func (s *Service) publish(ctx context.Context, who auth.Identity, snap any, key 
 // revisions on restore so that bringing a graph back is a metadata update.
 func (s *Service) setArchive(ctx context.Context, who auth.Identity, g graph, archived bool) error {
 	id := g.meta.ID
-	if archived && !g.meta.Archived {
-		if err := packHistory(ctx, s.db, id, g.meta.Rev); err != nil {
-			return err
-		}
+	latest := g.meta.Rev
+	var packedThrough int64
+	if g.meta.Archived {
+		packedThrough = latest
 	}
-	var record *store.AuditRecord
-	err := store.InTx(ctx, s.db, func(tx *sql.Tx) error {
-		cur, err := loadGraph(ctx, tx, id)
+	for {
+		if archived && packedThrough < latest {
+			if err := packHistory(ctx, s.db, id, packedThrough, latest); err != nil {
+				return err
+			}
+			packedThrough = latest
+		}
+		var record *store.AuditRecord
+		err := store.InTx(ctx, s.db, func(tx *sql.Tx) error {
+			cur, err := loadGraph(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if who.User.ID != cur.meta.Owner.ID && !who.Admin() {
+				return ErrNoArchive
+			}
+			if cur.meta.Archived == archived {
+				return nil
+			}
+			// A sync may have added revisions during compression. Release the
+			// write lock and pack just those revisions before changing the flag.
+			if archived && cur.meta.Rev > packedThrough {
+				latest = cur.meta.Rev
+				return nil
+			}
+			if err := markArchived(ctx, tx, id, archived); err != nil {
+				return err
+			}
+			event := "graph_restored"
+			if archived {
+				event = "graph_archived"
+			}
+			record = &store.AuditRecord{Event: event, Attrs: []any{"graph", id, "user", who.User.ID, "owner", cur.meta.Owner.ID, "admin", who.Admin()}}
+			return s.audit.Add(ctx, tx, *record)
+		})
 		if err != nil {
 			return err
 		}
-		if who.User.ID != cur.meta.Owner.ID && !who.Admin() {
-			return ErrNoArchive
+		if latest > packedThrough && archived {
+			continue
 		}
-		if cur.meta.Archived == archived {
-			return nil
+		if record != nil {
+			s.audit.Emit(*record)
+			s.streams.notify(id)
 		}
-		if err := markArchived(ctx, tx, id, archived); err != nil {
-			return err
-		}
-		event := "graph_restored"
-		if archived {
-			event = "graph_archived"
-		}
-		record = &store.AuditRecord{Event: event, Attrs: []any{"graph", id, "user", who.User.ID, "owner", cur.meta.Owner.ID, "admin", who.Admin()}}
-		return s.audit.Add(ctx, tx, *record)
-	})
-	if err == nil && record != nil {
-		s.audit.Emit(*record)
-		s.streams.notify(id)
+		return nil
 	}
-	return err
 }
 
 // remove deletes a graph: its owner may, and an admin on the web.
