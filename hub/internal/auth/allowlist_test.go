@@ -588,3 +588,39 @@ func TestStartSetsRoles(t *testing.T) {
 		t.Fatalf("%d role_changed records", n)
 	}
 }
+
+// An admin named by a UPN (a user name with an @, as Entra ID and ADFS send) is no longer
+// admin by that name: the start log says which entry, and that nobody is admin.
+func TestStartWarnsAboutAdminsByUPN(t *testing.T) {
+	idp := newIdP(t)
+	st, err := store.Open(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	newHubOn(t, st, idp, nil).mustSignIn(map[string]any{"sub": "u", "preferred_username": "Root@Corp.Example",
+		"email": "root@corp.example"}) // no email_verified, as Entra ID v2
+	start := func(admins ...string) string {
+		logs := &syncLog{}
+		newHubOn(t, st, idp, func(c *Config) {
+			c.Admins = admins
+			c.Log = slog.New(slog.NewJSONHandler(logs, nil))
+		})
+		return logs.String()
+	}
+	out := start("root@corp.example", "nobody@corp.example")
+	if !strings.Contains(out, `"entry":"root@corp.example"`) || strings.Contains(out, `"entry":"nobody@corp.example"`) ||
+		!strings.Contains(out, "nobody known to the hub has the admin role") || strings.Contains(out, "Root@Corp.Example") {
+		t.Fatalf("log:\n%s", out)
+	}
+	// once the IdP verifies the e-mail, the entry matches and nothing is said
+	newHubOn(t, st, idp, nil).mustSignIn(map[string]any{"sub": "u", "preferred_username": "Root@Corp.Example",
+		"email": "root@corp.example", "email_verified": true})
+	if out := start("root@corp.example"); strings.Contains(out, `"level":"WARN"`) {
+		t.Fatalf("log:\n%s", out)
+	}
+	// without admin settings there is nothing to warn about
+	if out := start(); strings.Contains(out, `"level":"WARN"`) {
+		t.Fatalf("log:\n%s", out)
+	}
+}

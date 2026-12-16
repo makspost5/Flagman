@@ -167,16 +167,18 @@ func (u *users) refuse(ctx context.Context, issuer, subject string) (user User, 
 
 // startCheck decides again, at start, for the settings of this start, from the facts of each
 // person's last sign-in. It sets their role from FLAGMAN_HUB_ADMINS and
-// FLAGMAN_HUB_ADMIN_GROUPS, so an admin removed from them is a member from this start. When the
+// FLAGMAN_HUB_ADMIN_GROUPS, so an admin removed from them is a member from this start (a person
+// without stored facts keeps their role until their next sign-in). When the
 // allowlist is on it ends every sign-in of the people it keeps out; a person without stored
 // facts (last signed in before the hub stored them) is kept out too: they sign in again, and
 // then the hub knows. The emergency admin is not affected. It returns how many people's
-// sign-ins it ended.
-func (u *users) startCheck(ctx context.Context, a access) (int, error) {
+// sign-ins it ended, how many admins there are after it, and the admin entries that match
+// only user names (access.nameOnlyAdmins).
+func (u *users) startCheck(ctx context.Context, a access) (res startResult, err error) {
 	var records []store.AuditRecord
-	ended := 0
-	err := store.InTx(ctx, u.db, func(tx *sql.Tx) error {
-		records, ended = nil, 0
+	err = store.InTx(ctx, u.db, func(tx *sql.Tx) error {
+		records, res = nil, startResult{}
+		var knownFacts []facts
 		rows, err := tx.QueryContext(ctx, "SELECT id, issuer, login, role, facts FROM users WHERE issuer <> ? ORDER BY id",
 			issuerLocal)
 		if err != nil {
@@ -203,8 +205,11 @@ func (u *users) startCheck(ctx context.Context, a access) (int, error) {
 		for _, p := range out {
 			var f facts
 			known := p.facts.Valid && json.Unmarshal([]byte(p.facts.String), &f) == nil
+			role := p.role
 			if known {
-				if role := a.role(f); role != p.role {
+				knownFacts = append(knownFacts, f)
+				role = a.role(f)
+				if role != p.role {
 					r := store.AuditRecord{Event: "role_changed", Attrs: []any{"user", p.id, "login", p.login,
 						"from", string(p.role), "to", string(role)}}
 					if _, err := tx.ExecContext(ctx, "UPDATE users SET role = ? WHERE id = ?", string(role), p.id); err != nil {
@@ -215,6 +220,9 @@ func (u *users) startCheck(ctx context.Context, a access) (int, error) {
 					}
 					records = append(records, r)
 				}
+			}
+			if role == Admin {
+				res.Admins++
 			}
 			if !a.listOn() || (known && a.allowed(p.issuer, f)) {
 				continue
@@ -236,17 +244,25 @@ func (u *users) startCheck(ctx context.Context, a access) (int, error) {
 				return err
 			}
 			records = append(records, r)
-			ended++
+			res.Ended++
 		}
+		res.NameOnlyAdmins = a.nameOnlyAdmins(knownFacts)
 		return nil
 	})
 	if err != nil {
-		return 0, err
+		return startResult{}, err
 	}
 	for _, r := range records {
 		u.audit.Emit(r)
 	}
-	return ended, nil
+	return res, nil
+}
+
+// startResult is what startCheck found.
+type startResult struct {
+	Ended          int      // people whose sign-ins it ended
+	Admins         int      // people with the admin role after it, the emergency admin aside
+	NameOnlyAdmins []string // FLAGMAN_HUB_ADMINS entries that match only user names
 }
 
 // freeLogin returns want, or want2, want3... whichever is not taken. The transaction holds

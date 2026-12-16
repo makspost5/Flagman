@@ -59,8 +59,9 @@ func (a access) adminBy(f facts) string {
 			}
 			continue
 		}
+		want := asciiLower(strings.TrimSpace(admin))
 		for _, n := range f.Names {
-			if n != "" && strings.EqualFold(admin, n) {
+			if n != "" && asciiLower(n) == want {
 				by = adminName
 			}
 		}
@@ -73,6 +74,34 @@ func (a access) adminBy(f facts) string {
 		}
 	}
 	return by
+}
+
+// nameOnlyAdmins are the FLAGMAN_HUB_ADMINS entries with an @ that match no verified e-mail
+// of these people but equal one of their user names: before 2.0.0 such an entry matched the
+// user name (a UPN of Entra ID or ADFS), and now it makes nobody admin.
+func (a access) nameOnlyAdmins(people []facts) []string {
+	var out []string
+	for _, admin := range a.Admins {
+		if !strings.Contains(admin, "@") {
+			continue
+		}
+		want := asciiLower(strings.TrimSpace(admin))
+		byEmail, byName := false, false
+		for _, f := range people {
+			if normalEmail(f.Email) == want {
+				byEmail = true
+			}
+			for _, n := range f.Names {
+				if asciiLower(n) == want {
+					byName = true
+				}
+			}
+		}
+		if byName && !byEmail {
+			out = append(out, admin)
+		}
+	}
+	return out
 }
 
 // role is admin for the admins of the settings, member for everyone else.

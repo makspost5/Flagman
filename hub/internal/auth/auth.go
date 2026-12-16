@@ -216,13 +216,22 @@ func New(ctx context.Context, db *sql.DB, cfg Config) (*Service, error) {
 	if n > 0 {
 		s.audit("emergency_sessions_ended", "sessions", n)
 	}
-	ended, err := s.users.startCheck(ctx, s.access)
+	res, err := s.users.startCheck(ctx, s.access)
 	if err != nil {
 		return nil, err
 	}
 	if s.access.listOn() {
 		s.log.Info("allowlist on", "emails", len(s.access.AllowedEmails), "domains", len(s.access.AllowedDomains),
-			"sign_ins_ended", ended)
+			"sign_ins_ended", res.Ended)
+	}
+	for _, entry := range res.NameOnlyAdmins {
+		s.log.Warn("a FLAGMAN_HUB_ADMINS entry with an @ matches only verified e-mails, and this one matches "+
+			"a user name, not a verified e-mail; give admin by FLAGMAN_HUB_ADMIN_GROUPS, or have the identity "+
+			"provider send a verified email claim", "entry", entry)
+	}
+	if res.Admins == 0 && (len(cfg.Admins) > 0 || len(cfg.AdminGroups) > 0) {
+		s.log.Warn("nobody known to the hub has the admin role by FLAGMAN_HUB_ADMINS or FLAGMAN_HUB_ADMIN_GROUPS; " +
+			"an admin gets it at their next sign-in if they match, otherwise check these settings")
 	}
 	return s, nil
 }
