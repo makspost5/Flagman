@@ -123,6 +123,63 @@ class PageTests(unittest.TestCase):
         self.assertEqual(dom.first("body").get("data-rev"), "7")
         self.assertIn("updated 2026-01-02 03:04", dom.text)
 
+    def test_page_language_belongs_to_preferences(self):
+        script = """
+        window.addEventListener("load", () => {
+          const prefs = document.getElementById("preferences");
+          document.getElementById("settings").click();
+          if (!prefs.open || document.querySelector("#info [data-lang]")) return;
+          prefs.querySelector('[data-lang="ru"]').click();
+          document.getElementById("closePrefs").click();
+          document.body.dataset.language = document.documentElement.lang + ":" +
+              localStorage.getItem("fm-lang") + ":" + String(prefs.open);
+        });
+        """
+        dom = self._open(model.dump(make_graph()) + script, "?lang=en")
+        self.assertEqual(dom.first("body").get("data-language"), "ru:ru:false")
+
+    def test_graph_panels_leave_zoom_and_layout_unchanged(self):
+        graph = make_graph()
+        graph["conflicts"] = [
+            {"a": "2", "b": "3", "why": "shared file"},
+            {"a": "2", "b": "4", "why": "shared view"},
+        ]
+        script = """
+        window.addEventListener("load", () => {
+          const get = id => document.getElementById(id);
+          const box = get("graph"), node = box.querySelector('.node[data-id="2"]');
+          document.querySelector('[data-zoom="in"]').click();
+          const position = () => JSON.stringify([box.clientWidth, box.clientHeight,
+              box.querySelector("svg").getAttribute("viewBox"), node.getBoundingClientRect()]);
+          const before = position();
+          const steps = [];
+          function check(id) {
+            if (before === position() && !get(id).hidden) steps.push(id);
+          }
+          get("summary").click();
+          check("info");
+          get("attention").click();
+          check("detail");
+          get("conflicts").click();
+          check("info");
+          const line = box.querySelector('.cfl[data-b="4"]');
+          line.dispatchEvent(new MouseEvent("click", {bubbles: true}));
+          box.dispatchEvent(new MouseEvent("mouseleave"));
+          const pair = Array.from(box.querySelectorAll(".node.alarm"), n => n.dataset.id).sort();
+          const reason = get("hints").querySelector(".warning.current");
+          if (pair.join() === "2,4" && line.classList.contains("on") &&
+              reason.textContent.includes("shared view")) check("info");
+          get("dismiss").click();
+          if (before === position() && get("info").hidden && get("detail").hidden) steps.push("closed");
+          get("theme").click();
+          const result = steps.join(",") + ":" + get("completed").textContent;
+          document.body.dataset.panels = result;
+        });
+        """
+        dom = self._open(model.dump(graph) + script, "?lang=en&tab=graph")
+        self.assertEqual(dom.err_text(), "")
+        self.assertEqual(dom.first("body").get("data-panels"), "info,detail,info,info,closed:1 / 4")
+
     def test_page_brand_mark_and_tab_title(self):
         dom = self._open_graph(make_graph(), "?lang=en")
         icon = dom.first("link", rel="icon")
@@ -137,7 +194,7 @@ class PageTests(unittest.TestCase):
         # looping back past both, and its ends stay off the middle of the sides (arrow ports)
         g = make_graph()
         g["conflicts"] = [{"a": "3", "b": "2", "why": "both edit one file"}]
-        for layout, w, h in (("lr", 168, 50), ("tb", 156, 50)):
+        for layout, w, h in (("lr", 212, 78), ("tb", 194, 78)):
             dom = self._open_graph(g, "?lang=en&dir=" + layout)
             self.assertEqual(dom.err_text(), "")
             at = {}
@@ -227,13 +284,13 @@ class PageTests(unittest.TestCase):
             crossings = int(dom.first("div", id="graph").get("data-crossings"))
             self.assertLessEqual(crossings, 22, layout)
 
-    def test_page_conflict_line_only_for_selected_item(self):
-        # A conflict shows as a mark on both items; its line is hidden until one of them is selected.
+    def test_page_live_conflict_and_selection(self):
+        # Active pairs have a permanent line, with extra emphasis on selection.
         g = make_graph()
         g["conflicts"] = [{"a": "3", "b": "2", "why": "both edit one file"}]
         plain = self._open_graph(g, "?lang=en")
         group = plain.first("g", **{"class": "cfl"})
-        self.assertIsNotNone(group)
+        self.assertEqual(group["data-live"], "yes")
         marks = [a for t, a in plain.tags if t == "tspan" and "cfmark" in _classes(a)]
         self.assertEqual(len(marks), 2)
         selected = self._open_graph(g, "?lang=en#3")
@@ -248,6 +305,8 @@ class PageTests(unittest.TestCase):
         g["items"][2]["status"] = "done"  # one side done: nothing left to coordinate
         dom = self._open_graph(g, "?lang=en")
         self.assertEqual(dom.err_text(), "")
+        self.assertNotIn("data-live", dom.first("g", **{"class": "cfl"}))
+        self.assertIsNone(dom.first("tspan", **{"class": "cfmark"}))
         self.assertNotIn("should not run without an agreement", dom.text)
         g["items"][1]["status"] = "done"  # both done
         self.assertNotIn("should not run without an agreement", self._open_graph(g, "?lang=en").text)
@@ -373,7 +432,7 @@ class PageTests(unittest.TestCase):
         self.assertEqual(body.get("data-rev"), "2")
         self.assertEqual(len(dom.nodes()), 5)
         self.assertTrue(body.get("data-vb"))
-        graph_svg = next(a for t, a in dom.tags if t == "svg" and "mark" not in _classes(a))
+        graph_svg = dom.first("svg", **{"class": "diagram"})
         self.assertEqual(graph_svg.get("viewbox"), body.get("data-vb"))
 
     def test_page_keeps_data_when_reload_fails(self):

@@ -28,7 +28,7 @@ func (s *Service) find(ctx context.Context, who auth.Identity, id string) (graph
 	if err != nil {
 		return graph{}, err
 	}
-	if now := s.now(); who.Kind == auth.Bearer && who.User.ID == g.meta.Owner.ID && syncedDue(g.meta.OwnerSyncedAt, now) {
+	if now := s.now(); !g.meta.Archived && who.Kind == auth.Bearer && who.User.ID == g.meta.Owner.ID && syncedDue(g.meta.OwnerSyncedAt, now) {
 		at := store.Stamp(now)
 		if err := setOwnerSynced(ctx, s.db, g.meta.ID, at); err != nil {
 			s.log.Error("owner synced", "err", err) // the request itself still works
@@ -60,7 +60,11 @@ func (s *Service) publish(ctx context.Context, who auth.Identity, snap any, key 
 		if err := insertGraph(ctx, tx, g); err != nil {
 			return err
 		}
-		if err := insertSnapshot(ctx, tx, g.id, 1, canonical(snap), at); err != nil {
+		bodyBytes := canonical(snap)
+		if err := insertSnapshot(ctx, tx, g.id, 1, bodyBytes, at, false); err != nil {
+			return err
+		}
+		if err := saveCard(ctx, tx, g.id, summarize(bodyBytes)); err != nil {
 			return err
 		}
 		if err := replaceLinks(ctx, tx, g.id, subLinks(snap)); err != nil {
@@ -91,6 +95,64 @@ func (s *Service) publish(ctx context.Context, who auth.Identity, snap any, key 
 		s.wakeParents(ctx, created)
 	}
 	return out, err
+}
+
+// Archiving changes the catalog, never the revision or journal. Keep packed
+// revisions on restore so that bringing a graph back is a metadata update.
+func (s *Service) setArchive(ctx context.Context, who auth.Identity, g graph, archived bool) error {
+	id := g.meta.ID
+	latest := g.meta.Rev
+	var packedThrough int64
+	if g.meta.Archived {
+		packedThrough = latest
+	}
+	for {
+		if archived && packedThrough < latest {
+			if err := packHistory(ctx, s.db, id, packedThrough, latest); err != nil {
+				return err
+			}
+			packedThrough = latest
+		}
+		var record *store.AuditRecord
+		err := store.InTx(ctx, s.db, func(tx *sql.Tx) error {
+			cur, err := loadGraph(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if who.User.ID != cur.meta.Owner.ID && !who.Admin() {
+				return ErrNoArchive
+			}
+			if cur.meta.Archived == archived {
+				return nil
+			}
+			// A sync may have added revisions during compression. Release the
+			// write lock and pack just those revisions before changing the flag.
+			if archived && cur.meta.Rev > packedThrough {
+				latest = cur.meta.Rev
+				return nil
+			}
+			if err := markArchived(ctx, tx, id, archived); err != nil {
+				return err
+			}
+			event := "graph_restored"
+			if archived {
+				event = "graph_archived"
+			}
+			record = &store.AuditRecord{Event: event, Attrs: []any{"graph", id, "user", who.User.ID, "owner", cur.meta.Owner.ID, "admin", who.Admin()}}
+			return s.audit.Add(ctx, tx, *record)
+		})
+		if err != nil {
+			return err
+		}
+		if latest > packedThrough && archived {
+			continue
+		}
+		if record != nil {
+			s.audit.Emit(*record)
+			s.streams.notify(id)
+		}
+		return nil
+	}
 }
 
 // remove deletes a graph: its owner may, and an admin on the web.
@@ -155,7 +217,10 @@ func (s *Service) put(ctx context.Context, who auth.Identity, id string, baseRev
 		}
 		rev := cur.meta.Rev + 1
 		waits := nextWaits(cur.waits, snap, cur.meta.LastSeq)
-		if err := insertSnapshot(ctx, tx, id, rev, sent, now); err != nil {
+		if err := insertSnapshot(ctx, tx, id, rev, sent, now, cur.meta.Archived); err != nil {
+			return err
+		}
+		if err := saveCard(ctx, tx, id, summarize(sent)); err != nil {
 			return err
 		}
 		if err := replaceLinks(ctx, tx, id, subLinks(snap)); err != nil {
@@ -197,23 +262,56 @@ func newGraphID() string {
 	return string(b)
 }
 
-// list returns the graphs who can open (today all of them), the most recently updated first.
-// The items waiting on a person come from the graph's stored waits (nextWaits), the rest from
-// its current snapshot.
-func (s *Service) list(ctx context.Context, who auth.Identity, base string) ([]listEntry, error) {
-	out := []listEntry{}
-	err := listGraphs(ctx, s.db, func(m metadata, waits, body string) error {
-		var w map[string]wait
-		if err := json.Unmarshal([]byte(waits), &w); err != nil {
+// PrepareCatalog backfills old installations before serving requests. Each
+// graph commits independently, so interruption does not restart the whole job.
+func PrepareCatalog(ctx context.Context, db *sql.DB) error {
+	ids, err := missingCards(ctx, db)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		err := store.InTx(ctx, db, func(tx *sql.Tx) error {
+			body, err := currentBody(ctx, tx, id)
+			if errors.Is(err, ErrNotFound) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if err := saveCard(ctx, tx, id, summarize([]byte(body))); err != nil {
+				return err
+			}
+			return countExistingNotes(ctx, tx, id)
+		})
+		if err != nil {
 			return err
 		}
-		sum := summarize(body)
-		m.URL = base + "/g/" + m.ID
-		out = append(out, listEntry{metadata: m, Key: sum.key, Title: sum.title, Mine: m.Owner.ID == who.User.ID,
-			Items: itemCount{Total: sum.total, Done: sum.done, Waiting: len(w)}})
-		return nil
-	})
-	return out, err
+	}
+	return nil
+}
+
+func (s *Service) list(ctx context.Context, who auth.Identity, base string, opts listOptions) (graphList, error) {
+	var out graphList
+	rows, err := listGraphs(ctx, s.db, who.User.ID, opts)
+	if err != nil {
+		return out, err
+	}
+	if opts.preview {
+		if len(rows) > opts.limit {
+			out.More = true
+			rows = rows[:opts.limit]
+		}
+		out.Counts, err = catalogCounts(ctx, s.db, who.User.ID, opts)
+		if err != nil {
+			return out, err
+		}
+	}
+	for i := range rows {
+		rows[i].Mine = rows[i].Owner.ID == who.User.ID
+		rows[i].URL = base + "/g/" + rows[i].ID
+	}
+	out.Graphs = rows
+	return out, nil
 }
 
 // Bounds of the subgraph summary walk (design "Levels and cycles"): how many levels it
@@ -364,7 +462,7 @@ func (s *Service) subgraphs(ctx context.Context, g graph, base string) ([]subgra
 		}
 		if l := walk.cache[it.Sub]; part.available && l.found {
 			sum := part.sum
-			task := summarize(l.body)
+			task := summarize([]byte(l.body))
 			info.Available, info.Cycle = true, part.cycle
 			info.subgraphDetail = &subgraphDetail{Title: task.title, Key: task.key, Owner: l.g.meta.Owner,
 				URL: base + "/g/" + it.Sub, Rev: l.g.meta.Rev, UpdatedAt: l.g.meta.UpdatedAt,
@@ -399,7 +497,7 @@ func (s *Service) parents(ctx context.Context, id, base string) ([]parentInfo, e
 		if err != nil {
 			return nil, err
 		}
-		info := parentInfo{Graph: l.Graph, Item: l.Item, Title: summarize(body).title, URL: base + "/g/" + l.Graph,
+		info := parentInfo{Graph: l.Graph, Item: l.Item, Title: summarize([]byte(body)).title, URL: base + "/g/" + l.Graph,
 			updatedAt: p.meta.UpdatedAt}
 		for _, it := range snapItems(body) {
 			if it.ID == l.Item {

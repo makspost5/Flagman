@@ -6,6 +6,7 @@ package graphs
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -59,6 +60,34 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	api.JSON(w, http.StatusOK, g.meta)
+}
+
+// SetArchive is PUT /api/v1/graphs/{id}/archive.
+func (s *Service) SetArchive(w http.ResponseWriter, r *http.Request) {
+	who, g, ok := s.graphOf(w, r)
+	if !ok {
+		return
+	}
+	if who.User.ID != g.meta.Owner.ID && !who.Admin() {
+		s.fail(w, "archive", ErrNoArchive)
+		return
+	}
+	var req struct {
+		Archived *bool `json:"archived"`
+	}
+	if !api.ReadJSON(w, r, api.SmallBody, &req) {
+		return
+	}
+	if req.Archived == nil {
+		api.Invalid(w, "archived", "archived must be a boolean")
+		return
+	}
+	if err := s.setArchive(r.Context(), who, g, *req.Archived); err != nil {
+		s.fail(w, "archive", err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // Delete is DELETE /api/v1/graphs/{id}.
@@ -187,7 +216,7 @@ func (s *Service) fail(w http.ResponseWriter, op string, err error) {
 	switch {
 	case errors.Is(err, ErrNotFound), errors.Is(err, ErrNoEntry):
 		api.Error(w, http.StatusNotFound, "not_found", err.Error())
-	case errors.Is(err, ErrNotOwner), errors.Is(err, ErrNoDelete), errors.Is(err, ErrAgentNotOwner),
+	case errors.Is(err, ErrNoArchive), errors.Is(err, ErrNotOwner), errors.Is(err, ErrNoDelete), errors.Is(err, ErrAgentNotOwner),
 		errors.Is(err, ErrWrongChannel), errors.Is(err, ErrNoHide):
 		api.Error(w, http.StatusForbidden, "forbidden", err.Error())
 	case errors.Is(err, ErrTooManyStreams):
@@ -285,14 +314,74 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request) {
 		api.Unauthorized(w)
 		return
 	}
-	graphs, err := s.list(r.Context(), who, s.base(r))
+	q := r.URL.Query()
+	opts := listOptions{preview: q.Get("preview") == "1", limit: 24}
+	if q.Has("archived") {
+		if q.Get("archived") != "0" && q.Get("archived") != "1" {
+			api.Invalid(w, "archived", "archived must be 0 or 1")
+			return
+		}
+		opts.archived = q.Get("archived") == "1"
+	}
+	if q.Has("show_completed") {
+		if q.Get("show_completed") != "0" && q.Get("show_completed") != "1" {
+			api.Invalid(w, "show_completed", "show_completed must be 0 or 1")
+			return
+		}
+		opts.hideDone = q.Get("show_completed") == "0"
+	}
+	if opts.preview {
+		opts.scope = q.Get("scope")
+		if opts.scope != "" && opts.scope != "all" && opts.scope != "mine" && opts.scope != "waiting" {
+			api.Invalid(w, "scope", "scope must be all, mine or waiting")
+			return
+		}
+		opts.query = strings.ToLower(strings.TrimSpace(q.Get("q")))
+		if len(opts.query) > 512 {
+			api.Invalid(w, "q", "search text is too long")
+			return
+		}
+		if q.Has("limit") {
+			v, err := strconv.Atoi(q.Get("limit"))
+			if err != nil || v < 1 || v > 60 {
+				api.Invalid(w, "limit", "limit must be between 1 and 60")
+				return
+			}
+			opts.limit = v
+		}
+		if q.Has("offset") {
+			v, err := strconv.Atoi(q.Get("offset"))
+			if err != nil || v < 0 {
+				api.Invalid(w, "offset", "offset must be non-negative")
+				return
+			}
+			opts.offset = v
+		}
+	}
+	out, err := s.list(r.Context(), who, s.base(r), opts)
 	if err != nil {
 		s.fail(w, "list graphs", err)
 		return
 	}
-	api.JSON(w, http.StatusOK, struct {
-		Graphs []listEntry `json:"graphs"`
-	}{graphs})
+	if !opts.preview {
+		api.JSON(w, http.StatusOK, out)
+		return
+	}
+	body, err := json.Marshal(out)
+	if err != nil {
+		s.fail(w, "encode catalog", err)
+		return
+	}
+	// Validate the actual page, including owner details, filters and journal changes.
+	sum := sha256.Sum256(body)
+	tag := `"` + hex.EncodeToString(sum[:]) + `"`
+	w.Header().Set("ETag", tag)
+	if notModified(r, tag) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	writeRaw(w, http.StatusOK, body)
 }
 
 // Subgraphs is GET /api/v1/graphs/{id}/subgraphs: the items linked to other graphs, each with

@@ -60,14 +60,15 @@ func replayFrom(lastID string, since string, sinceGiven bool, lastSeq int64) (in
 
 // sent is what a stream has sent so far.
 type sent struct {
-	seq     int64     // the last entry, or where the replay starts
-	rev     int64     // the last snapshot revision; 0: none yet
-	owner   string    // the owner in the last graph event; "": none yet
-	synced  string    // its owner_synced_at; "" for null
-	graphAt time.Time // when the last graph event went
+	seq      int64 // the last entry, or where the replay starts
+	rev      int64 // the last snapshot revision; 0: none yet
+	archived bool
+	owner    string    // the owner in the last graph event; "": none yet
+	synced   string    // its owner_synced_at; "" for null
+	graphAt  time.Time // when the last graph event went
 }
 
-// graphDue reports whether the graph event should go now: none went yet, the owner changed,
+// graphDue reports whether the graph event should go now: none went yet, the owner or archive state changed,
 // or owner_synced_at moved and the last graph event is at least every old.
 func graphDue(s sent, m metadata, now time.Time, every time.Duration) bool {
 	synced := ""
@@ -75,7 +76,7 @@ func graphDue(s sent, m metadata, now time.Time, every time.Duration) bool {
 		synced = *m.OwnerSyncedAt
 	}
 	switch {
-	case s.owner == "" || s.owner != m.Owner.ID:
+	case s.owner == "" || s.owner != m.Owner.ID || s.archived != m.Archived:
 		return true
 	case s.synced != synced:
 		return now.Sub(s.graphAt) >= every

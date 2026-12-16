@@ -12,6 +12,19 @@ run it for a team, install it with [Docker Compose](../docs/hub/install.md),
 [systemd](../docs/hub/install-systemd.md) or [Kubernetes](../docs/hub/install-kubernetes.md),
 then see [Operating the hub](../docs/hub/operations.md).
 
+## Catalog storage
+
+At startup the hub fills missing catalog rows from current snapshots and journal counts.
+This happens once for existing graphs after upgrading. The operation resumes after an
+interruption. Later snapshot writes update the summary in the same transaction. New
+journal entries update the note count. The catalog reads these rows without loading
+snapshots or journal text. The tab validates its last cached first page before reuse.
+
+The active catalog and Archive use separate ranges of the same indexes. The hub
+compresses archived revisions individually with gzip when it saves space. Restoring
+a graph leaves those revisions compressed. SQLite can reuse the freed pages even if
+the database file stays the same size.
+
 ## Run
 
 Binary (Go 1.26 or newer):
@@ -73,8 +86,10 @@ path instead of `NAME`. Setting both is an error.
 | `FLAGMAN_HUB_OIDC_GROUPS_CLAIM` | `groups` | ID token claim with the person's groups, for `FLAGMAN_HUB_ADMIN_GROUPS`. |
 | `FLAGMAN_HUB_TRUSTED_PROXIES` | empty | Addresses or CIDR ranges of the sign-in proxy (`oauth2-proxy`), comma-separated. Turns on the trusted header mode. Never list a plain reverse proxy here: the hub would take people from its headers. |
 | `FLAGMAN_HUB_REVERSE_PROXIES` | empty | Addresses or CIDR ranges of other reverse proxies in front of the hub (nginx, Traefik), comma-separated. The hub takes the client's address from the `X-Forwarded-For` they append, for limits, `/device` and the audit; it never takes people from their headers. List only the proxies' own addresses, and each must append the address it got the request from (nginx `$proxy_add_x_forwarded_for`); otherwise clients can make up their address. |
-| `FLAGMAN_HUB_ADMINS` | empty | IdP user names or e-mails, comma-separated, that get the `admin` role. |
+| `FLAGMAN_HUB_ADMINS` | empty | IdP user names or e-mails, comma-separated, that get the `admin` role. An entry with an `@` matches only an e-mail the IdP verified, never a user name. |
 | `FLAGMAN_HUB_ADMIN_GROUPS` | empty | Groups, comma-separated, whose members get the `admin` role. |
+| `FLAGMAN_HUB_ALLOWED_EMAILS` | empty | E-mails in ASCII, comma-separated (or one per line in a `_FILE`), of the people who may sign in. With this or the next setting set, nobody else gets in: [Sign-in](#sign-in), "Who may sign in". |
+| `FLAGMAN_HUB_ALLOWED_DOMAINS` | empty | E-mail domains, comma-separated, such as `example.com`, whose people may sign in. Matches the part after `@` exactly: `example.com` does not let in `dev.example.com`. When the hub signs in with Google itself, matches the account's Workspace domain instead (the `hd` claim); behind `oauth2-proxy` it matches the domain of `X-Forwarded-Email`. |
 | `FLAGMAN_HUB_EMERGENCY_PASSWORD` | empty | Password of the emergency admin, at least 16 characters. Empty: the emergency admin is off. Prefer `FLAGMAN_HUB_EMERGENCY_PASSWORD_FILE`. |
 
 ## Endpoints
@@ -91,17 +106,25 @@ path instead of `NAME`. Setting both is an error.
 | `/auth/signout` | End the browser's session (`POST`). |
 | `/device` | The person confirms a sign-in of `fm` (device flow). |
 | `/tokens` | The person's sign-ins of `fm`, to revoke; admins also revoke everyone's. |
-| `/` | The main page. A signed-in person sees "My graphs" and "All graphs on the hub", each with its title, owner, progress, the items waiting on a person and the last change. |
-| `/g/{id}` | The graph's page: the graph and its list, the card of an item with its notes, answers to the item's question and comments, a box to change the item's status and stage, and its history. An item linked to another graph shows that graph's progress and a link to it instead of the box, and the graph lists the graphs it is a subgraph of. It updates live. Someone not signed in goes to `/signin` first and comes back. |
+| `/` | The main page. Switch between Overview and Table, search by key, title or owner, filter by ownership or pending answers and open notes directly. |
+| `/g/{id}` | The graph and list update live. Open an item to answer a question, change its status or see its history. The status menu sets completed stages automatically. An item linked to another graph shows that graph's progress and a link to it instead of the status menu, and the graph lists the graphs it is a subgraph of. Use the Notes button beside the zoom controls to read or write notes on the graph or an item. Someone not signed in goes to `/signin` first and comes back. |
 | `/api/v1/info` | Hub and protocol version, limits. No credentials. |
 | `/api/v1/device/code`, `/api/v1/token`, `/api/v1/token/revoke` | Sign-in of `fm` (`POST`), see [protocol](../docs/hub/protocol.md#authentication). |
 | `/api/v1/me` | The signed-in person: id, login, name and role. |
 | `/api/v1/graphs`, `/api/v1/graphs/{id}`, `/api/v1/graphs/{id}/snapshot` | List the graphs, publish a graph, its metadata and delete, read and replace its snapshot, see [protocol](../docs/hub/protocol.md#snapshots). The hub keeps the last 200 snapshots of each graph. Links to graphs are built from `FLAGMAN_HUB_BASE_URL`; set it behind a proxy, or they use the address and scheme the request came with. |
+| `/api/v1/graphs/{id}/archive` | Owners and web admins can [archive or restore](../docs/hub/protocol.md#put-apiv1graphsidarchive) a graph for the whole team. |
 | `/api/v1/graphs/{id}/entries`, `/api/v1/graphs/{id}/entries/{seq}/hide` | The graph's journal: read and add entries, hide one, see [protocol](../docs/hub/protocol.md#journal-entries). |
 | `/api/v1/graphs/{id}/items/{item}/history` | When the item's status and stage changed and who changed them, see [protocol](../docs/hub/protocol.md#moves-from-the-web). |
 | `/api/v1/graphs/{id}/export` | The graph, its snapshot, its whole journal and the history of its items in one JSON document. Each export is in the [audit](#audit). |
 | `/api/v1/graphs/{id}/subgraphs`, `/api/v1/graphs/{id}/parents` | Subgraphs: the graph's items linked to other graphs with their progress and status, and the items of other graphs that link to this one, see [protocol](../docs/hub/protocol.md#get-apiv1graphsidsubgraphs). The status follows subgraphs of subgraphs up to 8 levels down; a cycle is shown, never refused. |
 | `/api/v1/graphs/{id}/stream` | Live updates of the graph for open pages (server-sent events), see [protocol](../docs/hub/protocol.md#live-updates-sse); a change in a subgraph sends the `subgraph` event. At most 20 open streams per person. |
+
+**User settings.** Select your initial in the upper right to change the interface language
+and theme, manage fm sign-ins or connect a device. Language and theme are saved per account
+in the current browser. The hub uses the browser language and system theme until you choose.
+On the home page and in Archive, switch between your graphs and all graphs or search by
+title, key or owner. Clear **Show completed** to hide finished graphs in both sections.
+The browser remembers this setting per account.
 
 **The live stream behind a proxy.** A stream is a response that stays open; the hub sends a
 `: ping` every 20 seconds and `X-Accel-Buffering: no`, so nginx passes events on at once.
@@ -147,15 +170,63 @@ The hub warns in its log while the emergency admin is on. Unset the setting once
 Every start of the hub ends the emergency admin's sessions, so after unsetting or changing the
 password nobody stays signed in with the old one.
 
+**Who may sign in.** Without a list, everyone the identity provider signs in gets in: with a
+company's IdP, only staff have accounts. With `FLAGMAN_HUB_ALLOWED_EMAILS` or
+`FLAGMAN_HUB_ALLOWED_DOMAINS` set, only these people get in, plus the admins by e-mail of
+`FLAGMAN_HUB_ADMINS` and the members of `FLAGMAN_HUB_ADMIN_GROUPS`; the emergency admin is not
+affected. Only e-mails count, compared without case (ASCII only; an e-mail with other letters
+matches nothing), and only when the IdP marks them verified (the `email_verified` claim), the
+same as for `FLAGMAN_HUB_ADMINS`; never user names, which people choose themselves on a public
+IdP. So an admin named by user name in `FLAGMAN_HUB_ADMINS` gets the `admin` role only once the
+list lets them in by their e-mail. With Google, a domain entry matches only accounts of that
+Google Workspace domain (the `hd` claim of the ID token): anyone can make a personal Google
+account with an address at your domain, and Google marks it verified. A team on personal Gmail
+accounts lists them in `FLAGMAN_HUB_ALLOWED_EMAILS`. The `hd` check applies only when the hub
+signs in with Google itself (OIDC): behind `oauth2-proxy` the hub sees no `hd`, and a domain
+entry matches the domain of `X-Forwarded-Email`; restrict the domain in `oauth2-proxy` instead
+(`--email-domain`, and for Google Workspace its Google provider's group or domain options) or
+use `FLAGMAN_HUB_ALLOWED_EMAILS`. In the trusted header mode the hub takes
+`X-Forwarded-Email` as verified, since `oauth2-proxy` passes only verified e-mails (unless it
+runs with `--insecure-oidc-allow-unverified-email`), and when there is no e-mail header, a user
+header that is an e-mail. Someone not on the list sees a page that says so (`403`), without
+anything about the list, and gets no session; the hub adds no person for them. Since `/device`
+needs a web session, they cannot sign `fm` in either. The check runs at every sign-in, and in
+the trusted header mode within a minute, like the role. The list changes only with a restart:
+at start, when the list is on, the hub ends the web sessions and `fm` sign-ins of everyone it
+keeps out, decided from what their last sign-in said (stored with the person). People who have
+not signed in since the hub began to store it (migration 0009) are signed out once and sign in
+again. A refused sign-in also ends any sign-ins the hub still holds for that person.
+Refusals are logged with the e-mail (only its domain when the IdP did not verify it) and the
+client's address and are in the [audit](#audit).
+
+**Public identity providers.** With Google, GitLab.com or Microsoft personal accounts anyone
+can make an account. When `FLAGMAN_HUB_OIDC_ISSUER` is `https://accounts.google.com`,
+`https://gitlab.com` or `https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0`
+and neither list is set, the hub refuses to start and names the two settings. Other public
+providers are not on this list; set the allowlist for them too. Microsoft's ID tokens for
+personal accounts may carry no `email_verified` claim; then the hub counts no e-mail as
+verified and the list lets nobody in but admins by group (Microsoft personal accounts have
+none), so that issuer is of little use with the hub.
+[The install guide](../docs/hub/install.md#sign-in-with-google) shows Google.
+
+**Open without sign-in.** Graph data needs a session or a token, and anything else answers
+`401`. These stay open: `/healthz`, `/readyz`, `/version`, `/api/v1/info` (versions and
+limits), the sign-in pages (`/signin`, `/auth/*`, `/device`, the device flow endpoints of
+`fm`), the web app's static files, and `/metrics` (routes and counts only, no graph data; move
+it off the public address with `FLAGMAN_HUB_METRICS_ADDR`).
+
 **Roles.** Everyone who signs in is a `member`: reads every graph, comments, answers, moves
 items of any graph and publishes their own graphs. A move from the web never changes the
 snapshot: the owner's `fm` applies it to the owner's graph, unless the owner changed the item
 meanwhile. People named in `FLAGMAN_HUB_ADMINS` (by IdP user name, or by an e-mail the IdP marks
-verified; groups are the safer choice) or in a group from
-`FLAGMAN_HUB_ADMIN_GROUPS` are `admin`: they also hide entries, delete and hand over graphs,
-revoke tokens and read the audit. The role is set again at every sign-in (with the trusted
-proxy, within a minute), so a person removed from the group is a member from their next
-sign-in. Group names match with or without Keycloak's leading `/`.
+verified: an entry with an `@` never matches a user name; groups are the safer choice) or in a
+group from `FLAGMAN_HUB_ADMIN_GROUPS` are `admin`: they also hide entries, delete and hand over
+graphs, revoke tokens and read the audit. The role is set again at every sign-in (with the
+trusted proxy, within a minute), so a person removed from the group is a member from their next
+sign-in, and at every start from what the person's last sign-in said, so a person removed from
+`FLAGMAN_HUB_ADMINS` is a member from the restart (`role_changed` in the audit), or from their
+next sign-in if they have not signed in since migration 0009.
+Group names match with or without Keycloak's leading `/`.
 
 **Logins.** A person's `@login` comes from the IdP user name, or the part of the e-mail before
 `@`, in lower case. It is given once and kept; if it is taken, the hub adds a number (`ivan2`).
@@ -191,18 +262,24 @@ tokens never are.
 JSON lines on stdout, one per request: method, path, status, duration; audit events as lines
 with `"msg":"audit"`. Query strings and request bodies are never logged; paths are cut at 256
 bytes. Health checks and scrapes of `/metrics` are logged at `debug` level. The start line
-gives the schema version and how many migrations were applied.
+gives the schema version, how many migrations were applied and whether the allowlist is on.
 
 ## Audit
 
 The hub records these actions in the `audit` table of its database and as `"msg":"audit"`
 lines on stdout: `sign_in`, `sign_out`, `role_changed`, `device_approved`, `device_denied`,
-`token_issued`, `token_revoked`, `emergency_sessions_ended`, `graph_published`,
-`item_moved`, `entry_hidden`, `graph_exported` and `graph_deleted`. A record names the person and the
+`token_issued`, `token_revoked`, `emergency_sessions_ended`, `sign_in_refused`,
+`access_removed`, `graph_published`, `graph_archived`, `graph_restored`, `item_moved`,
+`entry_hidden`, `graph_exported` and
+`graph_deleted`. A record names the person and the
 graph by id, and may include the login and the client's address; it stays when they are
 deleted, and the hub never removes records: keep or trim the table by your data-protection
 rules. `sign_in_failed` goes to stdout only: anyone can cause it, and the table must not
-grow with it.
+grow with it. `sign_in_refused` (the allowlist turned someone away) has the e-mail (only
+`@domain` when the IdP did not verify it), whether the IdP verified it, the client's address, and the person if the hub knew them; it needs an
+account at the IdP, so the table keeps it, but at most 100 an hour (more go to stdout only),
+and in the trusted header mode at most one a minute per person. `access_removed` is written at
+start for each person whose sessions and `fm` sign-ins the allowlist ended.
 
 When an entry is hidden, its text and the reason are kept in the audit table only (column
 `private`), never on stdout, so that a secret pasted into the journal does not spread into
@@ -221,6 +298,15 @@ SQLite in WAL mode through a pure Go driver (no CGO). Schema migrations are buil
 binary and applied at start. A hub refuses to start on a database written by a newer hub;
 run the newer version or restore a backup made for this one. `flagman-hub backup` makes
 backups while the hub runs; `flagman-hub restore` puts one back ([Restore](../docs/hub/operations.md#restore)).
+
+Upgrading to schema 9 (who may sign in): an entry of `FLAGMAN_HUB_ADMINS` with an `@` now
+matches only an e-mail the IdP marks verified, never a user name, and every start sets the
+roles again. Entra ID and ADFS send user names with an `@` (UPNs), and Entra ID often sends no
+`email_verified`: an admin named by UPN loses the role. Before you upgrade, give admin by
+`FLAGMAN_HUB_ADMIN_GROUPS`, or have the IdP send a verified `email` claim. The log warns about an
+entry that matches a user name but no verified e-mail when that person signs in and at every later
+start (not at the first one: the hub knows nobody's e-mail yet), and at start when nobody known to
+the hub is admin. The emergency admin gets you in meanwhile if `FLAGMAN_HUB_EMERGENCY_PASSWORD` is set.
 
 Upgrading to schema 6 (moves from the web): the hub starts the history of items of each
 graph already there at the `rev` the graph has at the upgrade, and nothing before it is

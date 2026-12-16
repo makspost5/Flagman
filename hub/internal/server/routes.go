@@ -44,6 +44,7 @@ func addRoutes(mux *http.ServeMux, o Options) {
 		mux.HandleFunc("DELETE /api/v1/graphs/{id}", g.Delete)
 		mux.HandleFunc("GET /api/v1/graphs/{id}/snapshot", g.GetSnapshot)
 		mux.HandleFunc("PUT /api/v1/graphs/{id}/snapshot", g.PutSnapshot)
+		mux.HandleFunc("PUT /api/v1/graphs/{id}/archive", g.SetArchive)
 		mux.HandleFunc("GET /api/v1/graphs/{id}/export", g.Export)
 		mux.HandleFunc("GET /api/v1/graphs/{id}/entries", g.Entries)
 		mux.HandleFunc("POST /api/v1/graphs/{id}/entries", g.AddEntry)

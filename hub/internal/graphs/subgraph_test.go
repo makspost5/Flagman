@@ -269,6 +269,33 @@ func TestSubgraphsUnavailable(t *testing.T) {
 	}
 }
 
+// TestSubgraphsOfArchivedGraph: an archived subgraph, whose snapshots the hub keeps
+// compressed, still gives its parents its progress, and an archived parent is still a parent.
+func TestSubgraphsOfArchivedGraph(t *testing.T) {
+	h := newHub(t)
+	ivan := h.person("ivan")
+	long := strings.Replace(subItemJSON("B1", "done", 1, ""), `"status"`, `"summary":"`+strings.Repeat("long text ", 200)+`","status"`, 1)
+	b := h.publish(ivan, subSnap("B", long, subItemJSON("B2", "todo", -1, "")))
+	a := h.publish(ivan, subSnap("A", subItemJSON("A1", "todo", -1, b.ID)))
+	before := h.subgraphs(a.ID, bearer(ivan))
+	for _, id := range []string{a.ID, b.ID} {
+		if rec := h.call("PUT", "/api/v1/graphs/"+id+"/archive", `{"archived":true}`, web("ivan")); rec.Code != 204 {
+			t.Fatalf("archive: %d %s", rec.Code, rec.Body)
+		}
+	}
+	var packed int
+	if err := h.st.DB.QueryRow("SELECT count(*) FROM snapshots WHERE graph_id = ? AND packed IS NOT NULL", b.ID).Scan(&packed); err != nil || packed != 1 {
+		t.Fatalf("packed snapshots of B: %d %v", packed, err)
+	}
+	after := h.subgraphs(a.ID, bearer(ivan))
+	if len(after.Subgraphs) != 1 || !after.Subgraphs[0].Available || after.Subgraphs[0].Status != "doing" || !reflect.DeepEqual(before, after) {
+		t.Fatalf("subgraphs after archiving: %+v, before: %+v", after, before)
+	}
+	if rec := h.call("GET", "/api/v1/graphs/"+b.ID+"/parents", "", bearer(ivan)); rec.Code != 200 || !strings.Contains(rec.Body.String(), a.ID) {
+		t.Fatalf("parents after archiving: %d %s", rec.Code, rec.Body)
+	}
+}
+
 func TestParents(t *testing.T) {
 	h := newHub(t)
 	ivan, maria := h.person("ivan"), h.person("maria")

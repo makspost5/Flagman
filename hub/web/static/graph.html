@@ -7,50 +7,74 @@
 <title>Flagman hub</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/graph.css">
+<link rel="stylesheet" href="/profile.css">
+<script src="/profile.js" defer></script>
 <script src="/graph.js" defer></script>
 </head>
 <body>
 <div class="wrap">
   <header class="top">
-    <nav class="parents" id="parents" hidden></nav>
-    <img class="mark" src="/favicon.svg" alt="">
-    <h1 id="title"></h1>
-    <span class="sub" id="sub"></span>
-    <span class="who" id="who"></span>
+    <a class="brandLink" href="/?scope=all" data-tt="allGraphs"><img class="mark" src="/favicon.svg" alt="Flagman"></a>
+    <h1><button id="title" aria-controls="info" data-tt="overview"></button></h1>
+    <div class="tabs group">
+      <button data-tab="graph" data-tt="tabGraph"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h6v6H4z M14 14h6v6h-6z M7 10v4q0 3 3 3h4"/></svg> <span data-t="tabGraph"></span></button>
+      <button data-tab="list" data-tt="tabList"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11"/></svg> <span data-t="tabList"></span></button>
+    </div>
+    <div class="tools">
+      <button id="attention" hidden></button>
+      <button id="theme" data-tt="theme"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 14A9 9 0 0 1 10 4 9 9 0 1 0 20 14Z"/></svg></button>
+      <button id="full" data-tt="full"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6"/></svg></button>
+      <button type="button" id="profile" aria-haspopup="dialog" hidden></button>
+    </div>
   </header>
+  <nav class="parents" id="parents" hidden></nav>
   <p class="banner" id="stale" hidden></p>
   <p class="banner" id="conn" hidden></p>
   <p class="banner error" id="err" hidden></p>
-  <div class="bar" id="bar"></div>
-  <div class="legend" id="legend"></div>
-  <ul class="hints" id="hints"></ul>
-  <div class="folds">
-    <details id="sessionsBox"><summary data-t="sessions"></summary><div class="sessions" id="sessions"></div></details>
-    <details id="changes" hidden><summary data-t="changes"></summary><ol class="changes" id="changeList"></ol></details>
+  <div class="overview">
+    <button class="summary" id="summary" aria-controls="info" data-tt="overview">
+      <b id="percentage"></b><span id="completed"></span><span class="bar" id="bar"></span><span id="remaining"></span>
+    </button>
+    <div class="legend" id="legend"></div>
+    <button id="restore" data-tt="full" hidden>↙</button>
+    <button id="conflicts" hidden></button>
   </div>
-  <nav class="tabs">
-    <button type="button" data-tab="graph" data-t="tabGraph"></button>
-    <button type="button" data-tab="list" data-t="tabList"></button>
-    <span class="sep"></span>
-    <button type="button" data-dir="lr" data-t="dirLr" data-tt="dirLrTip"></button>
-    <button type="button" data-dir="tb" data-t="dirTb" data-tt="dirTbTip"></button>
-    <button type="button" id="notesBtn" class="notesBtn"></button>
-    <span class="langs"><button type="button" data-lang="ru">RU</button><button type="button" data-lang="en">EN</button></span>
-  </nav>
   <div class="main nodetail">
     <div class="left">
       <div class="graphwrap" id="graphwrap">
         <div class="graphbox" id="graph"></div>
-        <div class="zoomctl">
-          <button type="button" data-zoom="in" data-tt="zoomIn">+</button>
-          <button type="button" data-zoom="out" data-tt="zoomOut">−</button>
-          <button type="button" data-zoom="fit" data-t="fit" data-tt="fitTip"></button>
-        </div>
         <div class="ghelp" data-t="help"></div>
       </div>
       <div class="list" id="list" hidden></div>
     </div>
+    <div class="bottomTools">
+      <button id="notesBtn" class="notesBtn" aria-controls="detail" aria-expanded="false">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3.5h14A1.5 1.5 0 0 1 20.5 5v9.5l-6 6H5A1.5 1.5 0 0 1 3.5 19V5A1.5 1.5 0 0 1 5 3.5Z M14.5 20.5V16q0-1.5 1.5-1.5h4.5 M8 8h8 M8 12h5"/></svg>
+        <span data-t="notes"></span><b id="noteCount"></b>
+      </button>
+      <div class="zoomctl">
+        <div class="tabs group">
+          <button data-dir="lr" data-tt="dirLrTip">→</button>
+          <button data-dir="tb" data-tt="dirTbTip">↓</button>
+        </div>
+        <button data-zoom="out" data-tt="zoomOut">−</button>
+        <button data-zoom="fit" id="scale" data-tt="fitTip">100%</button>
+        <button data-zoom="in" data-tt="zoomIn">+</button>
+        <button data-zoom="fit" data-t="fit" data-tt="fitTip"></button>
+      </div>
+    </div>
     <aside class="detail" id="detail" hidden></aside>
+    <aside id="info" class="panel" hidden>
+      <button class="close" id="dismiss" data-tt="close">×</button>
+      <h3 id="infoTitle"></h3>
+      <div class="sub" id="sub"></div>
+      <div id="totals"></div>
+      <div class="bar" id="infoBar"></div>
+      <div class="legend" id="infoLegend"></div>
+      <ul class="hints" id="hints"></ul>
+      <details id="sessionsBox"><summary data-t="sessions"></summary><div class="sessions" id="sessions"></div></details>
+      <details id="changes" hidden><summary data-t="changes"></summary><ol class="changes" id="changeList"></ol></details>
+    </aside>
   </div>
 </div>
 </body>

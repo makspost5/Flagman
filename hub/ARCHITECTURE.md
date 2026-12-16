@@ -82,6 +82,8 @@ has no package-level state: tests build as many hubs as they need.
 - `tokens.go` and `users.go` are its stores;
 - `device_api.go`, `device_pages.go` and `handlers.go` are its handlers;
 - `client_addr.go` works out the caller's address.
+- `access_rules.go` holds its pure decisions: the role, the allowlist and the public identity
+  providers.
 
 ## Errors
 

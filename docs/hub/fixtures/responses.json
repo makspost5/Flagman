@@ -124,6 +124,10 @@
    "last_seq": 3
   }
  },
+ "PUT /api/v1/graphs/{id}/archive": {
+  "status": 204,
+  "body": null
+ },
  "GET /api/v1/graphs/{id} (unauthorized)": {
   "status": 401,
   "body": {

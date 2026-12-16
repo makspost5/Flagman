@@ -28,6 +28,21 @@ All notable changes to Flagman are listed here. The format follows
   stop clears itself once the hub is updated (the next sync sees another hub version and
   sends the snapshot), after a plugin update, or with `fm hub publish TASK`. Graphs without
   such a link are not affected.
+- The hub catalog has a searchable Archive and a Show completed checkbox (#109). Owners and
+  web admins can archive and restore graphs. The hub compresses archived snapshots
+  when this saves space and keeps their history and links intact.
+- Who may sign in to the hub (#106): `FLAGMAN_HUB_ALLOWED_EMAILS` and
+  `FLAGMAN_HUB_ALLOWED_DOMAINS` let in only these people, the admins by e-mail and the members
+  of the admin groups, by an e-mail the IdP marks verified, never by user name (with Google, a
+  domain matches the Workspace domain, `hd`). An entry of `FLAGMAN_HUB_ADMINS` with an `@`
+  matches only the verified e-mail, and every start sets the roles again. Someone not on the list gets a `403` page,
+  no session and no `fm` sign-in, and the refusal is logged and in the audit
+  (`sign_in_refused`). The check runs at every sign-in, and within a minute behind the trusted
+  proxy; at start the hub ends the sessions and `fm` tokens of everyone the list keeps out
+  (`access_removed`). With Google, GitLab.com or Microsoft personal accounts as the issuer and
+  no list, the hub does not start. The install guide shows sign-in with Google, and the README
+  lists what stays open without sign-in. Migration 0009 stores with each person what their last
+  sign-in said (verified e-mail, user name, groups, Google's `hd`).
 - Status and stage of an item from the hub's web page (#102): a new journal entry kind,
   `move`, written from the card of an item (`status`, `stage`, `base_rev`; feature
   `item_moves` in `/api/v1/info`); a move based on an older snapshot is taken while its item
@@ -41,17 +56,23 @@ All notable changes to Flagman are listed here. The format follows
   `item_changes`), and the card shows it.
 - An item linked to a subgraph gets its status and stage from that graph, so the hub refuses a
   move of it from the web (`409 subgraph_status`, field `item`), for the status and for the
-  stage alike, and its card shows no move box, only a line saying that the status comes from
+  stage alike, and its card shows the status without the menu, with a line saying that it comes from
   the subgraph. A move written before the owner linked the item is not applied by `fm`
   ("the item follows a subgraph"), and the page shows no pending mark for it.
+- The standalone page and the hub now show progress and active conflicts
+  above a full-width graph with color-coded items. Cards open over the graph. Both pages have a
+  full-screen view and a theme switch. The hub catalog has an Overview with miniature graphs
+  and a Table. Both use paged SQLite summaries, with search, filters, note counts and
+  conditional requests for unchanged pages. The account menu saves language and theme per user in the
+  browser and links to device sign-in and active sessions.
 - Graph list on the hub (#101): `GET /api/v1/graphs` lists the graphs a signed-in person can
   open, each with its title, owner, progress (items done of all) and the items waiting on a
-  person. The hub's main page shows them as "My graphs" and "All graphs on the hub"; until now
-  a graph could be opened only by the link its owner shared.
-- The hub's graph page shows its card only when there is something to show: the graph takes the
-  whole width until an item is picked, the notes on the whole graph open from a "Notes" button,
-  and the box for a comment opens from a button (it is open at once when the item waits for an
-  answer or a draft is kept). An item without notes shows no notes block.
+  person. The catalog can show all graphs, just your own or those waiting for an answer.
+- The hub's item card has one status menu. It marks earlier stages complete as you move
+  through the workflow, with a short window to undo a request before sending it.
+  The Notes button beside the zoom controls opens a journal with filters for graph and
+  task notes. Search by task ID or title to attach a note. Items waiting for an answer
+  still open the answer box in the card.
 - Team hub skeleton in `hub/` (2.0.0, #56): the `flagman-hub` Go binary with settings from
   environment variables or a file, SQLite with built-in migrations, `/healthz` and `/readyz`,
   JSON logs, a distroless container image and CI on Linux, macOS and Windows.
@@ -169,6 +190,13 @@ All notable changes to Flagman are listed here. The format follows
 
 ### Changed
 
+- Hub admins named by e-mail (#106): an entry of `FLAGMAN_HUB_ADMINS` with an `@` matches only an
+  e-mail the IdP marks verified, no longer a user name, and every start of the hub sets the
+  roles again. Admins named by a user name that contains `@` (the UPNs of Entra ID and ADFS,
+  which often come without `email_verified`) lose the role: before upgrading, move them to
+  `FLAGMAN_HUB_ADMIN_GROUPS` or have the IdP send a verified `email` claim. The log warns
+  about such an entry when that person signs in and at later starts, and at start when nobody is
+  admin.
 - Hub code layout (#85), with no change to what the hub does:
   - `hub/ARCHITECTURE.md` describes the packages and which may import which; a test checks the rules.
   - Each feature keeps its handlers, its rules and its SQL in separate files.

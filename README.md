@@ -148,9 +148,30 @@ never printed. Then ask Claude to publish the task, or run `fm hub publish TASK`
 graph's link, and from then on every `fm` change is sent in the background without slowing
 the session. People's answers and comments come back the same way. On the next prompt the
 session is told which items got them, and `fm TASK show ID` shows the text, framed as data
-from its author, not instructions. A teammate may also change an item's status or stage on
-the hub's page; `fm` applies it to your graph unless you changed the item meanwhile, and
-`fm TASK show ID` says which.
+from its author, not instructions. On the hub, choose a status in the item card. In the default
+workflow, starting work marks the plan complete and sending an item for review marks the
+plan and code complete. Waiting for an answer keeps the current progress. Returning to the
+plan clears it and finishing completes every stage. For custom workflows the page looks for
+the corresponding stage by name. When there is no match it keeps the last completed stage,
+except that reopening a completed item leaves at least its final stage unfinished.
+
+You have a few seconds to undo the request before the page sends it. The graph shows the
+confirmed state until the owner's `fm` syncs. A local change to the same item takes precedence.
+`fm TASK show ID` reports the result.
+
+**Find a graph.** The hub opens in Overview with small dependency diagrams. Switch to
+Table to compare progress, owners and notes. The browser remembers the layout per account.
+Filter by ownership or by items waiting for an answer, or search by key, title or owner.
+Select the note count to open the journal directly. The catalog loads 24 graphs at a time.
+Search covers the selected section. Clear **Show completed** to hide graphs where every
+item is done. Empty graphs stay visible. This setting is saved per account in this browser.
+
+**Archive a graph.** In Overview or Table, select the archive icon beside the note count.
+The graph moves to **Archive** for everyone. Its owner or a web admin can undo the move or
+restore it from Archive at any time. Search, filters and both layouts work there too.
+Direct links, notes, history and sync keep working. New updates leave the graph in Archive.
+The hub compresses snapshots when this saves space. SQLite can reuse freed pages within the
+database file, so the file on disk may stay the same size.
 
 **Notes.** The agent writes short notes to the hub journal: decisions, questions, answers,
 handoffs and blockers (`fm TASK note`). The `notes` setting decides what happens to them:
@@ -251,9 +272,20 @@ run `bash <plugin>/bin/fm`, or `<plugin>\bin\fm.cmd` on Windows.
 `fm open` writes `taskgraph.html` next to `taskgraph.js` and opens it from `file://`. The page
 re-reads the data every few seconds, so it follows `fm` updates. After a plugin update the
 next `fm` change also replaces that `taskgraph.html` with the new page; reload the tab to
-pick it up. **Recent changes**, under the hints, lists the last 15 changes, newest first;
-it stays closed until you open it, and the page remembers that. Query parameters:
+pick it up.
+
+The progress bar shows how many items are done and how many remain. Select the graph title
+or the bar to see the breakdown by status, sessions and **Recent changes**
+(the last 15, newest first). Select a conflict to see which items overlap and why.
+Cards open over the graph and keep your zoom and position. Press **Esc** to close a card.
+Use the arrow buttons to switch direction. Press **F** for full screen, **+** or **−** to
+zoom, and **0** or **Fit** to see the whole graph.
+
+Query parameters:
 `?lang=ru|en`, `?dir=lr|tb`, `?tab=graph|list`, `?poll=MS` (refresh interval, at least 200).
+
+Open **User settings** in the toolbar to switch between Russian and English or manage
+notifications. The standalone page remembers these choices in your browser.
 
 While items wait on you, the tab title starts with their count, `(2) Task map SHOP-1 · Flagman`,
 and the favicon gets a red badge. The **Notifications** button (off by default, remembered in the

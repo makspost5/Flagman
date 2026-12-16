@@ -16,7 +16,9 @@
 
   const I18N = {
     ru: {
-      title: "Граф",
+      overview: "Сводка графа", theme: "Сменить тему", full: "Во весь экран (F)", left: "Осталось",
+      stagesDone: "Пройдено стадий", needsYou: "Ждут вас",
+      title: "Граф", archived: "В архиве",
       state: { "wait-me": "Ждёт ответа", doing: "В работе", review: "На ревью", ready: "Можно начать", blocked: "Ждёт других", done: "Готово",
         todo: "Не начата" },
       answered: "Ответ получен, ждёт агента",
@@ -33,7 +35,6 @@
       loading: "Загрузка…",
       failed: function (m) { return "Не удалось загрузить граф: " + m; },
       owner: "владелец",
-      signOut: "Выйти",
       sessions: "Сессии", changes: "Последние изменения",
       allGraphs: "Все графы", tabGraph: "Граф", tabList: "Список",
       dirLr: "→ Слева направо", dirLrTip: "Зависимости слева направо",
@@ -50,8 +51,8 @@
       need: function (stage, part) { return "— нужно «" + stage + "»" + (part ? ", частично" : ""); },
       dependents: "От него зависят", conflicts: "Конфликты", details: "Подробности", links: "Ссылки",
       waitsFor: "ждёт: ",
-      notes: "Заметки", graphNotes: "Заметки ко всему графу", noNotes: "Заметок пока нет.",
-      notesBtn: function (n) { return "💬 Заметки" + (n ? " (" + n + ")" : ""); }, writeNote: "Написать заметку", close: "Закрыть",
+      notes: "Заметки", noNotes: "Заметок пока нет.",
+      writeNote: "Написать заметку", close: "Закрыть",
       pick: "Выберите пункт на графе или в списке, чтобы увидеть его карточку.",
       kind: { decision: "решение", question: "вопрос", answer: "ответ", handoff: "передача", blocker: "блокер", comment: "комментарий", move: "перенос" },
       viaAgent: "через агента",
@@ -74,24 +75,30 @@
       subOpen: "Открыть",
       ownerStill: function (state) { return "в графе владельца ещё " + state.toLowerCase(); },
       status: { todo: "не начата", doing: "в работе", "wait-me": "ждёт ответа", review: "на ревью", done: "готово" },
-      moveTitle: "Статус и стадия", statusLabel: "Статус", stageLabel: "Пройденная стадия", noStage: "ни одной",
+      statusLabel: "Сменить статус", noStage: "ни одной", cancel: "Отмена", undo: "Отменить",
+      transitions: { todo: "Вернуть в план", doing: "Взять в работу", review: "Отправить на ревью", "wait-me": "Запросить ответ…", done: "Завершить" },
+      askNow: "Задать вопрос", withNote: "Добавить комментарий", reopen: "Переоткрыть",
+      taskNotes: "Заметки к задаче", attach: "Привязать заметку", wholeGraph: "Весь граф",
+      findTask: "Найти задачу по коду или названию", noMatch: "Задача не найдена",
+      allNotes: "Все", graphOnly: "К графу", itemsOnly: "К задачам",
       stageOf: function (name) { return "стадия " + name; },
       questionPh: "Вопрос к владельцу: обязателен, когда пункт ждёт ответа…", notePh: "Заметка, если нужна…",
       moveBtn: "Перенести",
       subMoveOff: "Статус и стадию этого пункта задаёт подграф: здесь их не меняют.",
-      moveHelp: "Изменение применит fm владельца при следующей синхронизации. Если владелец уже изменил пункт, останется его вариант.",
       subgraphStatus: "Статус этого пункта теперь берётся из подграфа.",
       graphChanged: "Граф изменился, пока вы выбирали: проверьте и повторите.",
       pending: function (to) { return "Ждёт fm владельца: → " + to; },
       notApplied: function (to) { return "Не применено: владелец изменил пункт (просили → " + to + ")"; },
       pendingMark: "ждёт fm",
-      history: "История", noHistory: "Изменений статуса и стадии пока нет.", olderHistory: "Есть и более старые изменения.",
+      history: "История", olderHistory: "Есть и более старые изменения.",
       byOwner: function (who) { return who + ", владелец в своём графе"; },
       byMove: function (who, seq) { return who + " с хаба, #" + seq; },
       appeared: "появился", removed: "удалён"
     },
     en: {
-      title: "Graph",
+      overview: "Graph overview", theme: "Switch theme", full: "Full screen (F)", left: "Remaining",
+      stagesDone: "Stages reached", needsYou: "Waiting",
+      title: "Graph", archived: "Archived",
       state: { "wait-me": "Waiting for an answer", doing: "In progress", review: "In review", ready: "Ready to start", blocked: "Waiting on others",
         done: "Done", todo: "Not started" },
       answered: "Answered, waiting for the agent",
@@ -108,7 +115,6 @@
       loading: "Loading…",
       failed: function (m) { return "Could not load the graph: " + m; },
       owner: "owner",
-      signOut: "Sign out",
       sessions: "Sessions", changes: "Recent changes",
       allGraphs: "All graphs", tabGraph: "Graph", tabList: "List",
       dirLr: "→ Left to right", dirLrTip: "Dependencies left to right",
@@ -125,8 +131,8 @@
       need: function (stage, part) { return "— needs “" + stage + "”" + (part ? ", partly" : ""); },
       dependents: "Needed by", conflicts: "Conflicts", details: "Details", links: "Links",
       waitsFor: "waits for: ",
-      notes: "Notes", graphNotes: "Notes on the whole graph", noNotes: "No notes yet.",
-      notesBtn: function (n) { return "💬 Notes" + (n ? " (" + n + ")" : ""); }, writeNote: "Write a note", close: "Close",
+      notes: "Notes", noNotes: "No notes yet.",
+      writeNote: "Write a note", close: "Close",
       pick: "Pick an item in the graph or the list to see its card.",
       kind: { decision: "decision", question: "question", answer: "answer", handoff: "handoff", blocker: "blocker", comment: "comment", move: "move" },
       viaAgent: "via agent",
@@ -149,26 +155,30 @@
       subOpen: "Open",
       ownerStill: function (state) { return "the owner's graph still says " + state.toLowerCase(); },
       status: { todo: "not started", doing: "in progress", "wait-me": "waiting for an answer", review: "in review", done: "done" },
-      moveTitle: "Status and stage", statusLabel: "Status", stageLabel: "Stage reached", noStage: "none yet",
+      statusLabel: "Change status", noStage: "none yet", cancel: "Cancel", undo: "Undo",
+      transitions: { todo: "Return to plan", doing: "Start work", review: "Send for review", "wait-me": "Request an answer…", done: "Mark done" },
+      askNow: "Ask question", withNote: "Add a comment", reopen: "Reopen",
+      taskNotes: "Task notes", attach: "Attach note", wholeGraph: "Whole graph",
+      findTask: "Search by task ID or title", noMatch: "No matching task",
+      allNotes: "All", graphOnly: "Graph", itemsOnly: "Tasks",
       stageOf: function (name) { return "stage " + name; },
       questionPh: "A question for the owner: needed when the item waits for an answer…", notePh: "A note, if you like…",
       moveBtn: "Move",
       subMoveOff: "This item's status and stage come from its subgraph: they are not changed here.",
-      moveHelp: "The owner's fm applies the change at its next sync. If the owner has changed the item meanwhile, their version stays.",
       subgraphStatus: "This item's status now follows its subgraph.",
       graphChanged: "The graph changed while you were choosing: check and try again.",
       pending: function (to) { return "Waiting for the owner's fm: → " + to; },
       notApplied: function (to) { return "Not applied: the owner changed the item (asked → " + to + ")"; },
       pendingMark: "waiting for fm",
-      history: "History", noHistory: "No changes of status or stage yet.", olderHistory: "There are older changes too.",
+      history: "History", olderHistory: "There are older changes too.",
       byOwner: function (who) { return who + ", the owner, in their graph"; },
       byMove: function (who, seq) { return who + " on the hub, #" + seq; },
       appeared: "added", removed: "removed"
     }
   };
-  const STATUSES = ["todo", "doing", "wait-me", "review", "done"]; // snapshot-fields.json, items[].status
+  const STATUSES = ["doing", "review", "wait-me", "done", "todo"]; // snapshot-fields.json, items[].status
   const ORDER = ["wait-me", "doing", "review", "ready", "blocked", "done"];
-  const BAR_ORDER = ["done", "wait-me", "doing", "review", "ready", "blocked"];
+  const BAR_ORDER = ["done", "doing", "review", "wait-me", "ready", "blocked"];
   const BODY_MAX = 4096; // bytes of UTF-8, protocol "Entry"
   const STALE_MIN = 30; // minutes without the owner's fm before the page says so
   const SVG = "http://www.w3.org/2000/svg";
@@ -246,15 +256,15 @@
   const api = function (rest) { return "/api/v1/graphs/" + graphId + (rest || ""); };
   let hash = ""; try { hash = decodeURIComponent(location.hash.slice(1)); } catch (e) { }
   const view = {
-    lang: oneOf(store.get("fm-lang"), ["ru", "en"]),
-    dir: oneOf(store.get("fm-dir"), ["lr", "tb"]) || "lr",
+    lang: document.documentElement.lang,
+    dir: oneOf(store.get("fm-dir"), ["lr", "tb"]) || (innerWidth < 680 ? "tb" : "lr"),
     tab: oneOf(store.get("fm-tab"), ["graph", "list"]) || "graph",
     sel: hash || null,
-    notes: false, // the notes on the whole graph are open
+    notes: !hash && new URLSearchParams(location.search).get("notes") === "1",
     moved: false // the user panned or zoomed: a redraw keeps the viewBox
   };
   let tr = I18N.en;
-  let me = null, meta = null, snap = null, gone = false;
+  let meta = null, snap = null, gone = false;
   const entries = new Map(); // seq -> entry, hide records included
   let maxSeq = 0;
   let G = null, STAGES = [], LAST = -1, byId = dict(), sessById = dict(), groupIdx = dict(), dependents = dict(), counts = dict();
@@ -262,17 +272,147 @@
   let subs = dict(), parents = []; // GET /subgraphs by item id; GET /parents
   let hist = null; // the history of the open card's item: {id, rev, changes, more}
 
+  // The graph and list keep their viewport when a panel opens.
+  const info = $("info");
+  let focusedConflict = null;
+  function liveConflict(c) {
+    return byId[c.a] && byId[c.b] && byId[c.a].state !== "done" && byId[c.b].state !== "done";
+  }
+  function stageProgress(it) {
+    const n = it.status === "done" ? STAGES.length : (Number.isInteger(it.stage) ? it.stage + 1 : 0);
+    return tr.stagesDone + " " + n + " / " + STAGES.length;
+  }
+  function updateOverview() {
+    const total = G.items.length, done = counts.done || 0;
+    $("percentage").textContent = (total ? Math.round(done * 100 / total) : 0) + "%";
+    $("completed").textContent = done + " / " + total;
+    $("remaining").textContent = tr.left + " " + (total - done);
+    $("totals").textContent = tr.state.done + " " + done + " / " + total + " · " + $("remaining").textContent;
+    $("infoTitle").textContent = $("title").textContent;
+    $("infoBar").replaceChildren(...Array.from($("bar").children, function (n) { return n.cloneNode(true); }));
+    $("infoLegend").replaceChildren(...Array.from($("legend").children, function (n) { return n.cloneNode(true); }));
+    const waiting = G.items.filter(function (it) { return it.state === "wait-me" && !it.answered; });
+    const attention = $("attention");
+    attention.hidden = !waiting.length;
+    attention.textContent = "⚑ " + tr.needsYou + " " + waiting.length;
+    const conflicts = (G.conflicts || []).filter(liveConflict);
+    $("conflicts").hidden = !conflicts.length;
+    $("conflicts").textContent = "⚠ " + tr.conflicts + " " + conflicts.length;
+    $("hints").querySelectorAll("li").forEach(function (li) {
+      li.classList.toggle("warning", !!li.querySelector(".warn"));
+    });
+    if (!info.hidden) focusConflict(conflicts, focusedConflict);
+  }
+  function focusConflict(pairs, conflict) {
+    const index = conflict === true ? 0 : pairs.findIndex(function (c) {
+      return conflict && c.a === conflict.a && c.b === conflict.b;
+    });
+    focusedConflict = pairs[index] || null;
+    const rows = $("hints").querySelectorAll(".warning");
+    rows.forEach(function (row, i) { row.classList.toggle("current", i === index); });
+    return rows[index];
+  }
+  function showInfo(conflict) {
+    if (!G) return;
+    closePanels();
+    info.hidden = false;
+    const at = focusConflict((G.conflicts || []).filter(liveConflict), conflict);
+    highlight(null);
+    info.scrollTop = at ? at.offsetTop - 48 : 0;
+    $("dismiss").focus({ preventScroll: true });
+  }
+  function closePanels() {
+    info.hidden = true;
+    if (!$("detail").hidden) clearSelection();
+    else if (G) highlight(null);
+  }
+  $("dismiss").addEventListener("click", function () { closePanels(); $("title").focus(); });
+  ["title", "summary", "conflicts"].forEach(function (id) {
+    $(id).addEventListener("click", function () {
+      if (!info.hidden && id !== "conflicts") closePanels(); else showInfo(id === "conflicts");
+    });
+  });
+  $("attention").addEventListener("click", function () {
+    const waiting = G.items.filter(function (it) { return it.state === "wait-me" && !it.answered; });
+    const i = waiting.findIndex(function (it) { return it.id === view.sel; });
+    if (waiting.length) select(waiting[(i + 1) % waiting.length].id);
+  });
+  function focusMode(on) {
+    document.body.classList.toggle("focus", on);
+    $("restore").hidden = !on;
+    if (view.tab === "graph") fit();
+  }
+  async function toggleFull() {
+    if (document.body.classList.contains("focus")) {
+      focusMode(false);
+      if (document.fullscreenElement) await document.exitFullscreen();
+      return;
+    }
+    closePanels();
+    if (view.tab !== "graph") setTab("graph");
+    focusMode(true);
+    try { await document.documentElement.requestFullscreen(); } catch (e) { /* keep the compact view */ }
+  }
+  $("full").addEventListener("click", toggleFull);
+  $("restore").addEventListener("click", toggleFull);
+  document.addEventListener("fullscreenchange", function () { focusMode(!!document.fullscreenElement); });
+  document.addEventListener("keydown", function (e) {
+    if (document.querySelector("dialog[open]")) return;
+    if (picker) {
+      if (e.key === "Escape") { e.preventDefault(); dismissPicker(true); }
+      return;
+    }
+    if (e.code === "KeyN" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey &&
+        !e.target.closest("textarea, input, select, [contenteditable]")) { notesBtn.click(); return; }
+    if (e.key === "Escape") {
+      if (!info.hidden || !$("detail").hidden) closePanels();
+      else if (document.body.classList.contains("focus")) toggleFull();
+      return;
+    }
+    if (!(e.target instanceof Element) || e.ctrlKey || e.altKey || e.metaKey || e.target.closest("textarea, input, select, [contenteditable]")) return;
+    if (e.code === "KeyF" && !e.repeat) toggleFull();
+    if (view.tab !== "graph") return;
+    if (e.key === "0") fit();
+    if (e.key === "+" || e.key === "-") zoomAt(box.clientWidth / 2, box.clientHeight / 2, e.key === "+" ? 1.25 : 0.8);
+    if ((e.key === "Enter" || e.key === " ") && e.target.matches(".node, .cfl")) {
+      e.preventDefault();
+      if (e.target.matches(".node")) select(e.target.dataset.id);
+      else showInfo(e.target.dataset);
+    }
+  });
+
+  // SVG text does not ellipsize. Keep long ids, translations and stage counts inside their node.
+  // Measure labels together, then constrain the ones that would overlap.
+  function sizeNodes() {
+    if (!box.clientWidth) return;
+    const limits = { nid: 0.4, nmeta: 0.48, ntitle: 0.89, nstate: 0.54 };
+    const changes = [];
+    box.querySelectorAll("text[textLength]").forEach(function (t) { t.removeAttribute("textLength"); });
+    box.querySelectorAll(".node").forEach(function (node) {
+      const width = Number(node.querySelector(".box").getAttribute("width"));
+      node.querySelectorAll("text").forEach(function (txt) {
+        const limit = width * limits[txt.classList.contains("nstate") ? "nstate" : txt.classList[0]];
+        if (txt.getComputedTextLength() > limit) changes.push([txt, limit]);
+      });
+    });
+    changes.forEach(function (pair) {
+      pair[0].setAttribute("textLength", pair[1]);
+      pair[0].setAttribute("lengthAdjust", "spacingAndGlyphs");
+    });
+  }
+
   function langOf() {
-    const l = view.lang || (G && G.lang);
-    return l === "ru" || l === "en" ? l : "en";
+    return view.lang === "ru" ? "ru" : "en";
   }
   function applyStatic() {
     const lang = langOf();
     tr = I18N[lang];
     document.documentElement.lang = lang;
     document.querySelectorAll("[data-t]").forEach(function (e) { e.textContent = tr[e.dataset.t]; });
-    document.querySelectorAll("[data-tt]").forEach(function (e) { e.title = tr[e.dataset.tt]; });
-    document.querySelectorAll("[data-lang]").forEach(function (b) { b.classList.toggle("on", b.dataset.lang === lang); });
+    document.querySelectorAll("[data-tt]").forEach(function (e) {
+      e.title = tr[e.dataset.tt];
+      if (e.id !== "title" && e.id !== "summary") e.setAttribute("aria-label", e.title);
+    });
   }
   function setTitle() {
     const T = (G && G.task) || {};
@@ -310,7 +450,7 @@
     if (has("review")) return "review";
     return "todo";
   }
-  function conflictsOf(id) { return (G.conflicts || []).filter(function (c) { return c.a === id || c.b === id; }); }
+  function conflictsOf(id) { return (G.conflicts || []).filter(function (c) { return (c.a === id || c.b === id) && liveConflict(c); }); }
   function stageName(n) { return n == null ? STAGES[LAST] : STAGES[n]; }
   function stateLabel(it) { return it.answered ? tr.answered : tr.state[it.state]; }
   // A place of an item ({status, stage}) in words: "done, stage review".
@@ -443,6 +583,7 @@
     paintHeader();
     paintProgress();
     paintHints();
+    updateOverview();
     paintSessions();
     paintChanges();
     paintList();
@@ -457,6 +598,7 @@
     markAnswered();
     setTitle();
     paintHints();
+    updateOverview();
     paintList();
     paintNodeStates();
     paintSelection();
@@ -488,6 +630,7 @@
     const T = (G && G.task) || {};
     fill($("title"), G ? [T.key ? T.key + " · " : "", T.title || ""] : tr.loading);
     const parts = [];
+    if (meta && meta.archived) parts.push(h("b", null, tr.archived));
     if (meta && meta.owner) parts.push([tr.owner + " ", h("b", null, person(meta.owner))]);
     (T.links || []).forEach(function (l) { parts.push(link(l.href, l.label || l.href)); });
     if (T.due) parts.push(tr.due + " " + T.due);
@@ -498,18 +641,8 @@
     parts.forEach(function (p, i) { if (i) add(sub, " · "); add(sub, p); });
     const synced = meta ? minutesSince(meta.owner_synced_at) : null;
     const stale = $("stale");
-    stale.hidden = synced == null || synced < STALE_MIN;
+    stale.hidden = (meta && meta.archived) || synced == null || synced < STALE_MIN;
     if (!stale.hidden) stale.textContent = tr.stale(tr.span(synced));
-    const who = $("who"); who.replaceChildren();
-    if (me) {
-      const home = h("a", null, tr.allGraphs);
-      home.href = "/";
-      add(who, home);
-      add(who, person(me));
-      // a plain form: the browser sends Origin with it, as the hub requires
-      const f = h("form", { method: "post", action: "/auth/signout" }, h("button", { type: "submit" }, tr.signOut));
-      add(who, f);
-    }
     setTitle();
   }
 
@@ -522,7 +655,7 @@
       span.style.width = (100 * counts[x] / total) + "%"; // CSSOM, which the CSP allows
       bar.appendChild(span);
     });
-    fill($("legend"), BAR_ORDER.map(function (x) {
+    fill($("legend"), BAR_ORDER.filter(function (x) { return counts[x]; }).map(function (x) {
       return h("span", null, h("span", { class: "dot c-" + x }), tr.state[x] + ": ", h("b", null, String(counts[x])));
     }));
   }
@@ -538,8 +671,7 @@
     if (review.length) out.push([h("b", null, tr.inReview), " ", refs(review)]);
     const free = ids(function (it) { return it.state === "ready" && !it.session; });
     if (free.length) out.push([h("b", null, tr.free), " ", refs(free)]);
-    const live = function (id) { return byId[id] && byId[id].state !== "done"; };
-    (G.conflicts || []).filter(function (c) { return live(c.a) && live(c.b); }).forEach(function (c) {
+    (G.conflicts || []).filter(liveConflict).forEach(function (c) {
       out.push([h("span", { class: "warn" }, "⚠"), " ", ref(c.a), " " + tr.and + " ", ref(c.b), " ", tr.conflict, " ", c.why]);
     });
     const blocked = G.items.filter(function (it) { return it.state === "blocked"; });
@@ -614,23 +746,211 @@
   // The item's head, then what a member does most (move it, see where it has been), then the
   // rest of the item, its notes and the box to write one.
   const cardInfo = h("div"), cardMove = h("div"), cardHistory = h("div"), cardMore = h("div"), cardNotes = h("div"), cardWrite = h("div");
-  detail.append(cardInfo, cardMove, cardHistory, cardMore, cardNotes, cardWrite);
-  // The card takes room only when it has something to show: an item is picked, or the notes
-  // on the whole graph were asked for. Otherwise the graph gets the whole width.
+  detail.append(cardInfo, cardMove, cardWrite, cardNotes, cardHistory, cardMore);
+  // Cards float over the canvas so opening one keeps the same graph coordinates.
   const mainBox = document.querySelector(".main"), notesBtn = $("notesBtn");
   let panelOpen = false; // the page starts with the card hidden
-  notesBtn.addEventListener("click", function () {
-    const open = !view.notes || !!view.sel;
-    view.notes = open; view.sel = null; setHash(null);
+  function icon(name, size = 16) {
+    const paths = {
+      note: "M5 4h15v11l-5 5H5z M15 20v-5h5 M8 8h8 M8 12h5",
+      search: "M17 10a7 7 0 1 0-14 0a7 7 0 1 0 14 0ZM15 15l6 6",
+      flag: "M5 21V4m0 1c6-5 8 3 15-1v10c-7 4-9-4-15 1",
+      chevron: "m9 6 6 6-6 6", cross: "M6 6l12 12M6 18 18 6",
+      arrow: "M12 19V5m-6 6 6-6 6 6", back: "m10 5-7 7 7 7 M3 12h17",
+      mark: "M4 4h6v6H4z M14 14h6v6h-6z M7 10v4q0 3 3 3h4",
+      check: "m4 12 5 5L20 6"
+    };
+    return s("svg", { viewBox: "0 0 24 24", width: size, height: size, fill: "none", stroke: "currentColor",
+      "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true",
+      class: name === "chevron" ? "caret" : null }, s("path", { d: paths[name] }));
+  }
+  function stateIcon(state) {
+    return h("span", { class: "stateGlyph state-" + state, "aria-hidden": "true" },
+      state === "done" ? icon("check", 12) : state === "wait-me" ? icon("flag", 12) : null);
+  }
+  function action(cls, label, handler, ...content) {
+    const b = h("button", { type: "button", class: cls, title: label, "aria-label": label }, content.length ? content : label);
+    b.addEventListener("click", handler);
+    return b;
+  }
+  let picker = null;
+  function dismissPicker(restore) {
+    if (!picker) return;
+    const {trigger, menu} = picker;
+    picker = null;
+    trigger.setAttribute("aria-expanded", "false");
+    menu.remove();
+    if (restore && trigger.isConnected) trigger.focus({ preventScroll: true });
+  }
+  function outside(e) {
+    if (picker && !picker.menu.contains(e.target) && !picker.trigger.contains(e.target)) dismissPicker();
+  }
+  document.addEventListener("pointerdown", outside, true);
+  document.addEventListener("focusin", outside);
+  window.addEventListener("resize", function () { if (picker) picker.place(); });
+  detail.addEventListener("scroll", function () { if (picker) picker.place(); });
+  function popup(trigger, title, kind) {
+    if (picker && picker.trigger === trigger) { dismissPicker(true); return null; }
+    dismissPicker();
+    const menu = h("div", { class: "picker " + kind, role: "dialog", "aria-label": title });
+    trigger.setAttribute("aria-expanded", "true");
+    document.body.append(menu);
+    function place() {
+      const r = trigger.getBoundingClientRect(), m = menu.getBoundingClientRect();
+      const above = r.top - 16, below = innerHeight - r.bottom - 16;
+      const flip = kind === "destMenu" || (below < m.height && above > below);
+      const top = flip ? r.top - 7 - m.height : r.bottom + 7;
+      const left = Math.min(innerWidth, detail.getBoundingClientRect().right) - m.width - 10;
+      menu.style.left = Math.max(10, Math.min(left, r.left)) + "px";
+      menu.style.top = Math.max(10, Math.min(innerHeight - 10 - m.height, top)) + "px";
+    }
+    picker = { trigger, menu, place };
+    return picker;
+  }
+  // Both pickers use real buttons, with search for the (potentially long) list of tasks.
+  function chooseMenu(trigger, title, rows, selected, pick, search) {
+    const p = popup(trigger, title, search ? "destMenu" : "statusMenu");
+    if (!p) return;
+    const list = h("div", { class: "optionList" });
+    const input = search ? h("input", { type: "search", placeholder: tr.findTask, "aria-label": tr.findTask }) : null;
+    const withNote = search ? null : h("input", { type: "checkbox" });
+    fill(p.menu, search ? h("label", { class: "optionQuery" }, icon("search"), input) :
+      h("div", { class: "optionHeader" }, title), list,
+      withNote ? h("label", { class: "withNote" }, withNote, tr.withNote) : null);
+    function draw() {
+      const q = input ? input.value.trim().toLowerCase() : "";
+      list.replaceChildren();
+      for (const row of rows) {
+        const label = row.key ? row.key + " · " + row.label : row.label;
+        if (q && !label.toLowerCase().includes(q)) continue;
+        const current = row.value === selected;
+        const b = action("pickOption", label, function () {
+          dismissPicker(true);
+          if (!current) pick(row.value, withNote && withNote.checked);
+        }, row.state ? stateIcon(row.state) : icon("mark"), row.key ? h("code", null, row.key) : null,
+        h("span", { class: "optionLabel" }, row.label), current ? icon("check") : null);
+        b.dataset.choice = row.value;
+        if (current) b.setAttribute("aria-current", "true");
+        list.append(b);
+      }
+      if (!list.childElementCount) list.append(h("div", { class: "noFound", role: "status" }, tr.noMatch));
+      p.place();
+    }
+    draw();
+    if (input) input.addEventListener("input", draw);
+    (input || list.querySelector('[aria-current="true"]') || list.firstChild).focus({ preventScroll: true });
+    p.menu.addEventListener("keydown", function (e) {
+      if (e.isComposing || e.target === withNote) return;
+      const buttons = Array.from(list.querySelectorAll("button")), i = buttons.indexOf(e.target);
+      if (!buttons.length) return;
+      if (e.key === "Enter" && e.target === input) { e.preventDefault(); buttons[0].click(); }
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      e.preventDefault();
+      if (e.key === "ArrowUp" && i === 0 && input) { input.focus(); return; }
+      const next = e.key === "ArrowDown" ? i + 1 : (i <= 0 ? buttons.length : i) - 1;
+      buttons[next % buttons.length].focus();
+    });
+  }
+
+  const notebook = h("section", { class: "notebook" });
+  const feed = h("div", { class: "feed" }), composer = h("div", { class: "composer" });
+  const notebookHead = h("div", { class: "nbHead" }), filters = h("div", { class: "scope" });
+  notebook.append(notebookHead, filters, feed, composer);
+  detail.append(notebook);
+  let scope = "all", taskFilter = null, target = "", composerKey = null;
+  function showNotebook(id) {
+    info.hidden = true;
+    view.notes = true;
+    view.sel = null;
+    setHash(null);
+    scope = id ? "task" : "all";
+    taskFilter = id;
+    target = id || "";
+    feed.scrollTop = 0;
     paintSelection();
+  }
+  notesBtn.addEventListener("click", function () {
+    if (view.notes) closeCard(); else showNotebook(null);
   });
-  function graphEntries() {
-    let n = 0;
-    entries.forEach(function (e) { if (e.kind !== "hide" && (e.item == null || !own(byId, e.item))) n++; });
-    return n;
+  function journalEntries() {
+    return Array.from(entries.values()).filter(e => e.kind !== "hide").sort((a, b) => b.seq - a.seq);
+  }
+  function taskNotes(it, count) {
+    return action("itemNotes", tr.taskNotes + " · " + count, () => showNotebook(it.id),
+      icon("note"), tr.taskNotes, h("b", null, count), icon("chevron", 14));
+  }
+  function destination() {
+    const b = action("destTrigger", tr.attach, function () {
+      const rows = [{ value: "", label: tr.wholeGraph }];
+      for (const it of G.items) rows.push({ value: it.id, key: it.id, label: it.title, state: it.state });
+      chooseMenu(b, tr.attach, rows, target, function (id) {
+        const input = composer.querySelector("textarea");
+        const next = JSON.stringify(["comment", id]);
+        if (input.value && !draft(next)) {
+          draft(next, input.value);
+          draft(JSON.stringify(["comment", target]), "");
+        }
+        target = id;
+        paintComposer();
+        composer.querySelector("textarea").focus();
+      }, true);
+    });
+    const it = byId[target];
+    const label = it ? it.id + " · " + it.title : target || tr.wholeGraph;
+    b.setAttribute("aria-label", tr.attach + " · " + label);
+    b.setAttribute("aria-haspopup", "dialog");
+    b.setAttribute("aria-expanded", "false");
+    fill(b, it ? stateIcon(it.state) : icon("mark"), h("span", { class: "destLabel" }, label), icon("chevron", 14));
+    return b;
+  }
+  function paintComposer() {
+    const key = JSON.stringify([target, langOf(), snap.rev]);
+    if (key === composerKey || writerBusy) return;
+    const editing = composer.contains(document.activeElement);
+    const old = composer.querySelector("textarea");
+    if (picker && composer.contains(picker.trigger)) dismissPicker();
+    composerKey = key;
+    fill(composer, writer(target, true));
+    if (editing && old) {
+      const field = composer.querySelector("textarea");
+      field.focus({ preventScroll: true });
+      field.setSelectionRange(old.selectionStart, old.selectionEnd);
+    }
+  }
+  function paintNotebook(all) {
+    if (taskFilter && !own(byId, taskFilter)) { scope = "all"; taskFilter = null; }
+    const selected = taskFilter && byId[taskFilter];
+    fill(notebookHead, icon("note", 18), h("strong", null, tr.notes), h("b", null, all.length),
+      action("cancel", tr.close, closeCard, icon("cross", 19)));
+    const choices = [["all", tr.allNotes], ["graph", tr.graphOnly], ["items", tr.itemsOnly]];
+    if (selected) choices.push(["task", selected.id]);
+    fill(filters, choices.map(function ([key, label]) {
+      const b = action("", label, function () {
+        scope = key;
+        if (!composer.querySelector("textarea").value && !writerBusy) {
+          if (key === "task") target = selected.id;
+          else if (key === "items") target = target || (G.items[0] && G.items[0].id) || "";
+          else target = "";
+        }
+        feed.scrollTop = 0;
+        paintNotebook(all);
+      });
+      b.setAttribute("aria-pressed", String(key === scope));
+      return b;
+    }));
+    const visible = all.filter(function (e) {
+      if (scope === "task") return e.item === taskFilter;
+      const item = e.item != null && own(byId, e.item);
+      return scope === "all" || (scope === "items" ? item : !item);
+    });
+    const top = feed.scrollTop;
+    fill(feed, selected && scope === "task" ? action("backTo", selected.title, () => select(selected.id),
+      icon("back"), selected.id + " · " + selected.title) : null, notesList(visible));
+    feed.scrollTop = top;
+    paintComposer();
   }
   function closeCard() { view.notes = false; clearSelection(); notesBtn.focus(); }
-  let writeKey = null, writerBusy = false, moveKey = null, moverBusy = false, moveNotice = null, historyAsked = null;
+  let writeKey = null, writerBusy = false, moveKey = null, historyAsked = null;
 
   function paintSelection() {
     const it = view.sel && own(byId, view.sel) ? byId[view.sel] : null;
@@ -638,48 +958,51 @@
     highlight(view.sel);
     document.querySelectorAll(".row").forEach(function (r) { r.classList.toggle("sel", r.dataset.go === view.sel); });
     if (!G) return;
-    notesBtn.textContent = tr.notesBtn(graphEntries());
-    notesBtn.classList.toggle("on", !it && view.notes);
+    $("noteCount").textContent = String(entries.size - hiddenRecords);
+    notesBtn.setAttribute("aria-expanded", String(!!view.notes));
+    notesBtn.classList.toggle("on", !!view.notes);
     const open = !!it || view.notes;
     if (open !== panelOpen) {
       panelOpen = open;
       detail.hidden = !open;
       mainBox.classList.toggle("nodetail", !open);
-      refit(); // the graph's box changed width
     }
+    detail.classList.toggle("writing", !!view.notes);
+    if (!it && picker && cardMove.contains(picker.trigger)) dismissPicker();
+    if (!view.notes && picker && composer.contains(picker.trigger)) dismissPicker();
+    if (!view.notes && feed.firstChild) feed.replaceChildren();
     if (!open) return;
-    const closer = h("button", { type: "button", class: "close", "aria-label": tr.close, title: tr.close }, "×");
-    closer.addEventListener("click", closeCard);
-    fill(cardInfo, closer, it ? itemHead(it) : h("h3", null, tr.graphNotes));
-    // the move box keeps what the person chose until the item, the snapshot or the language changes
-    const mk = it && snap ? it.id + ":" + snap.rev + ":" + langOf() : "";
-    if (mk !== moveKey && !moverBusy) { moveKey = mk; fill(cardMove, it ? mover(it) : null); }
-    if (it && snap && historyAsked !== it.id + ":" + snap.rev) loadHistory(it.id, snap.rev);
-    fill(cardHistory, it ? historyList(it) : null);
-    fill(cardMore, it ? itemMore(it) : null);
-    const list = notesList(it ? it.id : null);
-    // an item without notes shows no notes block; the whole graph says there are none yet
-    fill(cardNotes, it && list.n ? h("h4", null, tr.notes + " (" + list.n + ")") : null, it && !list.n ? null : list.el);
-    const key = (it ? it.id : "") + (it && it.state === "wait-me" ? ":ask" : "");
-    // a box that is sending stays until its answer comes, so the answer lands where it was sent
-    if (key !== writeKey && !writerBusy) { writeKey = key; fill(cardWrite, writer(it)); }
+    if (view.notes) { paintNotebook(journalEntries()); return; }
+    const closer = action("close", tr.close, closeCard, "×");
+    fill(cardInfo, closer, itemHead(it));
+    const mk = JSON.stringify([it.id, snap.rev, it.status, langOf(), it.move && it.move.entry.seq, !!sending.has(it.id), failures.has(it.id)]);
+    if (mk !== moveKey) {
+      if (picker && cardMove.contains(picker.trigger)) dismissPicker();
+      moveKey = mk;
+      fill(cardMove, mover(it));
+    }
+    if (historyAsked !== it.id + ":" + snap.rev) loadHistory(it.id, snap.rev);
+    const expanded = cardHistory.querySelector("details[open]");
+    fill(cardHistory, historyList(it));
+    if (expanded && expanded.dataset.item === it.id && cardHistory.querySelector("details")) cardHistory.querySelector("details").open = true;
+    fill(cardMore, itemMore(it));
+    let count = 0;
+    entries.forEach(function (e) { if (e.kind !== "hide" && e.item === it.id) count++; });
+    fill(cardNotes, taskNotes(it, count));
+    const key = JSON.stringify([it.id, it.state === "wait-me", langOf()]);
+    if (key !== writeKey) {
+      writeKey = key;
+      fill(cardWrite, it.state === "wait-me" ? writer(it.id, false) : null);
+    }
   }
 
   // The top of an item's card: what it is and where it stands.
   function itemHead(it) {
     const out = [h("h3", null, it.id + " · " + it.title)];
     const sess = it.session ? tr.session + " " + (sessById[it.session] ? sessById[it.session].name : it.session) : tr.noSession;
-    out.push(h("div", null, stateMark(it.state, stateLabel(it)), h("span", { class: "meta" }, " · " + [it.group, sess, lagNote(it)].filter(Boolean).join(" · "))));
-    if (STAGES.length) {
-      const pipe = h("div", { class: "pipe" });
-      STAGES.forEach(function (x, i) {
-        if (i) add(pipe, " → ");
-        // `stage` is the last stage reached: it is done, the next one is in progress
-        const cls = i <= it.stage || it.status === "done" ? "done" : (i === it.stage + 1 ? "cur" : "");
-        add(pipe, h("span", { class: cls || null }, x));
-      });
-      out.push(pipe);
-    }
+    const meta = [it.group, sess, lagNote(it)].filter(Boolean);
+    if (it.status === "todo" && it.sub == null) meta.unshift(stateLabel(it));
+    out.push(h("div", { class: "taskMeta" }, meta.join(" · ")));
     if (it.wait) {
       out.push(h("div", { class: "ask" + (it.answered ? " answered" : "") }, h("b", null, tr.ask), " ", it.wait,
         it.answered ? [h("br"), h("span", { class: "answeredNote" }, tr.answered)] : null));
@@ -728,31 +1051,25 @@
       h("div", null, graphLink(x.graph, tr.subOpen + " →")));
   }
 
-  // The entries of an item in time order; for the whole graph, the entries without an item
-  // and those whose item is gone from the snapshot.
-  function notesList(id) {
-    const mine = [];
-    entries.forEach(function (e) {
-      if (e.kind === "hide") return;
-      const mineToo = id == null ? (e.item == null || !own(byId, e.item)) : e.item === id;
-      if (mineToo) mine.push(e);
-    });
-    mine.sort(function (a, b) { return a.seq - b.seq; });
-    if (!mine.length) return { n: 0, el: h("p", { class: "muted" }, tr.noNotes) };
-    return { n: mine.length, el: h("ol", { class: "journal" }, mine.map(function (e) {
+  function notesList(mine) {
+    if (!mine.length) return h("p", { class: "muted" }, tr.noNotes);
+    return h("ol", { class: "journal" }, mine.map(function (e) {
       const head = [h("b", null, person(e.author)), " · ",
         h("span", { class: "kind k-" + e.kind }, own(tr.kind, e.kind) ? tr.kind[e.kind] : e.kind), " · ",
         h("span", { title: e.created_at }, clock(e.created_at))];
       if (e.via === "agent") head.push(" · " + tr.viaAgent);
-      if (id == null && e.item != null) head.push(" · " + tr.aboutItem(e.item));
+      const item = e.item != null && own(byId, e.item) ? byId[e.item] : null;
+      if (!item && e.item != null) head.push(" · " + tr.aboutItem(e.item));
       if (e.reply_to != null) head.push(" · " + tr.replyTo(e.reply_to));
       head.push(h("span", { class: "muted" }, " · #" + e.seq));
       const change = e.kind === "move" && e.move ? h("div", { class: "change" }, placeText(e.move.from) + " → " + placeText(e.move.to)) : null;
       const text = e.hidden ? tr.hiddenEntry : e.body;
       return h("li", { class: "entry" + (e.hidden ? " hidden" : ""), "data-seq": e.seq },
-        h("div", { class: "head" }, head), change,
+        h("div", { class: "head" }, head),
+        item ? h("button", { class: "jump", "data-go": item.id, type: "button" }, icon("mark", 13), item.id + " · " + item.title) :
+          e.item == null ? h("div", { class: "general" }, tr.wholeGraph) : null, change,
         text == null ? null : h("div", { class: "text" }, text));
-    })) };
+    }));
   }
 
   // The newest move of the item that the snapshot does not show yet, in words.
@@ -761,84 +1078,153 @@
     return it.move.pending ? tr.pending(to) : tr.notApplied(to);
   }
 
-  // The box that moves the item: status, stage, the question or a note. It sends only what
-  // changed, with base_rev of the snapshot on screen; the owner's fm applies it.
-  // An item linked to a subgraph has no box: its status and stage come from the subgraph.
-  function mover(it) {
-    if (it.sub != null) return h("div", { class: "write move" }, h("h4", null, tr.moveTitle), h("p", { class: "muted help submove" }, tr.subMoveOff));
-    const cur = { status: it.status, stage: stageOfItem(it) };
-    const status = h("select", { "aria-label": tr.statusLabel, "data-move": "status" },
-      STATUSES.map(function (x) { return h("option", { value: x }, tr.status[x]); }));
-    status.value = cur.status;
-    const stage = h("select", { "aria-label": tr.stageLabel, "data-move": "stage" },
-      [h("option", { value: "-1" }, "— " + tr.noStage)].concat(STAGES.map(function (x, i) { return h("option", { value: String(i) }, x); })));
-    stage.value = String(cur.stage);
-    const ta = h("textarea", { rows: 2, "data-move": "note" });
-    ta.value = draft("move-" + it.id);
-    const btn = h("button", { type: "button", class: "primary", "data-move": "send" }, tr.moveBtn);
-    const msg = h("span", { class: "msg", role: "status" });
-    if (moveNotice && moveNotice.id === it.id) { msg.classList.add("bad"); msg.textContent = moveNotice.text; }
-    moveNotice = null;
-    const state = { busy: false, idem: null, sent: null };
-    const request = function () {
-      const body = { kind: "move", item: it.id, base_rev: snap.rev };
-      if (status.value !== cur.status) body.status = status.value;
-      if (+stage.value !== cur.stage) body.stage = +stage.value;
-      if (ta.value.trim()) body.body = ta.value;
-      return body;
-    };
-    const check = function () {
-      const asks = status.value === "wait-me" && cur.status !== "wait-me";
-      ta.placeholder = asks ? tr.questionPh : tr.notePh;
-      ta.setAttribute("aria-label", ta.placeholder);
-      const n = new TextEncoder().encode(ta.value).length;
-      const same = status.value === cur.status && +stage.value === cur.stage;
-      if (n > BODY_MAX) { msg.classList.add("bad"); msg.textContent = tr.tooLong(n, BODY_MAX); }
-      btn.disabled = state.busy || same || (asks && !ta.value.trim()) || n > BODY_MAX;
-    };
-    const edited = function () { msg.classList.remove("bad"); msg.textContent = ""; draft("move-" + it.id, ta.value); check(); };
-    [status, stage].forEach(function (x) { x.addEventListener("change", edited); });
-    ta.addEventListener("input", edited);
-    btn.addEventListener("click", function () {
-      const body = request(), text = JSON.stringify(body);
-      // the same key for the same request: a retry after a lost answer moves nothing twice
-      if (state.sent !== text) { state.idem = newKey(); state.sent = text; }
-      state.busy = true; moverBusy = true; check();
-      msg.classList.remove("bad"); msg.textContent = tr.sending;
-      const settle = function () { state.busy = false; moverBusy = false; check(); };
-      call("POST", api("/entries"), body, { "Idempotency-Key": state.idem }).then(function (r) {
-        settle();
+  // Stage is the last completed milestone, not the one in progress.
+  function stageAfter(it, status) {
+    if (status === "done") return LAST;
+    if (status === "todo") return -1;
+    if (status === "wait-me") return stageOfItem(it);
+    const names = status === "review" ? ["review", "ревью"] : ["code", "код", "работа", "work"];
+    const active = STAGES.findIndex(name => names.includes(name.trim().toLowerCase()));
+    // Custom workflows need not have an equivalent milestone. Avoid guessing by position.
+    if (active < 0) return Math.min(stageOfItem(it), Math.max(-1, LAST - 1));
+    return active - 1;
+  }
+  function stageMeter(it) {
+    if (!STAGES.length) return null;
+    const count = it.status === "done" ? STAGES.length : stageOfItem(it) + 1;
+    const label = stageProgress(it) + (count ? " — " + STAGES.slice(0, count).join(" · ") : "");
+    return h("span", { class: "stageMeter state-" + it.status, role: "img", "aria-label": label, title: label },
+      h("span", { class: "stageTrack" }, STAGES.map(function (_, i) {
+        const active = i === count && (it.status === "doing" || it.status === "review");
+        return h("i", { class: i < count ? "passed" : active ? "active" : null });
+      })), h("span", null, count + " / " + STAGES.length));
+  }
+
+  // A move becomes a journal entry. Undo is possible only before the POST.
+  const sending = new Map(), failures = new Map();
+  const notices = h("div", { class: "notices", "aria-live": "polite" });
+  mainBox.append(notices);
+  function requestMove(it, status, rev, note, draftId) {
+    if (sending.has(it.id) || (it.move && it.move.pending)) return;
+    const body = { kind: "move", item: it.id, base_rev: rev, status, stage: stageAfter(it, status) };
+    if (note && note.trim()) body.body = note;
+    const previous = failures.get(it.id);
+    const key = previous && previous.text === JSON.stringify(body) ? previous.key : newKey();
+    failures.delete(it.id);
+    const undo = action("revert", tr.undo, function () {
+      clearTimeout(timer);
+      sending.delete(it.id);
+      toast.remove();
+      paintSelection();
+    });
+    const toast = h("div", { class: "toast" }, icon("check"), h("span", null, it.id + " → " + tr.status[status]), undo);
+    notices.append(toast);
+    const timer = setTimeout(send, 5500);
+    sending.set(it.id, { body, send });
+    paintSelection();
+    function send() {
+      clearTimeout(timer);
+      sending.get(it.id).send = null;
+      undo.remove();
+      call("POST", api("/entries"), body, { "Idempotency-Key": key }).then(function (r) {
         if (r.status === 201) {
-          draft("move-" + it.id, "");
-          msg.textContent = "";
-          moveKey = null; // a fresh box, from the snapshot, once the card is painted again
+          if (draftId && draft(draftId) === note) draft(draftId, "");
           addEntry(r.data);
+          finish();
           return;
         }
-        if (r.status === 401) { signIn(); return; }
+        if (r.status === 401) { signIn(); finish(); return; }
         const err = (r.data && r.data.error) || {};
         if (err.code === "rev_conflict" || err.code === "subgraph_status") {
-          // the graph moved on (or the item got linked to a subgraph meanwhile): read it
-          // again, and say so in the box that comes with it
-          const said = err.code === "subgraph_status" ? tr.subgraphStatus : tr.graphChanged;
-          moveNotice = { id: it.id, text: said };
-          moveKey = null;
+          // the graph moved on, or the item got linked to a subgraph meanwhile: read it again
           wantRev = Math.max(wantRev, (err.details && err.details.rev) || 0);
           pullSnapshot();
-          msg.classList.add("bad"); msg.textContent = said;
+          finish(err.code === "subgraph_status" ? tr.subgraphStatus : tr.graphChanged);
           return;
         }
-        msg.classList.add("bad");
-        msg.textContent = err.code === "invalid" && err.field === "item" ? tr.itemGone : tr.refused(err.message || ("HTTP " + r.status));
-      }, function () {
-        settle();
-        msg.classList.add("bad"); msg.textContent = tr.offline;
-      });
+        finish(err.code === "invalid" && err.field === "item" ? tr.itemGone : tr.refused(err.message || ("HTTP " + r.status)));
+      }, function () { finish(tr.offline); });
+    }
+    function finish(error) {
+      sending.delete(it.id);
+      toast.remove();
+      if (error) {
+        failures.set(it.id, { text: JSON.stringify(body), key, error });
+        if (view.sel !== it.id) {
+          const notice = h("div", { class: "toast bad", role: "alert" }, it.id + " · " + error,
+            action("cancel", tr.close, () => notice.remove(), icon("cross")));
+          notices.append(notice);
+        }
+      }
+      queueRefresh();
+    }
+  }
+  window.addEventListener("pagehide", function () {
+    sending.forEach(function (move) { if (move.send) move.send(); });
+  });
+
+  function moveNote(trigger, it, status, rev) {
+    const asks = status === "wait-me", title = asks ? tr.askNow : tr.transitions[status];
+    const p = popup(trigger, title, "questionMenu");
+    if (!p) return;
+    const key = JSON.stringify(["move", status, it.id]), placeholder = asks ? tr.questionPh : tr.notePh;
+    const ta = h("textarea", { rows: 3, "data-move": "note", placeholder, "aria-label": placeholder });
+    ta.value = draft(key);
+    const msg = h("span", { class: "bad", role: "status" });
+    const cancel = action("", tr.cancel, () => dismissPicker(true));
+    const submit = action("askNow", asks ? tr.askNow : tr.moveBtn, function () {
+      dismissPicker(true);
+      requestMove(it, status, rev, ta.value, key);
     });
+    submit.dataset.move = "send";
+    function check() {
+      const n = new TextEncoder().encode(ta.value).length;
+      msg.textContent = n > BODY_MAX ? tr.tooLong(n, BODY_MAX) : "";
+      submit.disabled = n > BODY_MAX || (asks && !ta.value.trim());
+    }
+    ta.addEventListener("input", function () { draft(key, ta.value); check(); });
+    ta.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit.click(); }
+    });
+    fill(p.menu, h("strong", null, title), ta, msg, h("div", { class: "questionActions" }, cancel, submit));
     check();
-    return h("div", { class: "write move" }, h("h4", null, tr.moveTitle),
-      h("div", { class: "pick" }, h("label", null, tr.statusLabel + " ", status), h("label", null, tr.stageLabel + " ", stage)),
-      ta, h("div", { class: "actions" }, btn, msg), h("p", { class: "muted help" }, tr.moveHelp));
+    p.place();
+    ta.focus({ preventScroll: true });
+  }
+  // An item linked to a subgraph has no menu: its status and stage come from the subgraph.
+  function linkedStatus(it) {
+    const error = failures.get(it.id);
+    return [h("div", { class: "inlineControls" },
+      h("span", { class: "linkedStatus state-" + it.status }, stateIcon(it.status), h("span", null, tr.status[it.status] || it.status)),
+      it.recorded === it.status ? stageMeter(it) : null), // the recorded stage is stale while the statuses differ
+      h("p", { class: "muted submove" }, tr.subMoveOff),
+      error ? h("div", { class: "bad", role: "status" }, error.error) : null];
+  }
+  function mover(it) {
+    if (it.sub != null) return linkedStatus(it);
+    const rev = snap.rev, queued = sending.get(it.id);
+    const pending = it.move && it.move.pending;
+    const shown = queued ? queued.body : pending ? it.move.entry.move.to : it;
+    const caption = tr.status[shown.status] || shown.status;
+    const status = action("statusTrigger state-" + shown.status, tr.statusLabel + " · " + caption, function () {
+      const order = [it.status, ...STATUSES.filter(k => k !== it.status)];
+      const rows = order.map(k => ({
+        value: k, state: k, label: k === it.status ? tr.status[k] :
+          k === "doing" && it.status === "done" ? tr.reopen : tr.transitions[k]
+      }));
+      chooseMenu(status, tr.statusLabel, rows, it.status, function (next, withNote) {
+        if (next === "wait-me" || withNote) moveNote(status, it, next, rev);
+        else requestMove(it, next, rev);
+      });
+    }, stateIcon(shown.status), h("span", null, caption), icon("chevron", 14));
+    status.dataset.move = "status";
+    status.setAttribute("aria-haspopup", "dialog");
+    status.setAttribute("aria-expanded", "false");
+    status.disabled = !!queued || !!pending;
+    const error = failures.get(it.id);
+    return [h("div", { class: "inlineControls" }, status, stageMeter(shown)),
+      queued ? h("div", { class: "muted", role: "status" }, tr.sending) : null,
+      error ? h("div", { class: "bad", role: "status" }, error.error) : null];
   }
 
   // The history of the item's status and stage, newest first; a move still waiting for the
@@ -856,11 +1242,10 @@
       const what = c.from && c.to ? placeText(c.from) + " → " + placeText(c.to) : c.to ? tr.appeared + ": " + placeText(c.to) : tr.removed;
       rows.push(h("li", { "data-rev": c.rev }, h("span", { class: "when", title: c.at }, clock(c.at)), what, h("span", { class: "muted" }, " · " + who)));
     });
-    const out = [h("h4", null, tr.history)];
-    if (rows.length) out.push(h("ol", { class: "history" }, rows));
-    else if (mine) out.push(h("p", { class: "muted" }, tr.noHistory));
-    if (mine && mine.more) out.push(h("p", { class: "muted" }, tr.olderHistory));
-    return out;
+    const latest = it.move ? rows.shift() : null;
+    return [latest ? h("ol", { class: "history" }, latest) : null,
+      rows.length ? h("details", { class: "recent", "data-item": it.id }, h("summary", null, tr.history + " · " + rows.length),
+        h("ol", { class: "history" }, rows), mine.more ? h("p", { class: "muted" }, tr.olderHistory) : null) : null];
   }
   // Reads the history of item id as of snapshot rev, once per rev while its card is open.
   function loadHistory(id, rev) {
@@ -875,66 +1260,79 @@
 
   // The writing box keeps its text through every redraw of the card: it is rebuilt only
   // when the selection changes, and drafts are kept per item for the session of the tab.
-  const draftKey = "fm-draft-" + graphId + "-";
+  let draftKey = null; // No persistent drafts without a verified account.
+  const localDrafts = new Map();
   function draft(key, v) {
+    // Keep unsent text even when the browser disallows session storage.
+    if (v === undefined && localDrafts.has(key)) return localDrafts.get(key);
+    if (v !== undefined) localDrafts.set(key, v);
+    if (!draftKey) return "";
     try {
       if (v === undefined) return sessionStorage.getItem(draftKey + key) || "";
       if (v) sessionStorage.setItem(draftKey + key, v); else sessionStorage.removeItem(draftKey + key);
     } catch (e) { }
     return "";
   }
-  // Commenting is rare, so the box stays a button until asked for. It opens at once when the
-  // item waits for an answer, or when a draft is kept for it.
-  function writer(it, open) {
-    const key = it ? it.id : "";
-    const asks = !!it && it.state === "wait-me";
-    if (!open && !asks && !draft(key)) {
-      const b = h("button", { type: "button", class: "opener" }, it ? tr.commentBtn : tr.writeNote);
-      b.addEventListener("click", function () {
-        fill(cardWrite, writer(it, true));
-        const t = cardWrite.querySelector("textarea");
-        if (t) t.focus();
-      });
-      return h("div", { class: "write" }, b);
-    }
-    const ta = h("textarea", { rows: 3, placeholder: asks ? tr.answerPh : tr.commentPh, "aria-label": asks ? tr.answerBtn : tr.commentBtn });
+  // Notebook comments and answers share the API, but an answer is always tied to its question.
+  function writer(id, inNotebook) {
+    const key = JSON.stringify([inNotebook ? "comment" : "answer", id]);
+    const ta = h("textarea", { rows: inNotebook ? 2 : 3, placeholder: inNotebook ? tr.writeNote : tr.answerPh,
+      "aria-label": inNotebook ? tr.writeNote : tr.answerBtn });
     ta.value = draft(key);
-    const answer = asks ? h("button", { type: "button", class: "primary", "data-kind": "answer" }, tr.answerBtn) : null;
-    const comment = h("button", { type: "button", class: asks ? null : "primary", "data-kind": "comment" }, tr.commentBtn);
+    const answer = inNotebook ? null : h("button", { type: "button", class: "primary", "data-kind": "answer" }, tr.answerBtn);
+    const comment = h("button", { type: "button", class: inNotebook ? "send" : null, "data-kind": "comment",
+      "aria-label": tr.commentBtn, title: tr.commentBtn }, inNotebook ? icon("arrow", 17) : tr.commentBtn);
+    const dest = inNotebook ? destination() : null;
     const msg = h("span", { class: "msg", role: "status" });
-    const state = { busy: false, idem: null, kind: null }, lang = langOf();
-    const check = function () {
-      const n = new TextEncoder().encode(ta.value).length, empty = !ta.value.trim();
-      msg.classList.toggle("bad", n > BODY_MAX);
-      if (n > BODY_MAX) msg.textContent = tr.tooLong(n, BODY_MAX);
-      else if (msg.classList.contains("len")) msg.textContent = "";
-      msg.classList.toggle("len", n > BODY_MAX);
-      [answer, comment].forEach(function (b) { if (b) b.disabled = state.busy || empty || n > BODY_MAX; });
-    };
-    ta.addEventListener("input", function () { draft(key, ta.value); state.idem = null; msg.classList.remove("bad"); msg.textContent = ""; check(); });
-    const send = function (kind) {
+    const state = { busy: false, idem: null, kind: null };
+    function check() {
+      const n = new TextEncoder().encode(ta.value).length;
+      if (n > BODY_MAX) { msg.classList.add("bad"); msg.textContent = tr.tooLong(n, BODY_MAX); }
+      if (dest) dest.disabled = state.busy;
+      for (const b of [answer, comment]) {
+        if (b) b.disabled = state.busy || !ta.value.trim() || n > BODY_MAX;
+      }
+    }
+    ta.addEventListener("input", function () {
+      draft(key, ta.value);
+      state.idem = null;
+      msg.classList.remove("bad");
+      msg.textContent = "";
+      check();
+    });
+    ta.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); (answer || comment).click(); }
+    });
+    function send(kind) {
       const text = ta.value;
-      state.busy = true; writerBusy = true; check();
-      msg.classList.remove("bad"); msg.textContent = tr.sending;
-      // the same key while the text is the same: a retry after a lost answer adds nothing twice
+      state.busy = true;
+      if (inNotebook) writerBusy = true;
+      check();
+      msg.classList.remove("bad");
+      msg.textContent = tr.sending;
       if (state.kind !== kind) state.idem = null;
       state.kind = kind;
       state.idem = state.idem || newKey();
-      const body = { kind: kind, body: text };
-      if (it) body.item = it.id;
-      // When the answer comes: the selection or the language may have changed meanwhile, and
-      // the box was kept for it; now the card gets the box of what is on screen.
-      const settle = function () {
-        state.busy = false; writerBusy = false;
-        if (lang !== langOf()) writeKey = null;
+      const body = { kind, body: text };
+      if (id) body.item = id;
+      function settle() {
+        state.busy = false;
+        if (inNotebook) writerBusy = false;
+        check();
         setTimeout(paintSelection, 0);
-      };
+      }
       call("POST", api("/entries"), body, { "Idempotency-Key": state.idem }).then(function (r) {
-        settle();
         if (r.status === 201) {
           state.idem = null;
-          if (ta.value === text) { ta.value = ""; draft(key, ""); }
+          if (ta.value === text) {
+            ta.value = "";
+            if (draft(key) === text) draft(key, "");
+          }
           msg.textContent = "";
+          if (inNotebook && view.notes && target === id) {
+            if ((scope === "task" && id !== taskFilter) || (scope === "items" && !id) || (scope === "graph" && id)) scope = "all";
+            feed.scrollTop = 0;
+          }
           addEntry(r.data);
         } else if (r.status === 401) {
           signIn();
@@ -943,16 +1341,19 @@
           const err = (r.data && r.data.error) || {};
           msg.textContent = err.code === "invalid" && err.field === "item" ? tr.itemGone : tr.refused(err.message || ("HTTP " + r.status));
         }
-        check();
-      }, function () {
         settle();
-        msg.classList.add("bad"); msg.textContent = tr.offline;
-        check();
+      }, function () {
+        msg.classList.add("bad");
+        msg.textContent = tr.offline;
+        settle();
       });
-    };
-    [answer, comment].forEach(function (b) { if (b) b.addEventListener("click", function () { send(b.dataset.kind); }); });
+    }
+    for (const b of [answer, comment]) {
+      if (b) b.addEventListener("click", function () { send(b.dataset.kind); });
+    }
     check();
-    return h("div", { class: "write" }, ta, h("div", { class: "actions" }, answer, comment, msg));
+    return h("div", { class: inNotebook ? "noteForm" : "write" }, ta,
+      h("div", { class: inNotebook ? "sendRow" : "actions" }, dest, answer, comment), msg);
   }
   function newKey() {
     const b = new Uint8Array(16);
@@ -1013,8 +1414,8 @@
     }
     const TB = dir === "tb";
     // Layout runs in flow coordinates: u along the arrows, v across them; xy() turns them into screen x,y.
-    const FL = TB ? 50 : 168, CR = TB ? 156 : 50, NG = TB ? 14 : 12, LS = 12, PORT = 16;
-    const PRE = 46, POST = 16, PV = 16, M = 18, TS = 12, MINGAP = TB ? 36 : 40;
+    const FL = TB ? 78 : 212, CR = TB ? 194 : 78, NG = TB ? 22 : 24, LS = 12, PORT = 16;
+    const PRE = 46, POST = 16, PV = 16, M = 18, TS = 12, MINGAP = TB ? 48 : 64;
     const xy = function (u, v) { return TB ? v + "," + u : u + "," + v; };
     // Each layer holds nodes plus one narrow lane per arrow that skips that layer.
     const L = cols.map(function (c) { return c.map(function (it) { return { id: it.id, it: it }; }); });
@@ -1173,7 +1574,7 @@
       return s("marker", { id: id, viewBox: "0 0 10 10", refX: "9.5", refY: "5", markerUnits: "userSpaceOnUse", markerWidth: "8", markerHeight: "8", orient: "auto" },
         s("path", { class: cls, d: "M0,0L10,5L0,10z" }));
     };
-    const svg = s("svg", null, s("defs", null, marker("am", "mk-met"), marker("au", "mk-unmet")));
+    const svg = s("svg", { class: "diagram" }, s("defs", null, marker("am", "mk-met"), marker("au", "mk-unmet")));
     // Each arrow over a halo in the canvas colour, so crossing arrows do not read as joined.
     edges.forEach(function (e, k) {
       const d = e.d, met = depMet(d), p = ortho(routes[k], xy, 6);
@@ -1181,7 +1582,7 @@
         s("path", { class: "edge " + (met ? "met" : "unmet") + (d.kind === "part" ? " part" : ""), "data-a": e.a, "data-b": e.b,
           "marker-end": "url(#" + (met ? "am" : "au") + ")", d: p }, s("title", null, e.a + " → " + e.b + ": " + (d.note || ""))));
     });
-    // Conflicts: a mark on each item; the line shows only for the selected or hovered item.
+    // Active conflicts remain visible. Selecting a past conflict still reveals its line.
     const label = function (u, v) { const q = xy(u, v).split(","); return { x: +q[0] - 6, y: +q[1] + 4 }; };
     (G.conflicts || []).forEach(function (c) {
       const a = pos[c.a], b = pos[c.b]; if (!a || !b) return;
@@ -1199,23 +1600,25 @@
         p = "M" + xy(a.u, va) + " C" + xy(a.u - bend, va) + " " + xy(b.u - bend, vb2) + " " + xy(b.u, vb2);
         lab = label(a.u - bend * 0.75, (va + vb2) / 2);
       }
-      svg.append(s("g", { class: "cfl", "data-a": c.a, "data-b": c.b }, s("path", { class: "cf", d: p }, s("title", null, c.why)),
+      svg.append(s("g", { class: "cfl", "data-live": liveConflict(c) ? "yes" : null, role: "button", tabindex: 0, "aria-label": c.why, "data-a": c.a, "data-b": c.b }, s("path", { class: "cf", d: p }, s("title", null, c.why)),
         s("text", { class: "cflabel", x: lab.x, y: lab.y }, "⚠")));
     });
     G.items.forEach(function (it) {
       const p = pos[it.id], w = TB ? p.cr : FL, ht = TB ? FL : p.cr, cf = conflictsOf(it.id).length;
-      const g = s("g", { class: "node st-" + it.state, "data-id": it.id, transform: "translate(" + xy(p.u, p.v) + ")" },
+      const g = s("g", { class: "node st-" + it.state, "data-id": it.id, role: "button", tabindex: 0, transform: "translate(" + xy(p.u, p.v) + ")" },
         s("title", { class: "ntip" }),
         s("rect", { class: "box", width: w, height: ht, rx: 8 }), s("rect", { class: "tint", width: w, height: ht, rx: 8 }),
         s("text", { class: "nid", x: 10, y: 16 }, it.id, cf ? s("tspan", { class: "cfmark", dx: 5 }, "⚠" + (cf > 1 ? cf : "")) : null,
           it.sub != null ? s("tspan", { class: "submark", dx: 5 }, subMark(it)) : null),
         s("text", { class: "nmeta", x: w - 8, y: 15, "text-anchor": "end" }, [it.group, it.session].filter(Boolean).join(" · ")),
-        s("text", { class: "ntitle", x: 10, y: 31 }, trunc(it.title, TB ? 23 : 25)));
+        s("text", { class: "ntitle", x: 12, y: 42 }, trunc(it.title, TB ? 23 : 25)));
+      const step = Math.min(12, (w * .36) / STAGES.length);
       STAGES.forEach(function (x, i) {
         const on = it.status === "done" || i <= it.stage;
-        g.append(s("circle", { class: "sd" + (on ? " on" : ""), cx: 13 + i * 10, cy: ht - 9, r: 3 }, s("title", null, x)));
+        const active = i === it.stage + 1 && (it.status === "doing" || it.status === "review");
+        g.append(s("rect", { class: "sd" + (on ? " on" : active ? " active" : ""), x: 12 + i * step, y: ht - 16, width: step * .78, height: 4, rx: 2 }, s("title", null, x)));
       });
-      g.append(s("text", { class: "nmeta nstate", x: w - 8, y: ht - 6, "text-anchor": "end" }));
+      g.append(s("text", { class: "nmeta nstate", x: w - 12, y: ht - 11, "text-anchor": "end" }));
       svg.append(g);
     });
     fill(box, svg);
@@ -1234,29 +1637,24 @@
       n.querySelector(".nstate").textContent = (pending ? "⇢ " : "") + stateLabel(it);
       n.querySelector(".ntip").textContent = [it.id + " · " + it.title + " — " + stateLabel(it), subLabel(it), lagNote(it)].filter(Boolean).join(" · ");
     });
+    sizeNodes();
   }
 
   // Pan and zoom through the viewBox.
-  function applyVB() { const x = box.querySelector("svg"); if (x) x.setAttribute("viewBox", vb.x + " " + vb.y + " " + vb.w + " " + vb.h); }
+  function applyVB() {
+    $("scale").textContent = Math.round(box.clientWidth / vb.w * 100) + "%";
+    const x = box.querySelector("svg"); if (x) x.setAttribute("viewBox", vb.x + " " + vb.y + " " + vb.w + " " + vb.h);
+  }
   function fit() {
     view.moved = false;
     const bw = box.clientWidth, bh = box.clientHeight;
     if (!bw || !bh) { vb = { x: 0, y: 0, w: natural.w, h: natural.h }; applyVB(); return; }
-    const k = Math.min(bw / natural.w, bh / natural.h, 1);
+    const k = Math.min(bw / natural.w, Math.max(1, bh - 56) / natural.h, 1.65);
     vb = { w: bw / k, h: bh / k, x: 0, y: 0 };
     vb.x = (natural.w - vb.w) / 2;
+    // Leave space below a short graph for the mobile card, even while the card is closed.
+    vb.y = (natural.h - vb.h + 56 / k) * (bw <= 740 ? 0.15 : 0.5);
     applyVB();
-  }
-  // After the box changes size: a graph the person moved or zoomed keeps its scale and
-  // position; one they left alone fits the new box.
-  function refit() {
-    const k = box.clientWidth && vb.w ? box.clientWidth / vb.w : 0;
-    setTimeout(function () {
-      const bw = box.clientWidth, bh = box.clientHeight;
-      if (!view.moved || !k || !bw || !bh) { fit(); return; }
-      vb = { x: vb.x, y: vb.y, w: bw / k, h: bh / k };
-      applyVB();
-    }, 0);
   }
   function zoomAt(mx, my, f) {
     const bw = box.clientWidth, bh = box.clientHeight; if (!bw) return;
@@ -1292,7 +1690,7 @@
       if (z === "fit") fit(); else zoomAt(box.clientWidth / 2, box.clientHeight / 2, z === "in" ? 1.25 : 0.8);
     });
   });
-  window.addEventListener("resize", function () { fit(); });
+  window.addEventListener("resize", function () { sizeNodes(); fit(); });
 
   // ---- selection ----
 
@@ -1300,32 +1698,46 @@
     try { history.replaceState(null, "", id ? "#" + encodeURIComponent(id) : location.pathname + location.search); } catch (e) { }
   }
   function select(id) {
+    info.hidden = true;
+    if (view.sel !== id) $("detail").scrollTop = 0;
     if (!own(byId, id)) return;
     view.sel = id; view.notes = false;
     setHash(id);
     paintSelection();
   }
   function clearSelection() {
+    info.hidden = true;
+    view.notes = false;
     view.sel = null;
     setHash(null);
     paintSelection();
   }
   // The links of one item stay bright and its conflict lines show; everything else is dimmed.
   function highlight(id) {
+    const pair = !info.hidden && focusedConflict;
+    if (pair) id = pair.a;
     const it = id && own(byId, id) ? byId[id] : null, near = dict();
-    if (it) {
+    if (pair) {
+      near[pair.a] = near[pair.b] = true;
+    } else if (it) {
       near[id] = true;
       (it.deps || []).forEach(function (d) { near[d.id] = true; });
       (dependents[id] || []).forEach(function (r) { near[r.id] = true; });
       conflictsOf(id).forEach(function (c) { near[c.a] = true; near[c.b] = true; });
     }
-    const mine = function (e) { return !!it && (e.dataset.a === id || e.dataset.b === id); };
+    const mine = function (e) { return !pair && !!it && (e.dataset.a === id || e.dataset.b === id); };
     box.querySelectorAll(".node").forEach(function (n) {
       n.classList.toggle("sel", n.dataset.id === view.sel);
       n.classList.toggle("dim", !!it && !near[n.dataset.id]);
     });
     box.querySelectorAll(".edge").forEach(function (e) { e.classList.toggle("dim", !!it && !mine(e)); e.classList.toggle("hl", mine(e)); });
-    box.querySelectorAll(".cfl").forEach(function (g) { g.classList.toggle("on", mine(g)); });
+    const alarm = new Set();
+    box.querySelectorAll(".cfl").forEach(function (g) {
+      const selected = pair ? g.dataset.a === pair.a && g.dataset.b === pair.b : mine(g);
+      g.classList.toggle("on", selected);
+      if (selected && g.hasAttribute("data-live")) { alarm.add(g.dataset.a); alarm.add(g.dataset.b); }
+    });
+    box.querySelectorAll(".node").forEach(function (n) { n.classList.toggle("alarm", alarm.has(n.dataset.id)); });
   }
   box.addEventListener("mouseover", function (e) {
     if (drag) return;
@@ -1335,40 +1747,44 @@
   box.addEventListener("mouseleave", function () { highlight(view.sel); });
   document.addEventListener("click", function (e) {
     if (dragged) { dragged = false; return; }
-    const n = e.target.closest(".node"); if (n) { select(n.dataset.id); return; }
+    const warning = e.target.closest(".cfl"); if (warning) { showInfo(warning.dataset); return; }
+    const n = e.target.closest(".node");
+    if (n) {
+      if (e.target.closest(".cfmark")) showInfo(conflictsOf(n.dataset.id)[0]);
+      else select(n.dataset.id);
+      return;
+    }
     const c = e.target.closest("[data-go]");
     if (c) { e.preventDefault(); if (!c.classList.contains("row")) setTab("graph"); select(c.dataset.go); return; }
-    if (e.target.closest("#graph")) clearSelection();
+    if (e.target.closest("#graph")) closePanels();
   });
 
   // ---- tabs, orientation, language ----
 
   function setTab(t) {
     view.tab = t;
-    document.querySelectorAll(".tabs button[data-tab]").forEach(function (b) { b.classList.toggle("on", b.dataset.tab === t); });
+    document.querySelectorAll(".tabs button[data-tab]").forEach(function (b) { b.classList.toggle("on", b.dataset.tab === t); b.setAttribute("aria-pressed", b.dataset.tab === t); });
     document.querySelectorAll(".tabs button[data-dir]").forEach(function (b) { b.hidden = t !== "graph"; });
     $("graphwrap").hidden = t !== "graph";
     $("list").hidden = t !== "list";
-    if (t === "graph") fit();
+    if (t === "graph") { sizeNodes(); if (!view.moved) fit(); }
     store.set("fm-tab", t);
   }
   document.querySelectorAll(".tabs button[data-tab]").forEach(function (b) { b.addEventListener("click", function () { setTab(b.dataset.tab); }); });
   function setDir(d) {
     view.dir = d;
     view.moved = false;
-    document.querySelectorAll(".tabs button[data-dir]").forEach(function (b) { b.classList.toggle("on", b.dataset.dir === d); });
+    document.querySelectorAll(".tabs button[data-dir]").forEach(function (b) { b.classList.toggle("on", b.dataset.dir === d); b.setAttribute("aria-pressed", b.dataset.dir === d); });
     store.set("fm-dir", d);
     if (G) { renderGraph(d); highlight(view.sel); }
   }
   document.querySelectorAll(".tabs button[data-dir]").forEach(function (b) { b.addEventListener("click", function () { setDir(b.dataset.dir); }); });
-  document.querySelectorAll("[data-lang]").forEach(function (b) {
-    b.addEventListener("click", function () {
-      view.lang = b.dataset.lang;
-      store.set("fm-lang", view.lang);
-      if (!writerBusy) writeKey = null; // the writing box has words in it too; its text is kept as a draft
-      if (G) render(); else { applyStatic(); paintHeader(); }
-    });
-  });
+  function changeLanguage(lang) {
+    if (view.lang === lang) return;
+    view.lang = lang;
+    dismissPicker();
+    if (G) render(); else { applyStatic(); paintHeader(); }
+  }
 
   // ---- data ----
 
@@ -1377,6 +1793,7 @@
     const opt = { method: method, credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } };
     Object.keys(headers || {}).forEach(function (k) { opt.headers[k] = headers[k]; });
     if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
+    if (body && body.kind === "move") opt.keepalive = true;
     return fetch(path, opt).then(function (r) {
       const ra = parseInt(r.headers.get("Retry-After"), 10) || 0;
       return r.json().then(function (data) { return { status: r.status, data: data, retryAfter: ra }; },
@@ -1406,9 +1823,11 @@
     else showError(tr.failed(((r.data && r.data.error && r.data.error.message) || "HTTP " + r.status)));
   }
 
+  let hiddenRecords = 0;
   function addEntry(e) {
     if (!e || typeof e.seq !== "number" || entries.has(e.seq)) return;
     entries.set(e.seq, e);
+    if (e.kind === "hide") hiddenRecords++;
     if (e.seq > maxSeq) maxSeq = e.seq;
     // a hide record: the hidden entry loses its text here too
     if (e.kind === "hide" && e.reply_to != null && entries.has(e.reply_to)) {
@@ -1558,9 +1977,14 @@
   paintHeader();
   setInterval(function () { paintHeader(); }, 30000);
   if (!graphId) { showError(tr.gone); return; }
+  // A restored page may have been opened by the previous signed-in person.
+  window.addEventListener("pageshow", function (e) { if (e.persisted) location.reload(); });
   call("GET", "/api/v1/me").then(function (r) {
     if (r.status === 401) { signIn(); return; }
-    if (r.status === 200) { me = r.data; paintHeader(); }
+    if (r.status === 200 && r.data && r.data.id) {
+      draftKey = "fm-draft-" + JSON.stringify([r.data.id, graphId]) + ":";
+      window.setupProfile(r.data, changeLanguage);
+    }
     try { sessionStorage.removeItem("fm-signin"); } catch (e) { }
     pullSnapshot();
     pullParents();

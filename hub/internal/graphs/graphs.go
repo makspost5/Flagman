@@ -97,6 +97,7 @@ func (s *Service) Stop() { s.streams.stop() }
 var (
 	ErrNotFound      = errors.New("no such graph")
 	ErrNotOwner      = errors.New("only the owner writes the snapshot")
+	ErrNoArchive     = errors.New("only the owner, or an admin on the web, may archive or restore the graph")
 	ErrNoDelete      = errors.New("only the owner, or an admin on the web, may delete the graph")
 	ErrKeyReused     = errors.New("this Idempotency-Key came with another request")
 	ErrNoEntry       = errors.New("no such entry")
@@ -125,6 +126,7 @@ type userObject struct {
 }
 
 type metadata struct {
+	Archived      bool       `json:"archived,omitempty"`
 	ID            string     `json:"id"`
 	URL           string     `json:"url"`
 	Owner         userObject `json:"owner"`
@@ -149,10 +151,11 @@ type graph struct {
 // listEntry is one graph of GET /api/v1/graphs (#101).
 type listEntry struct {
 	metadata
-	Key   *string   `json:"key"`
-	Title *string   `json:"title"`
-	Mine  bool      `json:"mine"`
-	Items itemCount `json:"items"`
+	Key     *string   `json:"key"`
+	Title   *string   `json:"title"`
+	Mine    bool      `json:"mine"`
+	Items   itemCount `json:"items"`
+	Preview *preview  `json:"preview,omitempty"`
 }
 
 // itemCount is how far a graph is: its items, those done, and those waiting on a person.
@@ -192,4 +195,22 @@ type parentInfo struct {
 	ItemTitle string  `json:"item_title"`
 	URL       string  `json:"url"`
 	updatedAt string
+}
+
+type listOptions struct {
+	preview, archived, hideDone bool
+	offset, limit               int
+	scope, query                string
+}
+
+type filterCounts struct {
+	All     int `json:"all"`
+	Mine    int `json:"mine"`
+	Waiting int `json:"waiting"`
+}
+
+type graphList struct {
+	Graphs []listEntry   `json:"graphs"`
+	Counts *filterCounts `json:"counts,omitempty"`
+	More   bool          `json:"more,omitempty"`
 }

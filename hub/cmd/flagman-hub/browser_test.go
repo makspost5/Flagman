@@ -158,7 +158,7 @@ func TestGraphPageInBrowser(t *testing.T) {
 	snapshot := map[string]any{
 		"version": 1, "lang": "en",
 		"task":     map[string]any{"key": "T-1", "title": "Task " + xss("task"), "links": []any{map[string]any{"label": xss("tasklink"), "href": "https://tracker.example.com/T-1"}}},
-		"stages":   []any{"plan", "code <img src=/xss-hit?stage onerror=fetch('/xss-hit?stage-js')>", "done"},
+		"stages":   []any{"plan", "code <img src=/xss-hit?stage onerror=fetch('/xss-hit?stage-js')>", "review", "done"},
 		"groups":   []any{map[string]any{"id": "G", "title": xss("group")}},
 		"sessions": []any{map[string]any{"id": "S1", "name": "one " + xss("session"), "note": xss("note"), "queue": []any{"A1"}}},
 		"items": []any{
@@ -232,10 +232,15 @@ func TestGraphPageInBrowser(t *testing.T) {
 		mu.Unlock()
 		if r.URL.Path == "/drive.js" {
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-			io.WriteString(w, driveJS)
+			io.WriteString(w, profileJS)
+			io.WriteString(w, catalogJS)
+			io.WriteString(w, draftsJS)
+			if driving {
+				io.WriteString(w, driveJS)
+			}
 			return
 		}
-		if driving && strings.HasPrefix(r.URL.Path, "/g/") {
+		if r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/g/") {
 			// the page as the hub serves it, with its headers (the CSP too), plus drive.js:
 			// a script of the same origin, which the CSP allows
 			code, page, hdr, err := sendRaw("maria", "GET", r.URL.Path)
@@ -291,8 +296,12 @@ func TestGraphPageInBrowser(t *testing.T) {
 			defer cancel()
 			r = r.WithContext(sctx)
 		}
-		r.Header.Set("X-Forwarded-User", "maria")
-		r.Header.Set("X-Forwarded-Preferred-Username", "maria")
+		login := "maria"
+		if strings.Contains(r.Referer(), "draft=other") {
+			login = "ivan"
+		}
+		r.Header.Set("X-Forwarded-User", login)
+		r.Header.Set("X-Forwarded-Preferred-Username", login)
 		rp.ServeHTTP(w, r)
 	})}
 	go srv.Serve(front)
@@ -319,6 +328,11 @@ func TestGraphPageInBrowser(t *testing.T) {
 	}
 	html, stderr := runBrowser("--dump-dom")
 	changes.Wait()
+	// A short landscape viewport must leave room to read notes and send one.
+	landscape, _ := runBrowser("--window-size=640,360", "--dump-dom")
+	if !strings.Contains(landscape, `data-notebook="fits"`) {
+		t.Error("the journal or its composer is clipped on a short screen")
+	}
 	// FLAGMAN_HUB_TEST_SCREENSHOT=file.png: a picture of the page too, to look at the design.
 	if shot := os.Getenv("FLAGMAN_HUB_TEST_SCREENSHOT"); shot != "" {
 		abs, _ := filepath.Abs(shot)
@@ -336,6 +350,9 @@ func TestGraphPageInBrowser(t *testing.T) {
 	}
 	for _, want := range []string{
 		`data-rev="1"`,
+		`data-language="profile"`,
+		`id="completed">0 / 4`, `id="remaining">Remaining 4`, `id="percentage">0%`,
+		`class="diagram"`, `id="infoBar"`,
 		"Answered, waiting for the agent",
 		"Which way? &lt;img src=/xss-hit?wait",     // the question, as text
 		"Ivan's note &lt;img src=/xss-hit?comment", // a note
@@ -345,10 +362,11 @@ func TestGraphPageInBrowser(t *testing.T) {
 		"@ivan",
 		"This entry was hidden.",
 		"Cycle one",
-		`id="notesBtn"`, "💬 Notes", // the notes on the whole graph open from a button
-		"<textarea",                          // A1 waits for an answer: its box is open at once
-		"No changes of status or stage yet.", // the history of A1
-		`data-move="status"`,                 // the box that moves A1
+		`class="bottomTools"`, `id="notesBtn"`, `data-t="notes">Notes</span>`,
+		`class="brandLink" href="/?scope=all"`,
+		"<textarea",                // A1 waits for an answer: its box is open at once
+		"data-task-notes=\"open\"", // A1 opens its own notebook
+		`data-move="status"`,       // the box that moves A1
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("the page lacks %q", want)
@@ -362,16 +380,52 @@ func TestGraphPageInBrowser(t *testing.T) {
 			t.Errorf("the page shows the text of a hidden entry: %s", hidden)
 		}
 	}
-	// the move box and the history come right after the item's state, before its details
-	if m, d := strings.Index(html, `data-move="status"`), strings.Index(html, "<h4>Details</h4>"); m < 0 || d < 0 || m > d ||
-		strings.Index(html, "<h4>History</h4>") > d {
-		t.Error("the move box or the history of A1 is not above its details")
+	// the status control follows the item's state, before its details
+	if m, d := strings.Index(html, `data-move="status"`), strings.Index(html, "<h4>Details</h4>"); m < 0 || d < 0 || m > d {
+		t.Error("the status control of A1 is not above its details")
 	}
-	if !regexp.MustCompile(`<h4>Notes \(\d+\)</h4>`).MatchString(html) {
+	if !regexp.MustCompile(`class="itemNotes"[^>]*>.*?<b>\d+</b>`).MatchString(html) {
 		t.Error("the notes of A1 have no heading with their count")
 	}
 	if regexp.MustCompile(`<aside class="detail" id="detail" hidden`).MatchString(html) {
 		t.Error("the card is hidden while an item is picked")
+	}
+	// A cyclic graph must also work in the catalog. Switching layout reuses
+	// the same cards, without fetching a snapshot, journal or another page.
+	page = base + "/?scope=all"
+	catalog, _ := runBrowser("--dump-dom")
+	if !strings.Contains(catalog, `data-layouts="ready"`) || !strings.Contains(catalog, `class="openGraph" href="/g/`+g.ID+`"`) ||
+		!strings.Contains(catalog, `href="/g/`+g.ID+`?notes=1"`) || !strings.Contains(catalog, "Task &lt;img src=/xss-hit?task") {
+		t.Error("catalog layouts, title, progress or links are missing")
+	}
+	if !strings.Contains(catalog, `data-retry="first"`) {
+		t.Error("retry after failed search used the offset of another query")
+	}
+	if strings.Contains(catalog, `class="moveGraph"`) {
+		t.Error("visitor can see another owner's archive button")
+	}
+	finished := map[string]any{"version": 1, "lang": "en", "task": map[string]string{"title": "Finished project"},
+		"stages": []string{"plan", "done"}, "items": []map[string]any{{"id": "X", "title": "Task", "stage": 1, "status": "done"}}}
+	if code, out := as("maria", "POST", "/api/v1/graphs", map[string]any{"snapshot": finished}); code != 201 {
+		t.Fatal(string(out))
+	}
+	page = base + "/?checkArchive=1"
+	activePage, _ := runBrowser("--window-size=375,750", "--dump-dom")
+	if !strings.Contains(activePage, `data-archive="ready"`) {
+		t.Fatalf("archive action failed: %s", regexp.MustCompile(`data-archive="[^"]*"`).FindString(activePage))
+	}
+	page = base + "/?archived=1"
+	archivePage, _ := runBrowser("--window-size=375,750", "--dump-dom")
+	if !strings.Contains(archivePage, `data-archive="restored"`) {
+		t.Errorf("archive round trip failed: %s", regexp.MustCompile(`data-archive="[^"]*"`).FindString(archivePage))
+	}
+	page = base + "/g/" + g.ID + "?notes=1&draft=write"
+	notes, _ := runBrowser("--dump-dom")
+	if !strings.Contains(notes, `class="detail writing"`) || !strings.Contains(notes, `class="destTrigger"`) {
+		t.Error("catalog notes link did not open the notebook")
+	}
+	if !strings.Contains(notes, `data-drafts="isolated"`) {
+		t.Errorf("a draft must survive reload for the same person only: %s", regexp.MustCompile(`data-drafts="[^"]*"`).FindString(notes))
 	}
 	// The same page with nothing picked: the card is hidden and the graph has the whole width.
 	page = base + "/g/" + g.ID
@@ -384,8 +438,8 @@ func TestGraphPageInBrowser(t *testing.T) {
 	// An item that waits for nothing: its comment box is a button until asked for.
 	page = base + "/g/" + g.ID + "#constructor"
 	quiet, _ := runBrowser("--dump-dom")
-	if !strings.Contains(quiet, `class="opener"`) || strings.Contains(quiet, `<div class="write"><textarea`) {
-		t.Error("the comment box of an item that waits for nothing is open")
+	if !strings.Contains(quiet, `class="itemNotes"`) || strings.Contains(quiet, `data-move="stage"`) || strings.Contains(quiet, `class="recent"`) || strings.Contains(quiet, `<div class="write"><textarea`) {
+		t.Error("expected compact task notes without a stage selector, empty history or open editor")
 	}
 	if n := strings.Count(html, `<g class="node `); n != 4 {
 		t.Errorf("%d nodes in the graph, want 4", n)
@@ -422,20 +476,44 @@ func TestGraphPageInBrowser(t *testing.T) {
 	if len(got) > 0 {
 		t.Errorf("markup from the move's note ran in the page: /xss-hit?%s", strings.Join(got, ", /xss-hit?"))
 	}
-	if len(sent) != 1 || !strings.Contains(sent[0], `"status":"done"`) || !strings.Contains(sent[0], `"base_rev":3`) ||
-		strings.Contains(sent[0], `"stage"`) {
+	if len(sent) != 2 {
+		t.Fatalf("want two moves, got %q", sent)
+	}
+	for _, body := range sent {
+		var move struct {
+			Item   string
+			Status string
+			Stage  int
+			Base   int `json:"base_rev"`
+		}
+		if err := json.Unmarshal([]byte(body), &move); err != nil {
+			t.Fatal(err)
+		}
+		review := move.Item == "A1" && move.Status == "review" && move.Stage == 1
+		done := move.Item == "constructor" && move.Status == "done" && move.Stage == 3
+		if move.Base != 3 || !(review || done) {
+			t.Errorf("wrong status or stage in %s", body)
+		}
+	}
+	if !strings.Contains(strings.Join(sent, ""), `"status":"review"`) {
 		t.Errorf("the moves the page sent: %q", sent)
 	}
 	_, out = as("maria", "GET", entries+"?since=5", nil)
-	if !strings.Contains(string(out), `"move":{"from":{"status":"doing","stage":0},"to":{"status":"done","stage":0},"rev":3}`) {
+	if !regexp.MustCompile(`\{[^{}]*"item":"constructor"[^{}]*"body":"Draft before attaching"`).Match(out) {
+		t.Errorf("missing note sent through the picker: %s", out)
+	}
+	if !strings.Contains(string(out), `"move":{"from":{"status":"doing","stage":0},"to":{"status":"done","stage":3},"rev":3}`) {
 		t.Errorf("the hub has no move from the card: %s", out)
 	}
 	for _, want := range []string{
 		`data-rev="3"`,
-		"Waiting for the owner's fm: → done, stage plan",              // the move on top of the history
+		`data-panels="stable"`,
+		`data-stages="automatic"`, `data-question="required"`, `data-picker="attached"`,
+		`class="text">Draft before attaching</div>`,
+		"Waiting for the owner's fm: → done, stage done",              // the move on top of the history
 		"not started, stage none yet → in progress, stage plan",       // Ivan's change, in the history
 		"@ivan (ivan), the owner, in their graph",                     // ... by the owner
-		"in progress, stage plan → done, stage plan",                  // the move in the journal
+		"in progress, stage plan → done, stage done",                  // the move in the journal
 		"Merged it myself. &lt;img src=/xss-hit?move",                 // its note, as text
 		`<span class="pending" title="Waiting for the owner's fm: → `, // the mark in the list
 	} {
@@ -447,8 +525,8 @@ func TestGraphPageInBrowser(t *testing.T) {
 		t.Error("node constructor is not marked as waiting for the owner's fm")
 	}
 	// the move of "__proto__" was taken, though the item is back where it was
-	if n := strings.Count(html, `<span class="pending"`); n != 1 {
-		t.Errorf("%d items marked as waiting in the list, want 1", n)
+	if n := strings.Count(html, `<span class="pending"`); n != 2 {
+		t.Errorf("%d items marked as waiting in the list, want 2", n)
 	}
 	if regexp.MustCompile(`<g class="node [^"]*\bpending\b[^"]*" data-id="__proto__"`).MatchString(html) {
 		t.Error("node __proto__ is marked as waiting, though its move was taken")
@@ -461,6 +539,162 @@ func TestGraphPageInBrowser(t *testing.T) {
 	}
 }
 
+var catalogJS = `(function () {
+  if (location.pathname !== "/") return;
+  const query = new URLSearchParams(location.search);
+  if (query.has("checkArchive") || query.has("archived")) {
+    const $ = sel => document.querySelector(sel);
+    async function wait(stage, condition) {
+      document.body.dataset.archive = stage;
+      while ($("#listing[aria-busy]") || $(".moving") || !condition()) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+    }
+    const done = $("#showCompleted");
+    const action = () => $(".moveGraph");
+    async function exercise() {
+      if (query.has("archived")) {
+        await wait("archive", action);
+        $('#layouts [value="table"]').click();
+        action().click();
+        await wait("restore", () => $(".empty"));
+        if ($("#notice button") && document.documentElement.scrollWidth <= innerWidth) {
+          document.body.dataset.archive = "restored";
+        }
+        return;
+      }
+      await wait("owner", () => done.checked && action());
+      done.click();
+      await wait("filter", () => !action() && $(".project"));
+      const key = Object.keys(localStorage).find(k => k.startsWith("fm-catalog-completed:"));
+      if (!key || localStorage.getItem(key) !== "0") return;
+      done.click();
+      await wait("show", action);
+      const pages = () => performance.getEntriesByType("resource").filter(e => e.name.includes("/graphs?")).length;
+      const before = pages();
+      action().click();
+      await wait("move", () => !action() && $("#notice button"));
+      $("#notice button").click();
+      await wait("undo", action);
+      if (pages() !== before) return;
+
+      // Start hiding completed graphs, then archive the still-visible finished
+      // project. Deliver the archive response after the filtered page replaces it.
+      const realFetch = window.fetch;
+      window.fetch = async function (path, options) {
+        const response = await realFetch(path, options);
+        if (path.endsWith("/archive")) {
+          while ($("#listing[aria-busy]")) await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        return response;
+      };
+      done.click();
+      action().click();
+      await wait("moved", () => !action() && $("#notice button"));
+      window.fetch = realFetch;
+      if ($(".project") && $('#filters [value="all"] small').textContent === "1" &&
+          $("#archiveLink").search === "?archived=1") {
+        document.body.dataset.archive = "ready";
+      }
+    }
+    exercise();
+    return;
+  }
+  function check() {
+    var card = document.querySelector("#listing.maps .project");
+    if (!card) { setTimeout(check, 50); return; }
+    var sample = card.querySelectorAll(".mini g").length === 4 && card.querySelector(".miniEdge") &&
+      card.querySelector(".numbers").textContent === "0 / 4";
+    document.querySelector('#layouts [value="table"]').click();
+    var table = document.querySelector("#listing.table .project");
+    var lists = performance.getEntriesByType("resource").filter(function (e) {
+      return new URL(e.name).pathname.startsWith("/api/v1/graphs");
+    });
+    if (sample && table && !table.querySelector(".mini") && lists.length === 1 &&
+        new URL(lists[0].name).searchParams.get("preview") === "1") document.body.dataset.layouts = "ready";
+    // Simulate a transient failure after changing the query on a paged list.
+    const realFetch = window.fetch;
+    let failed = false;
+    window.fetch = function (path, options) {
+      const params = new URL(path, location.href).searchParams;
+      if (params.get("q") === "Task") {
+        if (!failed) {
+          failed = true;
+          return Promise.resolve(new Response(null, {status: 503}));
+        }
+        if (params.get("offset") === "0") document.body.dataset.retry = "first";
+      }
+      return realFetch(path, options);
+    };
+    const search = document.getElementById("search");
+    search.value = "Task";
+    search.dispatchEvent(new Event("input"));
+    function retry() {
+      if (document.getElementById("err").hidden) { setTimeout(retry, 50); return; }
+      document.getElementById("more").click();
+    }
+    retry();
+  }
+  check();
+})();
+`
+
+// Two accounts open the same notebook in the same tab, without an explicit sign-out.
+var draftsJS = `(function () {
+  const phase = new URLSearchParams(location.search).get("draft");
+  if (!phase) return;
+  function check() {
+    const input = document.querySelector(".composer textarea");
+    if (!input) { setTimeout(check, 50); return; }
+    if (phase === "write") {
+      input.value = "private draft";
+      input.dispatchEvent(new Event("input"));
+      location.replace("?notes=1&draft=reload");
+    } else if (phase === "reload" && input.value === "private draft") {
+      location.replace("?notes=1&draft=other");
+    } else if (phase === "other" && !input.value && document.getElementById("profile").textContent === "I") {
+      document.body.dataset.drafts = "isolated";
+    } else document.body.dataset.drafts = phase;
+  }
+  check();
+})();
+`
+
+// Use the account menu so the test is independent of the browser's locale.
+var profileJS = `(function () {
+  "use strict";
+  function choose() {
+    var button = document.getElementById("profile");
+    if (button.hidden) { setTimeout(choose, 50); return; }
+    button.click();
+    var dialog = document.getElementById("preferences");
+    dialog.querySelector('[lang="ru"]').click();
+    var switched = dialog.open && document.documentElement.lang === "ru";
+    dialog.querySelector('[lang="en"]').click();
+    if (switched && document.documentElement.lang === "en" && !document.querySelector("#info [data-lang]")) {
+      document.body.dataset.language = "profile";
+    }
+    dialog.close();
+    if (location.hash === "#A1") {
+      function openNotes() {
+        var b = document.querySelector(".itemNotes");
+        if (!b) { setTimeout(openNotes, 50); return; }
+        b.click();
+        var feed = document.querySelector(".feed").getBoundingClientRect();
+        var send = document.querySelector(".composer .send").getBoundingClientRect();
+        var panel = document.querySelector(".detail").getBoundingClientRect();
+        if (feed.height >= 80 && send.top >= feed.bottom && send.bottom <= Math.min(innerHeight, panel.bottom) &&
+            send.right <= innerWidth) document.body.dataset.notebook = "fits";
+        if (document.querySelector(".scope [aria-pressed=true]").textContent === "A1" &&
+            document.querySelector(".destLabel").textContent.startsWith("A1 · ")) document.body.dataset.taskNotes = "open";
+      }
+      openNotes();
+    }
+  }
+  choose();
+})();
+`
+
 // driveJS acts as the person in the card of the item on screen, once the page shows rev 3:
 // picks done, writes a note with markup in it, and presses Move. It is served by the test's
 // proxy, so the page's CSP lets it run as a script of the same origin.
@@ -469,12 +703,61 @@ var driveJS = `(function () {
   function step() {
     var status = document.querySelector('[data-move="status"]');
     if (!status || document.body.dataset.rev !== "3") { setTimeout(step, 50); return; }
-    status.value = "done";
-    status.dispatchEvent(new Event("change"));
+    var detail = document.getElementById("detail");
+    var node = document.querySelector('.node[data-id="constructor"]');
+    function position() {
+      return JSON.stringify([node.getBoundingClientRect(), node.ownerSVGElement.getAttribute("viewBox")]);
+    }
+    document.querySelector('[data-zoom="in"]').click();
+    var before = position();
+    var fits = detail.scrollWidth <= detail.clientWidth;
+    document.getElementById("summary").click();
+    var stable = fits && detail.hidden && !document.getElementById("info").hidden && before === position();
+    document.getElementById("dismiss").click();
+    stable = stable && before === position();
+    node.dispatchEvent(new MouseEvent("click", {bubbles: true}));
+    if (stable && !detail.hidden && before === position()) document.body.dataset.panels = "stable";
+    document.querySelector('.node[data-id="A1"]').dispatchEvent(new MouseEvent("click", {bubbles: true}));
+    document.querySelector('[data-move="status"]').click();
+    document.querySelector('[data-choice="review"]').click();
+    node.dispatchEvent(new MouseEvent("click", {bubbles: true}));
+    status = document.querySelector('[data-move="status"]');
+    status.click();
+    document.querySelector('[data-choice="review"]').click();
+    var auto = document.querySelectorAll(".stageMeter .passed").length === 2 &&
+      document.querySelectorAll(".stageMeter .active").length === 1;
+    document.querySelector(".toast:last-child .revert").click();
+    if (auto && document.querySelectorAll(".stageMeter .passed").length === 1) document.body.dataset.stages = "automatic";
+    document.querySelector('[data-move="status"]').click();
+    document.querySelector('[data-choice="wait-me"]').click();
+    if (document.querySelector('[data-move="send"]').disabled) document.body.dataset.question = "required";
+    document.querySelector(".questionMenu textarea").dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}));
+    document.querySelector('[data-move="status"]').click();
+    document.querySelector(".withNote input").click();
+    document.querySelector('[data-choice="done"]').click();
     var note = document.querySelector('[data-move="note"]');
     note.value = ` + jsString("Merged it myself. "+xss("move")) + `;
     note.dispatchEvent(new Event("input"));
     document.querySelector('[data-move="send"]').click();
+    function attach() {
+      if (!document.querySelector(".moveNote.pending")) { setTimeout(attach, 50); return; }
+      document.getElementById("notesBtn").click();
+      var area = document.querySelector(".composer textarea");
+      area.value = "Draft before attaching";
+      area.dispatchEvent(new Event("input"));
+      document.querySelector(".destTrigger").click();
+      var search = document.querySelector(".optionQuery input");
+      search.value = "cycle one";
+      search.dispatchEvent(new Event("input"));
+      var found = document.querySelectorAll(".pickOption").length === 1;
+      search.value = "constructor";
+      search.dispatchEvent(new Event("input"));
+      search.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true}));
+      if (found && document.querySelector(".destLabel").textContent.startsWith("constructor · ") &&
+          document.querySelector(".composer textarea").value === "Draft before attaching") document.body.dataset.picker = "attached";
+      document.querySelector(".composer .send").click();
+    }
+    attach();
   }
   step();
 })();
@@ -752,6 +1035,9 @@ func TestSubgraphPageInBrowser(t *testing.T) {
 		}
 	}
 	// A3 takes its status from B: its card has no box to move it, only a line saying why
+	if !strings.Contains(before, `class="linkedStatus state-doing"`) {
+		t.Error("the card of A3 lacks the status computed from B")
+	}
 	if strings.Contains(before, `data-move="status"`) {
 		t.Error("the card of A3, linked to a subgraph, has a box to move it")
 	}

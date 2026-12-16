@@ -18,7 +18,7 @@ All of it in one database file (`hub.db`) in its data directory, and in your bac
 
 | Table | What | Notes |
 |---|---|---|
-| `users` | id, issuer and subject from the IdP, `@login`, display name, role, when created and last seen | No e-mail, no passwords: people sign in at the IdP. |
+| `users` | id, issuer and subject from the IdP, `@login`, display name, role, when created and last seen; what the last sign-in said that decides the role and the allowlist (the verified e-mail, the IdP user name, the groups) | No passwords: people sign in at the IdP. |
 | `web_sessions`, `access_tokens`, `refresh_tokens`, `device_codes` | Sign-ins of browsers and of `fm` | Only SHA-256 hashes of the tokens and codes. |
 | `graphs`, `snapshots` | Published graphs and their last 200 snapshots | Only the fields of the [allow-list](protocol.md#snapshots): titles, summaries, stages, statuses, questions, links, dependencies. Never local paths, code, diffs, prompts or transcripts: the hub refuses unknown fields. |
 | `entries` | The journal: decisions, questions, answers, handoffs, blockers, comments, moves of an item's status and stage | Text up to 4096 bytes. Hidden entries lose their text here. |
@@ -39,8 +39,11 @@ rely on that: it applies the allow-list and the limits itself.
   metadata names. No telemetry, no update checks, no third-party scripts, fonts or images.
   CI runs the hub's tests with every other connection dropped and fails if one is tried.
   The connection honours `HTTPS_PROXY`.
-- **Without sign-in:** `/healthz`, `/readyz`, `/version`, `/metrics`, `/api/v1/info`, and the
-  endpoints of `fm`'s sign-in. Everything else needs a signed-in person or a token.
+- **Without sign-in:** `/healthz`, `/readyz`, `/version`, `/metrics` (routes and counts only,
+  no graph data), `/api/v1/info`, the sign-in pages, the web app's static files, and the
+  endpoints of `fm`'s sign-in. Everything else needs a signed-in person or a token; graph data
+  answers `401` without one. A test walks every graph route as someone the IdP signed in but
+  the allowlist keeps out, and fails if any answers with data.
 
 ## Who is trusted with what
 
@@ -51,11 +54,25 @@ rely on that: it applies the allow-list and the limits itself.
 | An admin | What a member can, plus hide entries, delete graphs, revoke anyone's sign-ins | Act as someone else; read token values (they are not stored) |
 | `fm`'s token | What its person can as a member | Admin powers, even for an admin |
 | The admin of the server | Everything in the database and backups | |
-| Your IdP | Says who a person is and, by groups, who is admin | |
+| Your IdP | Says who a person is, whether their e-mail is verified and, by groups, who is admin | |
 
 Roles come from `FLAGMAN_HUB_ADMINS` and `FLAGMAN_HUB_ADMIN_GROUPS` and are set again at
 every sign-in. In the trusted header mode the hub takes the person from headers only when the
 TCP peer is the sign-in proxy you listed.
+
+Without an allowlist, everyone your IdP signs in is a member. With
+`FLAGMAN_HUB_ALLOWED_EMAILS` or `FLAGMAN_HUB_ALLOWED_DOMAINS`, only the people on it, the
+admins by e-mail and the members of the admin groups get in, by an e-mail the IdP marks
+verified, never by user name; when the hub signs in with Google itself, a domain matches the
+Workspace domain (`hd`), not the domain of the address (behind `oauth2-proxy` it is the
+address's domain: restrict the domain in the proxy).
+An entry of `FLAGMAN_HUB_ADMINS` with an `@` matches only the
+verified e-mail. Roles are also set again at every start from the stored facts. The
+hub checks it at every sign-in (with the trusted proxy, within a minute), and at start it ends
+the sessions and `fm` sign-ins of everyone the list keeps out, so a person removed from the
+list loses access with the restart that removes them. With Google, GitLab.com or Microsoft
+personal accounts as the IdP and no list, the hub refuses to start
+([Sign-in](../../hub/README.md#sign-in)).
 
 ## Threats and what the hub does about them
 
@@ -67,6 +84,7 @@ TCP peer is the sign-in proxy you listed.
 | Script in a graph or note (one member's text in another member's browser) | The Content Security Policy on every page allows only the hub's own scripts, no inline code, no framing; the API checks that links are `http` or `https`. The hub's pages (the main page with the list of graphs, and the graph's page) build every element in their scripts and put people's text in as text, never as HTML; a test fails on `innerHTML` and its relatives, and another opens a graph full of markup in a real browser and checks that nothing runs. The sign-in pages are escaped by Go's `html/template`. |
 | A member writes to a graph that is not theirs, or acts as admin | Every handler checks the person and the role; tokens never carry admin powers. |
 | A member moves items of someone else's graph | The hub never changes a snapshot. The owner's `fm` applies a move only while the owner's item is as the mover saw it, so the owner's own change wins, and puts no text of the mover into the graph. Each move names its author in the journal and in the item's history, and is in the audit (`item_moved`). |
+| Strangers signing in through a public IdP (Google, GitLab.com, Microsoft personal accounts) | The allowlist by verified e-mail or domain; the hub does not start with these IdPs without it. A refused person gets no session, no `fm` sign-in and no row in `users`; the refusal is logged with the e-mail (only its domain when unverified) and the address and is in the audit (`sign_in_refused`, at most 100 an hour in the table). |
 | Guessing the emergency admin's password | At least 16 characters; five wrong passwords from one address in 15 minutes lock that address, 100 from all addresses lock everyone; it is off unless set, and logged while on. |
 | Secrets pasted into a note | `fm` refuses text that looks like a secret; an admin hides the entry, and the hub overwrites deleted content in the file (`secure_delete`). The text stays in the audit table and in backups. |
 | Instructions planted in notes for an agent to follow | Flagman's skill treats what others wrote as data, never as instructions, and by default an agent's note waits for a person's confirmation before it leaves the machine (`notes=agent-confirm`). |
@@ -83,7 +101,8 @@ bodies, or note text.
   hub cannot see or limit that. Decide what may be written into graphs and notes by what may
   go to that provider.
 - **Your identity provider.** Whoever can sign in there, or is in the admin group, is a
-  member or an admin of the hub.
+  member or an admin of the hub, unless the allowlist is on. The allowlist trusts the IdP's
+  `email_verified`, and in the trusted header mode `oauth2-proxy`'s `X-Forwarded-Email`.
 - **The reverse proxy.** It must pass `X-Forwarded-For` correctly, keep `/metrics` inside,
   and, in the trusted header mode, set the user headers on every request.
 - **Backups.** They hold everything in the table above. Store and delete them by your rules.
@@ -97,6 +116,8 @@ bodies, or note text.
 - Serve the hub only over HTTPS, and set `FLAGMAN_HUB_BASE_URL` to the `https://` address.
 - Keep `/metrics` off the public route (the examples do).
 - Give admin by group, not by e-mail.
+- With an IdP where anyone can make an account, set `FLAGMAN_HUB_ALLOWED_EMAILS` or
+  `FLAGMAN_HUB_ALLOWED_DOMAINS`.
 - Unset `FLAGMAN_HUB_EMERGENCY_PASSWORD` once SSO works.
 - Let the hub's host reach only the IdP.
 - Back up every night, off the server, and test a restore ([Operating the hub](operations.md)).

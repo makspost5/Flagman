@@ -7,19 +7,48 @@
 <title>Flagman hub</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/hub.css">
+<link rel="stylesheet" href="/catalog.css">
+<link rel="stylesheet" href="/profile.css">
+<script src="/profile.js" defer></script>
 <script src="/index.js" defer></script>
 </head>
 <body>
-<main class="home">
-  <h1>Flagman hub</h1>
-  <p id="who" class="hint"></p>
+<header class="site">
+    <a id="brand" href="/?scope=all"><strong><img src="/favicon.svg" alt="">Flagman</strong></a>
+    <button id="profile" type="button" aria-haspopup="dialog" hidden></button>
+</header>
+<main class="catalog">
   <div id="guest">
-    <p>The hub is running. Sign in to see the task graphs on it.</p>
-    <p><a href="/signin">Sign in</a></p>
+    <h1 data-ru="Графы команды">Team graphs</h1>
+    <p data-ru="Войдите, чтобы открыть графы вашей команды.">Sign in to see the task graphs on this hub.</p>
+    <p><a class="button" href="/signin" data-ru="Войти">Sign in</a></p>
   </div>
-  <p class="error" id="err" hidden></p>
-  <section id="mine" hidden><h2></h2><ul class="graphs"></ul></section>
-  <section id="all" hidden><h2></h2><ul class="graphs"></ul></section>
+  <div id="workspace" hidden>
+    <div class="titleRow">
+      <div class="sectionTitle"><h1 id="pageTitle"></h1><a id="archiveLink" href="/?archived=1"></a></div>
+      <div class="lookup">
+        <span id="glass"></span>
+        <input id="search" type="search" maxlength="128" autocomplete="off">
+        <button id="clear" hidden></button>
+      </div>
+    </div>
+    <div class="toolbar">
+      <div id="filters">
+        <button class="filter" value="all"></button>
+        <button class="filter" value="mine"></button>
+        <button class="filter" value="waiting"></button>
+      </div>
+      <label class="showDone"><input type="checkbox" id="showCompleted" checked><span id="completedLabel"></span></label>
+      <div id="layouts">
+        <button value="maps"></button>
+        <button value="table"></button>
+      </div>
+    </div>
+    <div id="listing"></div>
+    <button id="more" hidden></button>
+    <div id="notice" role="status" hidden></div>
+  </div>
+  <p class="error" id="err" role="alert" hidden></p>
 </main>
 </body>
 </html>
