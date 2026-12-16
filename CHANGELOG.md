@@ -9,7 +9,7 @@ All notable changes to Flagman are listed here. The format follows
 
 ### Added
 
-- The hub catalog has a searchable Archive and a Show completed checkbox. Owners and
+- The hub catalog has a searchable Archive and a Show completed checkbox (#109). Owners and
   web admins can archive and restore graphs. The hub compresses archived snapshots
   when this saves space and keeps their history and links intact.
 - Status and stage of an item from the hub's web page (#102): a new journal entry kind,
