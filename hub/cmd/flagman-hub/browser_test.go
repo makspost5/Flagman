@@ -1021,18 +1021,25 @@ func TestSubgraphPageInBrowser(t *testing.T) {
 		return mm[1]
 	}
 
+	// The page speaks the language of the browser, which differs between machines.
+	says := func(html, ru, en string) bool { return strings.Contains(html, ru) || strings.Contains(html, en) }
+
 	// Before the change: B is two of three done, so A3 is in progress and A4 waits for it.
 	before := open("/g/"+a+"#A3", false)
 	for _, want := range []string{
-		"подграф: 2 из 3",
 		`href="/g/` + b + `"`,
-		"в графе владельца ещё не начата", // the owner's snapshot still says todo
 		"Worker &lt;img src=/xss-hit?subtitle",
 		"Retry &lt;img src=/xss-hit?a3",
 	} {
 		if !strings.Contains(before, want) {
 			t.Errorf("before the change, the page lacks %q", want)
 		}
+	}
+	if !says(before, "подграф: 2 из 3", "subgraph: 2 of 3") {
+		t.Error("before the change, the page lacks the progress of B")
+	}
+	if !says(before, "в графе владельца ещё не начата", "the owner's graph still says not started") {
+		t.Error("before the change, the page does not say that the owner's snapshot lags")
 	}
 	// A3 takes its status from B: its card shows the status without the menu, and a line saying why
 	if !strings.Contains(before, `class="linkedStatus state-doing"`) {
@@ -1041,7 +1048,7 @@ func TestSubgraphPageInBrowser(t *testing.T) {
 	if strings.Contains(before, `data-move="status"`) {
 		t.Error("the card of A3, linked to a subgraph, has the status menu")
 	}
-	if !strings.Contains(before, "Статус и стадию этого пункта задаёт подграф") {
+	if !says(before, "Статус и стадию этого пункта задаёт подграф", "status and stage come from its subgraph") {
 		t.Error("the card of A3 does not say that its status comes from the subgraph")
 	}
 	if got := node(before, "A3"); got != "doing" {
@@ -1053,13 +1060,13 @@ func TestSubgraphPageInBrowser(t *testing.T) {
 
 	// B is finished while the page is open: A3 is done and A4 can start, without a reload.
 	after := open("/g/"+a+"#A3", true)
-	if !strings.Contains(after, "подграф: 3 из 3") {
-		t.Error(`after the change, the page lacks "подграф: 3 из 3"`)
+	if !says(after, "подграф: 3 из 3", "subgraph: 3 of 3") {
+		t.Error("after the change, the page lacks the progress of B")
 	}
-	if !strings.Contains(after, "Связи подграфов замыкаются в цикл или слишком глубоки") {
+	if !says(after, "Связи подграфов замыкаются в цикл или слишком глубоки", "The subgraph links loop or go too deep") {
 		t.Error("after the change, A3's card lacks the note on the cycle below it")
 	}
-	if strings.Contains(before, "замыкаются в цикл") {
+	if says(before, "замыкаются в цикл", "links loop or go too deep") {
 		t.Error("before the change, A3's card notes a cycle there is not")
 	}
 	if got := node(after, "A3"); got != "done" {

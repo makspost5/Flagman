@@ -43,7 +43,7 @@ def write_graph(tmp: Path, name: str, graph: dict | None = None) -> Path:
     graph["task"]["key"] = name
     folder = tmp / ".tasks" / name
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "taskgraph.js").write_text(model.dump(graph), encoding="utf-8", newline="\n")
+    (folder / "taskgraph.js").write_bytes(model.dump(graph).encode("utf-8"))
     return folder
 
 
@@ -268,7 +268,7 @@ class LocalStatusTests(unittest.TestCase):
         self.put("PAY", ["done"])
         g = store.load(self.me)
         g["items"][3]["deps"] = [{"id": "3", "note": ""}]
-        (self.me / "taskgraph.js").write_text(model.dump(g), encoding="utf-8", newline="\n")
+        (self.me / "taskgraph.js").write_bytes(model.dump(g).encode("utf-8"))
         self.link("3", "PAY")
         self.assertEqual(model.item_states(store.load(self.me))["4"], "ready")
         write_graph(self.tmp, "PAY", sub_graph(["done", "todo"]))
@@ -290,8 +290,7 @@ class LocalStatusTests(unittest.TestCase):
         # S1.2 follows S2 (done); S1.1 done too -> T.3 done, via one command on T
         s1 = store.load(self.me.parent / "S1")
         s1["items"][0]["status"], s1["items"][0]["stage"] = "done", 5
-        (self.me.parent / "S1" / "taskgraph.js").write_text(model.dump(s1), encoding="utf-8",
-                                                             newline="\n")
+        (self.me.parent / "S1" / "taskgraph.js").write_bytes(model.dump(s1).encode("utf-8"))
         s1_before = (self.me.parent / "S1" / "taskgraph.js").read_bytes()
         self.show()
         self.assertEqual(self.item("3")["status"], "done")
@@ -325,11 +324,10 @@ class LocalStatusTests(unittest.TestCase):
         self.put("PAY", ["todo"])
         g = store.load(self.me.parent / "PAY")
         g["items"][0]["sub"] = {"task": "T"}
-        (self.me.parent / "PAY" / "taskgraph.js").write_text(model.dump(g), encoding="utf-8",
-                                                              newline="\n")
+        (self.me.parent / "PAY" / "taskgraph.js").write_bytes(model.dump(g).encode("utf-8"))
         g = store.load(self.me)
         g["items"][2]["sub"] = {"task": "PAY"}
-        (self.me / "taskgraph.js").write_text(model.dump(g), encoding="utf-8", newline="\n")
+        (self.me / "taskgraph.js").write_bytes(model.dump(g).encode("utf-8"))
         # T.3 -> PAY, PAY.1 -> T: the walk stops at T and marks every summary above the stop
         sums: dict = {}
         subgraphs.refresh_local(store.load(self.me), self.me, sums=sums)

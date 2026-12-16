@@ -478,8 +478,8 @@ class PageTests(unittest.TestCase):
         page = PAGE.read_text(encoding="utf-8").replace(
             '<meta name="flagman-hub" content="">',
             '<meta name="flagman-hub" content="https://hub.example.com/">', 1)
-        (folder / "taskgraph.html").write_text(page, encoding="utf-8", newline="\n")
-        (folder / "taskgraph.js").write_text(model.dump(g), encoding="utf-8", newline="\n")
+        (folder / "taskgraph.html").write_bytes(page.encode("utf-8"))
+        (folder / "taskgraph.js").write_bytes(model.dump(g).encode("utf-8"))
         dom = _Dom(dump_dom(folder / "taskgraph.html", "?lang=en#3", 2000))
         self.assertEqual(dom.err_text(), "")
         hrefs = [a.get("href", "") for t, a in dom.tags if t == "a"]
@@ -497,8 +497,7 @@ class PageTests(unittest.TestCase):
         env = dict(os.environ, HOME=str(home), USERPROFILE=str(home))
         folder = home / ".tasks" / "T"
         folder.mkdir(parents=True)
-        (folder / "taskgraph.js").write_text(model.dump(make_graph()), encoding="utf-8",
-                                             newline="\n")
+        (folder / "taskgraph.js").write_bytes(model.dump(make_graph()).encode("utf-8"))
         with mock.patch.dict(os.environ, env, clear=True):
             hubhome.save_config({"hub": "https://hub.example.com/"})
             for args in (["sub", "3", "abc123"], ["open", "--no-browser"], ["start", "1"]):

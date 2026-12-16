@@ -233,8 +233,7 @@ def _remember(folder: Path, missing: set, keep: set = frozenset()) -> None:
     try:
         if new:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(new, ensure_ascii=False, sort_keys=True),
-                            encoding="utf-8", newline="\n")
+            path.write_bytes(json.dumps(new, ensure_ascii=False, sort_keys=True).encode("utf-8"))
         elif path.exists():
             path.unlink()
     except OSError:
@@ -472,8 +471,7 @@ def _remember_hub(folder: Path, sums: dict) -> None:
     try:
         if sums:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(sums, ensure_ascii=False, sort_keys=True),
-                            encoding="utf-8", newline="\n")
+            path.write_bytes(json.dumps(sums, ensure_ascii=False, sort_keys=True).encode("utf-8"))
         elif path.exists():
             path.unlink()
     except OSError:

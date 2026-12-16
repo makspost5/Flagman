@@ -640,7 +640,7 @@ class SubgraphSyncTests(SyncTestCase):
         graph["task"]["key"] = key or name
         folder = self.folder.parent / name
         folder.mkdir()
-        (folder / store.FILE).write_text(model.dump(graph), encoding="utf-8", newline="\n")
+        (folder / store.FILE).write_bytes(model.dump(graph).encode("utf-8"))
         return folder
 
     def hub_item(self, gid: str, n: int = 2) -> dict:
@@ -745,7 +745,7 @@ class SubgraphSyncTests(SyncTestCase):
         graph = store.load(sib)
         for it in graph["items"]:
             it["status"] = "done"
-        (sib / store.FILE).write_text(model.dump(graph), encoding="utf-8", newline="\n")
+        (sib / store.FILE).write_bytes(model.dump(graph).encode("utf-8"))
         self.fm("show")  # the local link moves item 3: a write, and a sync
         self.sync()
         self.assertEqual(self.hub_item(self.entry()["id"])["status"], "done")
@@ -889,8 +889,7 @@ class SubTargetCheckTests(SyncTestCase):
     def test_a_sibling_folder_is_not_asked_about(self):
         folder = self.folder.parent / "SIB"
         folder.mkdir()
-        (folder / store.FILE).write_text(model.dump(helpers.make_graph()), encoding="utf-8",
-                                         newline="\n")
+        (folder / store.FILE).write_bytes(model.dump(helpers.make_graph()).encode("utf-8"))
         code, _, err = self.fm("sub", "3", "SIB")
         self.assertEqual((code, err), (0, ""))
         self.assertFalse([r for r in self.fake.requests if r["route"].startswith("GET /api/v1/graphs/")])
@@ -921,7 +920,7 @@ class HubAddressOnPageTests(SyncTestCase):
     def test_a_key_left_by_an_older_build_goes_on_the_next_write(self):
         g = model.parse(self.raw())
         g["hub"] = "https://hub.example.com"
-        (self.folder / "taskgraph.js").write_text(model.dump(g), encoding="utf-8", newline="\n")
+        (self.folder / "taskgraph.js").write_bytes(model.dump(g).encode("utf-8"))
         code, _, err = self.fm("set", "3", "summary=x")
         self.assertEqual((code, err), (0, ""))
         self.assertNotIn("hub.example.com", self.raw())
