@@ -212,18 +212,18 @@ type claims struct {
 	EmailVerified bool
 	Name          string
 	Groups        []string
+	HD            string // Google's hosted domain: the account's Workspace domain
 }
 
 // facts decide the person's role and whether they may sign in. An e-mail counts only when
 // the provider verified it: many let people type any address into their profile.
 func (c claims) facts() facts {
-	f := facts{Groups: c.Groups}
+	f := facts{Groups: c.Groups, HD: c.HD}
 	if c.Username != "" {
 		f.Names = append(f.Names, c.Username)
 	}
-	if c.EmailVerified && c.Email != "" {
+	if c.EmailVerified {
 		f.Email = c.Email
-		f.Names = append(f.Names, c.Email)
 	}
 	return f
 }
@@ -314,6 +314,7 @@ func (p *provider) verify(ctx context.Context, m *metadata, token, nonce string)
 		Email    string          `json:"email"`
 		Name     string          `json:"name"`
 		Verified json.RawMessage `json:"email_verified"`
+		HD       json.RawMessage `json:"hd"`
 	}
 	dec := json.NewDecoder(strings.NewReader(string(payload)))
 	dec.UseNumber()
@@ -351,7 +352,17 @@ func (p *provider) verify(ctx context.Context, m *metadata, token, nonce string)
 		EmailVerified: string(c.Verified) == "true" || string(c.Verified) == `"true"`,
 		Name:          c.Name,
 		Groups:        groupsClaim(raw[p.cfg.GroupsClaim]),
+		HD:            stringClaim(c.HD),
 	}, nil
+}
+
+// stringClaim reads a claim that should be a string; anything else is empty.
+func stringClaim(raw json.RawMessage) string {
+	var s string
+	if len(raw) == 0 || json.Unmarshal(raw, &s) != nil {
+		return ""
+	}
+	return s
 }
 
 func audience(raw json.RawMessage) ([]string, error) {

@@ -113,8 +113,10 @@ type Service struct {
 	failures map[string][]time.Time // failed emergency passwords by client address
 	allFails []time.Time            // and all of them
 
-	proxyMu    sync.Mutex
-	proxyCache map[string]proxyEntry // a person the allowlist keeps out is cached too
+	proxyMu      sync.Mutex
+	proxyCache   map[string]proxyEntry
+	proxyRefused map[string]time.Time // people the allowlist keeps out, until when; apart, so
+	// that many of them cannot push the people let in out of proxyCache
 }
 
 // pendingSignIn is an OIDC sign-in in progress, kept sealed in the browser's cookie.
@@ -128,7 +130,6 @@ type pendingSignIn struct {
 
 type proxyEntry struct {
 	user    User
-	refused bool
 	expires time.Time
 }
 
@@ -148,8 +149,9 @@ const (
 
 // New prepares the sign-in. It ends every session of the emergency admin left from before
 // the start: when the emergency admin is switched off or its password changed, nobody stays
-// signed in with the old one. When the allowlist is on, it ends every sign-in, web and fm,
-// of the people the list keeps out: the list changes only with a restart.
+// signed in with the old one. It sets everyone's role again for the admins of this start, and
+// when the allowlist is on, it ends every sign-in, web and fm, of the people the list keeps
+// out: the settings change only with a restart.
 //
 // It refuses to start with a public identity provider and no allowlist: anyone on the
 // internet could sign in.
@@ -157,12 +159,13 @@ func New(ctx context.Context, db *sql.DB, cfg Config) (*Service, error) {
 	s := &Service{
 		cfg: cfg,
 		access: access{Admins: cfg.Admins, AdminGroups: cfg.AdminGroups,
-			AllowedEmails: lower(cfg.AllowedEmails), AllowedDomains: lower(cfg.AllowedDomains)},
-		log:        cfg.Log,
-		now:        cfg.Now,
-		sealer:     newSealer(),
-		failures:   map[string][]time.Time{},
-		proxyCache: map[string]proxyEntry{},
+			AllowedEmails: lower(cfg.AllowedEmails, ""), AllowedDomains: lower(cfg.AllowedDomains, ".")},
+		log:          cfg.Log,
+		now:          cfg.Now,
+		sealer:       newSealer(),
+		failures:     map[string][]time.Time{},
+		proxyCache:   map[string]proxyEntry{},
+		proxyRefused: map[string]time.Time{},
 	}
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
@@ -213,21 +216,26 @@ func New(ctx context.Context, db *sql.DB, cfg Config) (*Service, error) {
 	if n > 0 {
 		s.audit("emergency_sessions_ended", "sessions", n)
 	}
+	ended, err := s.users.startCheck(ctx, s.access)
+	if err != nil {
+		return nil, err
+	}
 	if s.access.listOn() {
-		out, err := s.users.keepOut(ctx, s.access)
-		if err != nil {
-			return nil, err
-		}
 		s.log.Info("allowlist on", "emails", len(s.access.AllowedEmails), "domains", len(s.access.AllowedDomains),
-			"sign_ins_ended", len(out))
+			"sign_ins_ended", ended)
 	}
 	return s, nil
 }
 
-func lower(list []string) []string {
+// lower lowers the entries (ASCII only, as the settings are) and drops a trailing cut.
+func lower(list []string, cut string) []string {
 	var out []string
 	for _, v := range list {
-		if v = strings.ToLower(strings.TrimSpace(v)); v != "" {
+		v = asciiLower(strings.TrimSpace(v))
+		if cut != "" {
+			v = strings.TrimSuffix(v, cut)
+		}
+		if v != "" {
 			out = append(out, v)
 		}
 	}
@@ -277,7 +285,15 @@ func (s *Service) refuse(r *http.Request, method, issuer, subject, email string,
 	if err != nil {
 		return err
 	}
-	args := []any{"method", method, "email", clip(email, 320), "email_verified", verified, "remote", s.clientAddr(r)}
+	// An e-mail the IdP did not verify may be anyone's: only its domain goes into the log.
+	shown := clip(email, 320)
+	if !verified {
+		shown = ""
+		if at := strings.LastIndexByte(email, '@'); at >= 0 {
+			shown = clip(email[at:], 256)
+		}
+	}
+	args := []any{"method", method, "email", shown, "email_verified", verified, "remote", s.clientAddr(r)}
 	if user.ID != "" {
 		args = append(args, "user", user.ID, "login", user.Login, "sessions", e.Sessions, "tokens", e.Tokens)
 	}
@@ -431,7 +447,11 @@ func (s *Service) proxyUser(r *http.Request) (user User, ok, refused bool, err e
 	s.proxyMu.Lock()
 	if e, ok := s.proxyCache[key]; ok && now.Before(e.expires) {
 		s.proxyMu.Unlock()
-		return e.user, !e.refused, e.refused, nil
+		return e.user, true, false, nil
+	}
+	if until, ok := s.proxyRefused[key]; ok && now.Before(until) {
+		s.proxyMu.Unlock()
+		return User{}, false, true, nil
 	}
 	s.proxyMu.Unlock()
 
@@ -446,37 +466,42 @@ func (s *Service) proxyUser(r *http.Request) (user User, ok, refused bool, err e
 	// --insecure-oidc-allow-unverified-email), so the hub takes X-Forwarded-Email as verified,
 	// for the admins and for the allowlist alike.
 	f := facts{Email: email, Groups: groups}
-	for _, n := range []string{subject, username, email} {
+	// The user headers are names: they match FLAGMAN_HUB_ADMINS entries without an @ only.
+	for _, n := range []string{subject, username} {
 		if n != "" {
 			f.Names = append(f.Names, n)
 		}
 	}
-	entry := proxyEntry{expires: now.Add(proxyCacheTTL)}
-	if !s.access.allowed(f) {
+	if !s.access.allowed(issuerProxy, f) {
 		if err := s.refuse(r, "proxy", issuerProxy, subject, email, email != ""); err != nil {
 			return User{}, false, false, err
 		}
-		entry.refused = true
-	} else {
-		entry.user, err = s.users.upsert(r.Context(), identity{
-			Issuer:  issuerProxy,
-			Subject: subject,
-			Login:   makeLogin(login, email),
-			Name:    cleanName(username),
-			Role:    s.access.role(f),
-			Facts:   &f,
-		})
-		if err != nil {
-			return User{}, false, false, err
+		s.proxyMu.Lock()
+		if len(s.proxyRefused) >= maxProxyEntries {
+			s.proxyRefused = map[string]time.Time{}
 		}
+		s.proxyRefused[key] = now.Add(proxyCacheTTL)
+		s.proxyMu.Unlock()
+		return User{}, false, true, nil
+	}
+	user, err = s.users.upsert(r.Context(), identity{
+		Issuer:  issuerProxy,
+		Subject: subject,
+		Login:   makeLogin(login, email),
+		Name:    cleanName(username),
+		Role:    s.access.role(f),
+		Facts:   &f,
+	})
+	if err != nil {
+		return User{}, false, false, err
 	}
 	s.proxyMu.Lock()
 	if len(s.proxyCache) >= maxProxyEntries {
 		s.proxyCache = map[string]proxyEntry{}
 	}
-	s.proxyCache[key] = entry
+	s.proxyCache[key] = proxyEntry{user: user, expires: now.Add(proxyCacheTTL)}
 	s.proxyMu.Unlock()
-	return entry.user, !entry.refused, entry.refused, nil
+	return user, true, false, nil
 }
 
 // checkEmergency compares the password in constant time and counts failures. An address

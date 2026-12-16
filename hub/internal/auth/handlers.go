@@ -191,7 +191,7 @@ func (s *Service) FinishOIDC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := c.facts()
-	if !s.access.allowed(f) {
+	if !s.access.allowed(s.oidc.cfg.Issuer, f) {
 		// No session and no new person; sign-ins the hub still holds for them end.
 		if err := s.refuse(r, "oidc", s.oidc.cfg.Issuer, c.Subject, c.Email, c.EmailVerified); err != nil {
 			s.log.Error("sign-in: refuse", "err", err)

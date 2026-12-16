@@ -165,26 +165,32 @@ func (u *users) refuse(ctx context.Context, issuer, subject string) (user User, 
 	return user, e, nil
 }
 
-// keepOut ends, at start, the sign-ins of everyone the allowlist keeps out, deciding from the
-// facts of their last sign-in. A person without stored facts (last signed in before the hub
-// stored them) is kept out too: they sign in again, and then the hub knows. The emergency
-// admin is not affected. It returns the people whose sign-ins it ended, after the commit.
-func (u *users) keepOut(ctx context.Context, a access) ([]store.AuditRecord, error) {
+// startCheck decides again, at start, for the settings of this start, from the facts of each
+// person's last sign-in. It sets their role from FLAGMAN_HUB_ADMINS and
+// FLAGMAN_HUB_ADMIN_GROUPS, so an admin removed from them is a member from this start. When the
+// allowlist is on it ends every sign-in of the people it keeps out; a person without stored
+// facts (last signed in before the hub stored them) is kept out too: they sign in again, and
+// then the hub knows. The emergency admin is not affected. It returns how many people's
+// sign-ins it ended.
+func (u *users) startCheck(ctx context.Context, a access) (int, error) {
 	var records []store.AuditRecord
+	ended := 0
 	err := store.InTx(ctx, u.db, func(tx *sql.Tx) error {
-		records = nil
-		rows, err := tx.QueryContext(ctx, "SELECT id, login, facts FROM users WHERE issuer <> ? ORDER BY id", issuerLocal)
+		records, ended = nil, 0
+		rows, err := tx.QueryContext(ctx, "SELECT id, issuer, login, role, facts FROM users WHERE issuer <> ? ORDER BY id",
+			issuerLocal)
 		if err != nil {
 			return err
 		}
 		type person struct {
-			id, login string
-			facts     sql.NullString
+			id, issuer, login string
+			role              Role
+			facts             sql.NullString
 		}
 		var out []person
 		for rows.Next() {
 			var p person
-			if err := rows.Scan(&p.id, &p.login, &p.facts); err != nil {
+			if err := rows.Scan(&p.id, &p.issuer, &p.login, &p.role, &p.facts); err != nil {
 				rows.Close()
 				return err
 			}
@@ -196,11 +202,26 @@ func (u *users) keepOut(ctx context.Context, a access) ([]store.AuditRecord, err
 		}
 		for _, p := range out {
 			var f facts
-			reason := "not_listed"
-			if !p.facts.Valid || json.Unmarshal([]byte(p.facts.String), &f) != nil {
-				reason = "unknown"
-			} else if a.allowed(f) {
+			known := p.facts.Valid && json.Unmarshal([]byte(p.facts.String), &f) == nil
+			if known {
+				if role := a.role(f); role != p.role {
+					r := store.AuditRecord{Event: "role_changed", Attrs: []any{"user", p.id, "login", p.login,
+						"from", string(p.role), "to", string(role)}}
+					if _, err := tx.ExecContext(ctx, "UPDATE users SET role = ? WHERE id = ?", string(role), p.id); err != nil {
+						return err
+					}
+					if err := u.audit.Add(ctx, tx, r); err != nil {
+						return err
+					}
+					records = append(records, r)
+				}
+			}
+			if !a.listOn() || (known && a.allowed(p.issuer, f)) {
 				continue
+			}
+			reason := "not_listed"
+			if !known {
+				reason = "unknown"
 			}
 			e, err := endSignIns(ctx, tx, p.id)
 			if err != nil {
@@ -215,16 +236,17 @@ func (u *users) keepOut(ctx context.Context, a access) ([]store.AuditRecord, err
 				return err
 			}
 			records = append(records, r)
+			ended++
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	for _, r := range records {
 		u.audit.Emit(r)
 	}
-	return records, nil
+	return ended, nil
 }
 
 // freeLogin returns want, or want2, want3... whichever is not taken. The transaction holds

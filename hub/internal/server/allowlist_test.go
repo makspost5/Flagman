@@ -111,7 +111,7 @@ func TestOutsiderReadsNothing(t *testing.T) {
 
 	// Before the list: alice publishes a graph; mallory signs fm in and has a web session.
 	open := start(nil)
-	alice, mallory := proxy("alice", "alice@example.com"), proxy("mallory", "mallory@gmail.com")
+	alice, mallory := proxy("alice", "alice@example.com"), proxy("mallory", "mallory@example.org")
 	aliceFm := signInFm(open, alice)
 	malloryFm := signInFm(open, mallory)
 	snapshot := `{"version":1,"lang":"en","stages":["plan","done"],"items":[{"id":"A1","title":"` + secret +

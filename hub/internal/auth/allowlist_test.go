@@ -3,6 +3,7 @@ package auth
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -19,35 +20,69 @@ func TestAllowedRule(t *testing.T) {
 	list := access{
 		Admins:         []string{"boss", "Chief@Example.com"},
 		AdminGroups:    []string{"/ops"},
-		AllowedEmails:  []string{"ivan@example.com", "maria@gmail.com"},
+		AllowedEmails:  []string{"ivan@example.com", "maria@example.org"},
 		AllowedDomains: []string{"corp.example"},
 	}
+	const kc, google = "https://sso.example/realms/main", "https://accounts.google.com"
+	for _, c := range []struct {
+		name   string
+		a      access
+		issuer string
+		f      facts
+		want   bool
+	}{
+		{"list off: anyone", access{}, kc, facts{}, true},
+		{"list off: admins setting alone does not turn it on", access{Admins: []string{"boss"}}, kc, facts{Names: []string{"x"}}, true},
+		{"listed e-mail", list, kc, facts{Email: "ivan@example.com"}, true},
+		{"listed e-mail, other case and spaces", list, kc, facts{Email: " Maria@Example.ORG "}, true},
+		{"e-mail not listed", list, kc, facts{Email: "petr@example.com"}, false},
+		{"domain", list, kc, facts{Email: "anna@corp.example"}, true},
+		{"domain, other case", list, kc, facts{Email: "anna@CORP.example"}, true},
+		{"subdomain is not the domain", list, kc, facts{Email: "anna@dev.corp.example"}, false},
+		{"domain as a suffix of another", list, kc, facts{Email: "anna@evilcorp.example"}, false},
+		{"no e-mail (unverified)", list, kc, facts{Names: []string{"ivan"}}, false},
+		{"a user name that looks like a listed e-mail", list, kc, facts{Names: []string{"ivan@example.com"}}, false},
+		{"admin by user name alone is not let in", list, kc, facts{Names: []string{"Boss"}}, false},
+		{"admin by user name with a listed e-mail", list, kc, facts{Names: []string{"boss"}, Email: "ivan@example.com"}, true},
+		{"admin by verified e-mail", list, kc, facts{Email: "chief@example.com"}, true},
+		{"a user name equal to an admin e-mail", list, kc, facts{Names: []string{"chief@example.com"}}, false},
+		{"admin by group path", list, kc, facts{Groups: []string{"ops"}}, true},
+		{"other group", list, kc, facts{Groups: []string{"dev"}}, false},
+		{"broken e-mail", list, kc, facts{Email: "@corp.example"}, false},
+		{"e-mail without domain", list, kc, facts{Email: "anna@"}, false},
+		{"two @", list, kc, facts{Email: "x@ivan@example.com"}, false},
+		{"non-ASCII e-mail", list, kc, facts{Email: "\u0130van@example.com"}, false},
+		{"non-ASCII lookalike of a listed domain", list, kc, facts{Email: "anna@corp.exampl\u0435"}, false},
+		// Google: a domain matches the Workspace domain (hd), not the e-mail's domain
+		{"Google, Workspace account of the domain", list, google, facts{Email: "anna@corp.example", HD: "corp.example"}, true},
+		{"Google, personal account with a company address", list, google, facts{Email: "anna@corp.example"}, false},
+		{"Google, account of another Workspace", list, google, facts{Email: "anna@corp.example", HD: "other.example"}, false},
+		{"Google, Workspace without a verified e-mail", list, google, facts{HD: "corp.example"}, false},
+		{"Google, listed e-mail needs no hd", list, google + "/", facts{Email: "maria@example.org"}, true},
+		{"hd counts only with Google", list, kc, facts{Email: "anna@other.example", HD: "corp.example"}, false},
+	} {
+		if got := c.a.allowed(c.issuer, c.f); got != c.want {
+			t.Errorf("%s: allowed = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestRoleRule(t *testing.T) {
+	a := access{Admins: []string{"boss", "Chief@Example.com"}, AdminGroups: []string{"/ops"}}
 	for _, c := range []struct {
 		name string
-		a    access
 		f    facts
-		want bool
+		want Role
 	}{
-		{"list off: anyone", access{}, facts{}, true},
-		{"list off: admins setting alone does not turn it on", access{Admins: []string{"boss"}}, facts{Names: []string{"x"}}, true},
-		{"listed e-mail", list, facts{Email: "ivan@example.com"}, true},
-		{"listed e-mail, other case and spaces", list, facts{Email: " Maria@GMail.com "}, true},
-		{"e-mail not listed", list, facts{Email: "petr@example.com"}, false},
-		{"domain", list, facts{Email: "anna@corp.example"}, true},
-		{"domain, other case", list, facts{Email: "anna@CORP.example"}, true},
-		{"subdomain is not the domain", list, facts{Email: "anna@dev.corp.example"}, false},
-		{"domain as a suffix of another", list, facts{Email: "anna@evilcorp.example"}, false},
-		{"no e-mail (unverified)", list, facts{Names: []string{"ivan"}}, false},
-		{"a user name that looks like a listed e-mail", list, facts{Names: []string{"ivan@example.com"}}, false},
-		{"admin by name", list, facts{Names: []string{"Boss"}}, true},
-		{"admin by verified e-mail", list, facts{Email: "chief@example.com", Names: []string{"chief@example.com"}}, true},
-		{"admin by group path", list, facts{Groups: []string{"ops"}}, true},
-		{"other group", list, facts{Groups: []string{"dev"}}, false},
-		{"broken e-mail", list, facts{Email: "@corp.example"}, false},
-		{"e-mail without domain", list, facts{Email: "anna@"}, false},
+		{"by user name", facts{Names: []string{"Boss"}}, Admin},
+		{"by verified e-mail", facts{Email: "chief@example.com"}, Admin},
+		{"an @ entry never matches a user name", facts{Names: []string{"chief@example.com"}}, Member},
+		{"a name entry never matches an e-mail", facts{Email: "boss"}, Member},
+		{"by group", facts{Groups: []string{"ops"}}, Admin},
+		{"nobody", facts{Names: []string{"x"}, Email: "x@example.com"}, Member},
 	} {
-		if got := c.a.allowed(c.f); got != c.want {
-			t.Errorf("%s: allowed = %v, want %v", c.name, got, c.want)
+		if got := a.role(c.f); got != c.want {
+			t.Errorf("%s: role = %v, want %v", c.name, got, c.want)
 		}
 	}
 }
@@ -89,7 +124,7 @@ func TestPublicIssuerFailsClosed(t *testing.T) {
 			!strings.Contains(err.Error(), "FLAGMAN_HUB_ALLOWED_DOMAINS") || !strings.Contains(err.Error(), issuer) {
 			t.Errorf("%s without a list: %v", issuer, err)
 		}
-		if err := start(issuer, []string{"ivan@gmail.com"}, nil); err != nil {
+		if err := start(issuer, []string{"ivan@example.org"}, nil); err != nil {
 			t.Errorf("%s with e-mails: %v", issuer, err)
 		}
 		if err := start(issuer, nil, []string{"corp.example"}); err != nil {
@@ -115,7 +150,7 @@ func withList(logs *syncLog) func(*Config) {
 	return func(c *Config) {
 		c.AllowedEmails = []string{"ivan@example.com"}
 		c.AllowedDomains = []string{"corp.example"}
-		c.Admins = []string{"boss"}
+		c.Admins = []string{"boss", "chief@example.net"}
 		c.AdminGroups = []string{"ops"}
 		if logs != nil {
 			c.Log = slog.New(slog.NewJSONHandler(logs, nil))
@@ -153,8 +188,8 @@ func TestAllowlistOIDC(t *testing.T) {
 	allowed := []map[string]any{
 		{"sub": "a1", "email": "ivan@example.com", "email_verified": true},
 		{"sub": "a2", "preferred_username": "anna", "email": "Anna@Corp.Example", "email_verified": "true"},
-		{"sub": "a3", "preferred_username": "boss", "email": nil},                             // admin by name
-		{"sub": "a4", "preferred_username": "olga", "email": nil, "groups": []string{"/ops"}}, // admin by group
+		{"sub": "a3", "preferred_username": "c", "email": "Chief@Example.net", "email_verified": true}, // admin by e-mail
+		{"sub": "a4", "preferred_username": "olga", "email": nil, "groups": []string{"/ops"}},          // admin by group
 	}
 	for _, c := range allowed {
 		if w := h.whoami(withCookies(h.mustSignIn(c))); w.Kind != Web {
@@ -168,6 +203,9 @@ func TestAllowlistOIDC(t *testing.T) {
 		{"sub": "r4", "email": "anna@dev.corp.example", "email_verified": true},              // a subdomain
 		{"sub": "r5", "preferred_username": "ivan@example.com", "email": nil},                // a name is not an e-mail
 		{"sub": "r6", "preferred_username": "x", "email": nil, "groups": []string{"/staff"}}, // another group
+		{"sub": "r7", "preferred_username": "boss", "email": nil},                            // admin by user name only
+		{"sub": "r8", "preferred_username": "chief@example.net", "email": nil},               // a name equal to an admin e-mail
+		{"sub": "r9", "preferred_username": "x", "email": "chief@example.net"},               // an admin e-mail, not verified
 	}
 	for _, c := range notAllowed {
 		session, rec := h.signIn(c)
@@ -182,6 +220,18 @@ func TestAllowlistOIDC(t *testing.T) {
 		t.Fatalf("%d refusals in the audit table", n)
 	}
 	out := logs.String()
+	// an e-mail the IdP did not verify is logged by its domain only
+	if strings.Contains(out, `"email":"ivan@example.com"`) || !strings.Contains(out, `"email":"@example.com"`) {
+		t.Fatalf("unverified e-mail in the log:\n%s", out)
+	}
+	if n := h.count(`SELECT count(*) FROM audit WHERE details LIKE '%ivan@example.com%' OR details LIKE '%chief@example.net%'`); n != 0 {
+		t.Fatalf("unverified e-mails in the audit table: %d", n)
+	}
+	// admin by user name gets the role, but only once the list lets them in
+	if w := h.whoami(withCookies(h.mustSignIn(map[string]any{"sub": "a5", "preferred_username": "boss",
+		"email": "boss@corp.example", "email_verified": true}))); w.Role != Admin {
+		t.Fatalf("admin by name on the list: %+v", w)
+	}
 	if !strings.Contains(out, `"event":"sign_in_refused"`) || !strings.Contains(out, `"email":"petr@example.com"`) ||
 		!strings.Contains(out, `"remote":"192.0.2.1"`) || !strings.Contains(out, `"email_verified":false`) {
 		t.Fatalf("log:\n%s", out)
@@ -234,7 +284,7 @@ func TestAllowlistDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	mallory := map[string]any{"sub": "m1", "preferred_username": "mallory", "email": "mallory@gmail.com", "email_verified": true}
+	mallory := map[string]any{"sub": "m1", "preferred_username": "mallory", "email": "mallory@example.org", "email_verified": true}
 	before := newHubOn(t, st, idp, nil).mustSignIn(mallory)
 
 	h := newHubOn(t, st, idp, withList(nil))
@@ -272,11 +322,11 @@ func TestAllowlistProxy(t *testing.T) {
 	if w := h.whoami(person("anna", "anna@corp.example", "")...); w.Kind != Web {
 		t.Fatalf("listed domain: %+v", w)
 	}
-	// a user name alone is not on any list
+	// a user header that is an e-mail, with no e-mail header, is taken as the e-mail (as for the admins)
 	if w := h.whoami(withHeader("X-Forwarded-User", "ivan@example.com"), from("10.0.0.7:1")); w.Kind != Web {
 		t.Fatalf("a user header that is an e-mail (taken as the e-mail, as before): %+v", w)
 	}
-	mallory := person("mallory", "mallory@gmail.com", "")
+	mallory := person("mallory", "mallory@example.org", "")
 	if w := h.whoami(mallory...); w.Kind != Anonymous {
 		t.Fatalf("not listed: %+v", w)
 	}
@@ -307,7 +357,7 @@ func TestAllowlistProxy(t *testing.T) {
 
 	// an admin by group needs no list entry; out of the group, they are out at once, and so
 	// are their fm tokens
-	olga := person("olga", "olga@gmail.com", "ops")
+	olga := person("olga", "olga@example.org", "ops")
 	if w := h.whoami(olga...); w.Kind != Web || w.Role != Admin {
 		t.Fatalf("admin by group: %+v", w)
 	}
@@ -326,7 +376,7 @@ func TestAllowlistProxy(t *testing.T) {
 	if w := h.whoami(bearer(g.AccessToken)); w.Kind != Bearer {
 		t.Fatalf("token: %+v", w)
 	}
-	olgaOut := person("olga", "olga@gmail.com", "dev")
+	olgaOut := person("olga", "olga@example.org", "dev")
 	if w := h.whoami(olgaOut...); w.Kind != Anonymous {
 		t.Fatalf("out of the group: %+v", w)
 	}
@@ -344,6 +394,37 @@ func TestAllowlistProxy(t *testing.T) {
 	h.clock.add(proxyCacheTTL + time.Second)
 	if w := h.whoami(ivan...); w.Kind != Anonymous {
 		t.Fatalf("after a minute: %+v", w)
+	}
+
+	// FLAGMAN_HUB_ADMINS: an entry with an @ matches only X-Forwarded-Email, never a user
+	// header; an admin by user name gets in only by the list
+	for name, c := range map[string]struct {
+		opts []reqOpt
+		kind Kind
+		role Role
+	}{
+		"user header equal to an admin e-mail": {person("chief@example.net", "x@example.org", ""), Anonymous, ""},
+		"admin by user name, not listed":       {person("boss", "boss@example.org", ""), Anonymous, ""},
+		"admin by user name, listed":           {person("boss", "boss@corp.example", ""), Web, Admin},
+		"admin by e-mail":                      {person("c", "Chief@example.net", ""), Web, Admin},
+	} {
+		if w := h.whoami(c.opts...); w.Kind != c.kind || (c.kind == Web && w.Role != c.role) {
+			t.Errorf("%s: %+v", name, w)
+		}
+	}
+
+	// many refused people do not push the people let in out of the cache
+	h.svc.proxyMu.Lock()
+	before := len(h.svc.proxyCache)
+	h.svc.proxyMu.Unlock()
+	for i := 0; i <= maxProxyEntries; i++ {
+		h.whoami(person(fmt.Sprintf("stranger%d", i), fmt.Sprintf("s%d@example.org", i), "")...)
+	}
+	h.svc.proxyMu.Lock()
+	cached, refusedCached := len(h.svc.proxyCache), len(h.svc.proxyRefused)
+	h.svc.proxyMu.Unlock()
+	if before == 0 || cached != before || refusedCached > maxProxyEntries {
+		t.Fatalf("cache: %d let in, %d refused", cached, refusedCached)
 	}
 }
 
@@ -367,9 +448,10 @@ func TestAllowlistStartSweep(t *testing.T) {
 		return person{s, open.signInFm(s)}
 	}
 	ivan := signIn(map[string]any{"sub": "i", "email": "ivan@example.com", "email_verified": true})
-	boss := signIn(map[string]any{"sub": "b", "preferred_username": "boss", "email": nil})
+	boss := signIn(map[string]any{"sub": "b", "preferred_username": "b", "email": "chief@example.net", "email_verified": true})
+	bossByName := signIn(map[string]any{"sub": "n", "preferred_username": "boss", "email": nil})
 	olga := signIn(map[string]any{"sub": "o", "preferred_username": "olga", "groups": []string{"ops"}})
-	mallory := signIn(map[string]any{"sub": "m", "preferred_username": "mallory", "email": "mallory@gmail.com", "email_verified": true})
+	mallory := signIn(map[string]any{"sub": "m", "preferred_username": "mallory", "email": "mallory@example.org", "email_verified": true})
 	unverified := signIn(map[string]any{"sub": "u", "preferred_username": "u", "email": "ivan@example.com"})
 	legacy := signIn(map[string]any{"sub": "l", "email": "anna@corp.example", "email_verified": true})
 	// someone who last signed in before the hub stored the facts: it cannot tell, so they are out
@@ -395,7 +477,8 @@ func TestAllowlistStartSweep(t *testing.T) {
 			t.Errorf("%s's token: %+v", name, w)
 		}
 	}
-	for name, p := range map[string]person{"mallory": mallory, "unverified": unverified, "legacy": legacy} {
+	for name, p := range map[string]person{"mallory": mallory, "unverified": unverified, "legacy": legacy,
+		"admin by user name": bossByName} {
 		if w := h.whoami(withCookies(p.session)); w.Kind != Anonymous {
 			t.Errorf("%s's session: %+v", name, w)
 		}
@@ -410,15 +493,15 @@ func TestAllowlistStartSweep(t *testing.T) {
 		t.Fatalf("approved device code of someone kept out: %s", rec.Body)
 	}
 	// one record per person whose sign-ins ended, and a log line
-	if n := h.count("SELECT count(*) FROM audit WHERE event = 'access_removed'"); n != 3 {
+	if n := h.count("SELECT count(*) FROM audit WHERE event = 'access_removed'"); n != 4 {
 		t.Fatalf("%d access_removed records", n)
 	}
 	if n := h.count(`SELECT count(*) FROM audit WHERE event = 'access_removed' AND details LIKE '%"reason":"unknown"%'
 		AND user_id = (SELECT id FROM users WHERE subject = 'l')`); n != 1 {
 		t.Fatal("no record for the person without facts")
 	}
-	if out := logs.String(); !strings.Contains(out, `"msg":"allowlist on"`) || !strings.Contains(out, `"sign_ins_ended":3`) ||
-		strings.Count(out, `"event":"access_removed"`) != 3 {
+	if out := logs.String(); !strings.Contains(out, `"msg":"allowlist on"`) || !strings.Contains(out, `"sign_ins_ended":4`) ||
+		strings.Count(out, `"event":"access_removed"`) != 4 {
 		t.Fatalf("log:\n%s", out)
 	}
 	// the people stay on the hub; the one without facts signs in again and is let in
@@ -433,7 +516,75 @@ func TestAllowlistStartSweep(t *testing.T) {
 	}
 	// a second start finds nobody to remove
 	h2 := newHubOn(t, st, idp, withList(nil))
-	if n := h2.count("SELECT count(*) FROM audit WHERE event = 'access_removed'"); n != 3 {
+	if n := h2.count("SELECT count(*) FROM audit WHERE event = 'access_removed'"); n != 4 {
 		t.Fatalf("second start: %d records", n)
+	}
+}
+
+// Google's hd claim is read from the ID token and kept with the person, for the start check.
+func TestHostedDomainClaim(t *testing.T) {
+	idp := newIdP(t)
+	h := newHub(t, idp, nil)
+	h.mustSignIn(map[string]any{"sub": "w", "email": "anna@corp.example", "email_verified": true, "hd": "corp.example"})
+	h.mustSignIn(map[string]any{"sub": "p", "email": "bob@corp.example", "email_verified": true, "hd": 7})
+	var w, p string
+	h.svc.users.db.QueryRow("SELECT facts FROM users WHERE subject = 'w'").Scan(&w)
+	h.svc.users.db.QueryRow("SELECT facts FROM users WHERE subject = 'p'").Scan(&p)
+	if !strings.Contains(w, `"hd":"corp.example"`) || strings.Contains(p, `"hd"`) {
+		t.Fatalf("facts: %s, %s", w, p)
+	}
+}
+
+// The start check applies the Google rule too: a personal Google account with a company
+// address is out when the list has the company's domain.
+func TestStartCheckGoogleDomain(t *testing.T) {
+	st, err := store.Open(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Now()
+	for _, u := range []struct{ id, issuer, facts string }{
+		{"u_w", googleIssuer, `{"email":"anna@corp.example","hd":"corp.example"}`},
+		{"u_p", googleIssuer, `{"email":"bob@corp.example"}`},
+		{"u_k", "https://sso.example/realms/main", `{"email":"carl@corp.example"}`},
+	} {
+		if _, err := st.DB.Exec(`INSERT INTO users (id, issuer, subject, login, role, facts, created_at, last_seen_at)
+			VALUES (?, ?, ?, ?, 'member', ?, ?, ?)`, u.id, u.issuer, u.id, u.id, u.facts, store.Stamp(now), store.Stamp(now)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.DB.Exec(`INSERT INTO web_sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)`,
+			hashToken(u.id), u.id, store.Stamp(now), store.Stamp(now.Add(time.Hour))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := newHubOn(t, st, nil, func(c *Config) { c.AllowedDomains = []string{"corp.example"} })
+	for id, want := range map[string]int{"u_w": 1, "u_p": 0, "u_k": 1} {
+		if n := h.count("SELECT count(*) FROM web_sessions WHERE user_id = ?", id); n != want {
+			t.Errorf("%s: %d sessions, want %d", id, n, want)
+		}
+	}
+}
+
+// Every start sets the role from the admins of that start, from the facts of the last sign-in.
+func TestStartSetsRoles(t *testing.T) {
+	idp := newIdP(t)
+	st, err := store.Open(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	admins := func(a ...string) func(*Config) { return func(c *Config) { c.Admins = a } }
+	s := newHubOn(t, st, idp, admins("boss")).mustSignIn(map[string]any{"sub": "b", "preferred_username": "boss"})
+	h := newHubOn(t, st, idp, nil)
+	if w := h.whoami(withCookies(s)); w.Kind != Web || w.Role != Member {
+		t.Fatalf("after removing the admin: %+v", w)
+	}
+	h = newHubOn(t, st, idp, admins("Boss"))
+	if w := h.whoami(withCookies(s)); w.Role != Admin {
+		t.Fatalf("after adding the admin back: %+v", w)
+	}
+	if n := h.count(`SELECT count(*) FROM audit WHERE event = 'role_changed'`); n != 2 {
+		t.Fatalf("%d role_changed records", n)
 	}
 }
