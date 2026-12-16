@@ -63,8 +63,10 @@ TCP peer is the sign-in proxy you listed.
 Without an allowlist, everyone your IdP signs in is a member. With
 `FLAGMAN_HUB_ALLOWED_EMAILS` or `FLAGMAN_HUB_ALLOWED_DOMAINS`, only the people on it, the
 admins by e-mail and the members of the admin groups get in, by an e-mail the IdP marks
-verified, never by user name; with Google, a domain matches the Workspace domain (`hd`), not
-the domain of the address. An entry of `FLAGMAN_HUB_ADMINS` with an `@` matches only the
+verified, never by user name; when the hub signs in with Google itself, a domain matches the
+Workspace domain (`hd`), not the domain of the address (behind `oauth2-proxy` it is the
+address's domain: restrict the domain in the proxy).
+An entry of `FLAGMAN_HUB_ADMINS` with an `@` matches only the
 verified e-mail. Roles are also set again at every start from the stored facts. The
 hub checks it at every sign-in (with the trusted proxy, within a minute), and at start it ends
 the sessions and `fm` sign-ins of everyone the list keeps out, so a person removed from the

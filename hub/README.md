@@ -89,7 +89,7 @@ path instead of `NAME`. Setting both is an error.
 | `FLAGMAN_HUB_ADMINS` | empty | IdP user names or e-mails, comma-separated, that get the `admin` role. An entry with an `@` matches only an e-mail the IdP verified, never a user name. |
 | `FLAGMAN_HUB_ADMIN_GROUPS` | empty | Groups, comma-separated, whose members get the `admin` role. |
 | `FLAGMAN_HUB_ALLOWED_EMAILS` | empty | E-mails in ASCII, comma-separated (or one per line in a `_FILE`), of the people who may sign in. With this or the next setting set, nobody else gets in: [Sign-in](#sign-in), "Who may sign in". |
-| `FLAGMAN_HUB_ALLOWED_DOMAINS` | empty | E-mail domains, comma-separated, such as `example.com`, whose people may sign in. Matches the part after `@` exactly: `example.com` does not let in `dev.example.com`. With Google, matches the account's Workspace domain instead (the `hd` claim). |
+| `FLAGMAN_HUB_ALLOWED_DOMAINS` | empty | E-mail domains, comma-separated, such as `example.com`, whose people may sign in. Matches the part after `@` exactly: `example.com` does not let in `dev.example.com`. When the hub signs in with Google itself, matches the account's Workspace domain instead (the `hd` claim); behind `oauth2-proxy` it matches the domain of `X-Forwarded-Email`. |
 | `FLAGMAN_HUB_EMERGENCY_PASSWORD` | empty | Password of the emergency admin, at least 16 characters. Empty: the emergency admin is off. Prefer `FLAGMAN_HUB_EMERGENCY_PASSWORD_FILE`. |
 
 ## Endpoints
@@ -180,7 +180,11 @@ IdP. So an admin named by user name in `FLAGMAN_HUB_ADMINS` gets the `admin` rol
 list lets them in by their e-mail. With Google, a domain entry matches only accounts of that
 Google Workspace domain (the `hd` claim of the ID token): anyone can make a personal Google
 account with an address at your domain, and Google marks it verified. A team on personal Gmail
-accounts lists them in `FLAGMAN_HUB_ALLOWED_EMAILS`. In the trusted header mode the hub takes
+accounts lists them in `FLAGMAN_HUB_ALLOWED_EMAILS`. The `hd` check applies only when the hub
+signs in with Google itself (OIDC): behind `oauth2-proxy` the hub sees no `hd`, and a domain
+entry matches the domain of `X-Forwarded-Email`; restrict the domain in `oauth2-proxy` instead
+(`--email-domain`, and for Google Workspace its Google provider's group or domain options) or
+use `FLAGMAN_HUB_ALLOWED_EMAILS`. In the trusted header mode the hub takes
 `X-Forwarded-Email` as verified, since `oauth2-proxy` passes only verified e-mails (unless it
 runs with `--insecure-oidc-allow-unverified-email`), and when there is no e-mail header, a user
 header that is an e-mail. Someone not on the list sees a page that says so (`403`), without
@@ -219,7 +223,8 @@ group from `FLAGMAN_HUB_ADMIN_GROUPS` are `admin`: they also hide entries, delet
 graphs, revoke tokens and read the audit. The role is set again at every sign-in (with the
 trusted proxy, within a minute), so a person removed from the group is a member from their next
 sign-in, and at every start from what the person's last sign-in said, so a person removed from
-`FLAGMAN_HUB_ADMINS` is a member from the restart (`role_changed` in the audit). Group names match with or without Keycloak's leading `/`.
+`FLAGMAN_HUB_ADMINS` is a member from the restart (`role_changed` in the audit), or from their
+next sign-in if they have not signed in since migration 0007. Group names match with or without Keycloak's leading `/`.
 
 **Logins.** A person's `@login` comes from the IdP user name, or the part of the e-mail before
 `@`, in lower case. It is given once and kept; if it is taken, the hub adds a number (`ivan2`).
@@ -291,6 +296,14 @@ SQLite in WAL mode through a pure Go driver (no CGO). Schema migrations are buil
 binary and applied at start. A hub refuses to start on a database written by a newer hub;
 run the newer version or restore a backup made for this one. `flagman-hub backup` makes
 backups while the hub runs; `flagman-hub restore` puts one back ([Restore](../docs/hub/operations.md#restore)).
+
+Upgrading to schema 7 (who may sign in): an entry of `FLAGMAN_HUB_ADMINS` with an `@` now
+matches only an e-mail the IdP marks verified, never a user name, and every start sets the
+roles again. Entra ID and ADFS send user names with an `@` (UPNs), and Entra ID often sends no
+`email_verified`: an admin named by UPN loses the role. Before you upgrade, give admin by
+`FLAGMAN_HUB_ADMIN_GROUPS`, or have the IdP send a verified `email` claim. The start log warns
+about an entry that matches a user name but no verified e-mail, and when nobody known to the hub
+is admin; the emergency admin gets you in meanwhile.
 
 Upgrading to schema 6 (moves from the web): the hub starts the history of items of each
 graph already there at the `rev` the graph has at the upgrade, and nothing before it is

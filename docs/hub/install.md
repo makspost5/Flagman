@@ -261,7 +261,10 @@ account made with an `@example.com` address does not get in. A team on personal 
 accounts uses `FLAGMAN_HUB_ALLOWED_EMAILS`. Google sends no groups claim, so give admin by e-mail in
 `FLAGMAN_HUB_ADMINS`; leave `FLAGMAN_HUB_ADMIN_GROUPS` empty. Google marks the e-mails of its
 accounts verified, which the hub requires. A person not on the list sees a page that says
-they are not allowed. To add or remove someone, change the list and restart the hub; a
+they are not allowed. The `hd` check works only when the hub signs in with Google itself, as
+here; behind `oauth2-proxy` a domain entry matches the domain of the e-mail, so restrict the
+domain in `oauth2-proxy` or use `FLAGMAN_HUB_ALLOWED_EMAILS`.
+To add or remove someone, change the list and restart the hub; a
 removed person's sessions and `fm` sign-ins end at that start.
 
 ## Sign-in through oauth2-proxy instead
