@@ -409,6 +409,10 @@ Both list modes accept two independent filters. Invalid values return `400 inval
 - `show_completed=0` excludes graphs with at least one item and every item done.
   The default `1` includes them. An empty graph is never complete.
 
+Progress, completion and waiting in this list come from the snapshot. An item linked to a
+subgraph counts with the status its owner last sent, so the list can lag behind the
+graph's page until the owner's `fm` syncs.
+
 These filters apply before search and pagination and also restrict the three counts.
 
 The web catalog requests `GET /api/v1/graphs?preview=1`. Only this mode accepts the
@@ -861,8 +865,8 @@ the owner changed the item meanwhile, the owner's change wins.
 - An item of the current snapshot that has `sub` (linked to a subgraph) gets its status and
   stage from that graph, so neither is moved by hand: a move of it, of the status, the stage
   or both, gets `409 subgraph_status`, field `item`, after the `base_rev` check. `fm`
-  refuses the same change locally. The page shows no move box for such an item, only a line
-  saying that its status comes from the subgraph.
+  refuses the same change locally. The page shows the status of such an item without
+  the menu, with a line saying that it comes from the subgraph.
 
 The hub stores `move` with the entry: `from` is the item in the current snapshot, read
 under the same write lock as the entry, and `rev` is that snapshot's `rev` (the current

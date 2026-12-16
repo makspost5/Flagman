@@ -1034,12 +1034,12 @@ func TestSubgraphPageInBrowser(t *testing.T) {
 			t.Errorf("before the change, the page lacks %q", want)
 		}
 	}
-	// A3 takes its status from B: its card has no box to move it, only a line saying why
+	// A3 takes its status from B: its card shows the status without the menu, and a line saying why
 	if !strings.Contains(before, `class="linkedStatus state-doing"`) {
 		t.Error("the card of A3 lacks the status computed from B")
 	}
 	if strings.Contains(before, `data-move="status"`) {
-		t.Error("the card of A3, linked to a subgraph, has a box to move it")
+		t.Error("the card of A3, linked to a subgraph, has the status menu")
 	}
 	if !strings.Contains(before, "Статус и стадию этого пункта задаёт подграф") {
 		t.Error("the card of A3 does not say that its status comes from the subgraph")

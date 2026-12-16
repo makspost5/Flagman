@@ -612,7 +612,7 @@
 
   // The way up from a subgraph: "↑ Payments / A3 · Mobile / M5", one link per parent item.
   function paintParents() {
-    const nav = $("parents"), out = [];
+    const nav = $("parents"), out = [], was = nav.hidden;
     parents.forEach(function (p) {
       if (!p || typeof p.graph !== "string") return;
       if (out.length) out.push(" · ");
@@ -623,6 +623,8 @@
     nav.hidden = !out.length;
     nav.setAttribute("aria-label", tr.parents);
     fill(nav, out.length ? [h("span", { "aria-hidden": "true" }, "↑ ")].concat(out) : null);
+    // the row takes height from the graph: one the person left alone fits the new box
+    if (nav.hidden !== was && !view.moved && box.querySelector("svg")) fit();
   }
 
   function paintHeader() {
@@ -1001,7 +1003,7 @@
     const out = [h("h3", null, it.id + " · " + it.title)];
     const sess = it.session ? tr.session + " " + (sessById[it.session] ? sessById[it.session].name : it.session) : tr.noSession;
     const meta = [it.group, sess, lagNote(it)].filter(Boolean);
-    if (it.status === "todo" && it.sub == null) meta.unshift(stateLabel(it));
+    if (it.status === "todo") meta.unshift(stateLabel(it));
     out.push(h("div", { class: "taskMeta" }, meta.join(" · ")));
     if (it.wait) {
       out.push(h("div", { class: "ask" + (it.answered ? " answered" : "") }, h("b", null, tr.ask), " ", it.wait,
@@ -1139,18 +1141,19 @@
           // the graph moved on, or the item got linked to a subgraph meanwhile: read it again
           wantRev = Math.max(wantRev, (err.details && err.details.rev) || 0);
           pullSnapshot();
-          finish(err.code === "subgraph_status" ? tr.subgraphStatus : tr.graphChanged);
+          // a linked item cannot be moved again, which is what clears a kept error: say this one once
+          if (err.code === "subgraph_status") finish(tr.subgraphStatus, true); else finish(tr.graphChanged);
           return;
         }
         finish(err.code === "invalid" && err.field === "item" ? tr.itemGone : tr.refused(err.message || ("HTTP " + r.status)));
       }, function () { finish(tr.offline); });
     }
-    function finish(error) {
+    function finish(error, once) {
       sending.delete(it.id);
       toast.remove();
       if (error) {
-        failures.set(it.id, { text: JSON.stringify(body), key, error });
-        if (view.sel !== it.id) {
+        if (!once) failures.set(it.id, { text: JSON.stringify(body), key, error });
+        if (once || view.sel !== it.id) {
           const notice = h("div", { class: "toast bad", role: "alert" }, it.id + " · " + error,
             action("cancel", tr.close, () => notice.remove(), icon("cross")));
           notices.append(notice);
@@ -1193,12 +1196,10 @@
   }
   // An item linked to a subgraph has no menu: its status and stage come from the subgraph.
   function linkedStatus(it) {
-    const error = failures.get(it.id);
     return [h("div", { class: "inlineControls" },
       h("span", { class: "linkedStatus state-" + it.status }, stateIcon(it.status), h("span", null, tr.status[it.status] || it.status)),
       it.recorded === it.status ? stageMeter(it) : null), // the recorded stage is stale while the statuses differ
-      h("p", { class: "muted submove" }, tr.subMoveOff),
-      error ? h("div", { class: "bad", role: "status" }, error.error) : null];
+    h("p", { class: "muted" }, tr.subMoveOff)];
   }
   function mover(it) {
     if (it.sub != null) return linkedStatus(it);
@@ -1614,8 +1615,10 @@
         s("text", { class: "ntitle", x: 12, y: 42 }, trunc(it.title, TB ? 23 : 25)));
       const step = Math.min(12, (w * .36) / STAGES.length);
       STAGES.forEach(function (x, i) {
-        const on = it.status === "done" || i <= it.stage;
-        const active = i === it.stage + 1 && (it.status === "doing" || it.status === "review");
+        // the recorded stage is stale while a linked item's live status differs from the recorded one
+        const stale = it.recorded !== it.status;
+        const on = it.status === "done" || (!stale && i <= it.stage);
+        const active = !stale && i === it.stage + 1 && (it.status === "doing" || it.status === "review");
         g.append(s("rect", { class: "sd" + (on ? " on" : active ? " active" : ""), x: 12 + i * step, y: ht - 16, width: step * .78, height: 4, rx: 2 }, s("title", null, x)));
       });
       g.append(s("text", { class: "nmeta nstate", x: w - 12, y: ht - 11, "text-anchor": "end" }));
