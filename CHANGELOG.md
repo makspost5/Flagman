@@ -170,8 +170,9 @@ All notable changes to Flagman are listed here. The format follows
   e-mail the IdP marks verified, no longer a user name, and every start of the hub sets the
   roles again. Admins named by a user name that contains `@` (the UPNs of Entra ID and ADFS,
   which often come without `email_verified`) lose the role: before upgrading, move them to
-  `FLAGMAN_HUB_ADMIN_GROUPS` or have the IdP send a verified `email` claim. The start log warns
-  about such entries and when nobody is admin.
+  `FLAGMAN_HUB_ADMIN_GROUPS` or have the IdP send a verified `email` claim. The log warns
+  about such an entry when that person signs in and at later starts, and at start when nobody is
+  admin.
 - Hub code layout (#85), with no change to what the hub does:
   - `hub/ARCHITECTURE.md` describes the packages and which may import which; a test checks the rules.
   - Each feature keeps its handlers, its rules and its SQL in separate files.

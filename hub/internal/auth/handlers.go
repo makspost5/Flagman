@@ -24,6 +24,14 @@ type pageData struct {
 
 func (d pageData) None() bool { return !d.OIDC && !d.Proxy && !d.Emergency }
 
+// ErrorRu is the Russian text of Error for the page's script, when there is one.
+func (d pageData) ErrorRu() string {
+	if d.Error == notAllowed {
+		return notAllowedRu
+	}
+	return ""
+}
+
 var page = template.Must(template.New("signin").Parse(`<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -44,7 +52,7 @@ var page = template.Must(template.New("signin").Parse(`<!DOCTYPE html>
   </header>
   <h1 data-ru="{{if .User}}Ваш профиль{{else}}Вход в хаб{{end}}">{{if .User}}Your profile{{else}}Sign in to Flagman hub{{end}}</h1>
 {{- if .Error}}
-  <p class="error" role="alert">{{.Error}}</p>
+  <p class="error" role="alert"{{with .ErrorRu}} data-ru="{{.}}"{{end}}>{{.Error}}</p>
 {{- end}}
 {{- if .User}}
   <p><span data-ru="Вы вошли как">Signed in as</span> <strong>@{{.User.Login}}</strong>{{if .User.Name}} ({{.User.Name}}){{end}}, <span data-ru="роль">role</span> <strong>{{.User.Role}}</strong>.</p>
@@ -98,8 +106,12 @@ func (s *Service) render(w http.ResponseWriter, r *http.Request, status int, err
 
 // notAllowed is the refusal page's text for someone the allowlist keeps out. It says nothing
 // about who is on the list.
-const notAllowed = "Your account is not allowed to sign in to this hub. If you should have access, " +
-	"ask the hub's administrator to add you."
+const (
+	notAllowed = "Your account is not allowed to sign in to this hub. If you should have access, " +
+		"ask the hub's administrator to add you."
+	notAllowedRu = "Вашей учётной записи вход в этот хаб не разрешён. Если доступ вам нужен, " +
+		"попросите администратора хаба добавить вас."
+)
 
 // SignInPage serves GET /signin: the sign-in page; shows who is signed in.
 func (s *Service) SignInPage(w http.ResponseWriter, r *http.Request) {
@@ -191,6 +203,7 @@ func (s *Service) FinishOIDC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := c.facts()
+	s.warnNameOnly(s.access.nameOnlyAdmins([]facts{f}))
 	if !s.access.allowed(s.oidc.cfg.Issuer, f) {
 		// No session and no new person; sign-ins the hub still holds for them end.
 		if err := s.refuse(r, "oidc", s.oidc.cfg.Issuer, c.Subject, c.Email, c.EmailVerified); err != nil {

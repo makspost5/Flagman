@@ -302,9 +302,10 @@ Upgrading to schema 9 (who may sign in): an entry of `FLAGMAN_HUB_ADMINS` with a
 matches only an e-mail the IdP marks verified, never a user name, and every start sets the
 roles again. Entra ID and ADFS send user names with an `@` (UPNs), and Entra ID often sends no
 `email_verified`: an admin named by UPN loses the role. Before you upgrade, give admin by
-`FLAGMAN_HUB_ADMIN_GROUPS`, or have the IdP send a verified `email` claim. The start log warns
-about an entry that matches a user name but no verified e-mail, and when nobody known to the hub
-is admin; the emergency admin gets you in meanwhile.
+`FLAGMAN_HUB_ADMIN_GROUPS`, or have the IdP send a verified `email` claim. The log warns about an
+entry that matches a user name but no verified e-mail when that person signs in and at every later
+start (not at the first one: the hub knows nobody's e-mail yet), and at start when nobody known to
+the hub is admin. The emergency admin gets you in meanwhile if `FLAGMAN_HUB_EMERGENCY_PASSWORD` is set.
 
 Upgrading to schema 6 (moves from the web): the hub starts the history of items of each
 graph already there at the `rev` the graph has at the upgrade, and nothing before it is

@@ -175,6 +175,7 @@ func refused(t *testing.T, rec interface {
 	t.Helper()
 	if code != http.StatusForbidden || (session != nil && session.MaxAge >= 0) ||
 		!strings.Contains(body, "not allowed to sign in to this hub") || !strings.Contains(body, `href="/hub.css"`) ||
+		!strings.Contains(body, `data-ru="`+notAllowedRu+`"`) ||
 		strings.Contains(body, "example.com") || strings.Contains(body, "corp.example") {
 		t.Fatalf("refusal: %d %v\n%s", code, session, body)
 	}
@@ -622,5 +623,51 @@ func TestStartWarnsAboutAdminsByUPN(t *testing.T) {
 	// without admin settings there is nothing to warn about
 	if out := start(); strings.Contains(out, `"level":"WARN"`) {
 		t.Fatalf("log:\n%s", out)
+	}
+}
+
+// After an upgrade the hub knows nobody's e-mail yet, so the warning comes when the person
+// signs in, not only at the next start.
+func TestSignInWarnsAboutAdminsByUPN(t *testing.T) {
+	logs := &syncLog{}
+	h := newHub(t, newIdP(t), func(c *Config) {
+		c.Admins = []string{"root@corp.example", "nobody@corp.example"}
+		c.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/24")}
+		c.Log = slog.New(slog.NewJSONHandler(logs, nil))
+	})
+	const warned = `"entry":"root@corp.example"`
+	count := func() int { return strings.Count(logs.String(), warned) }
+
+	// OIDC: a UPN without email_verified, as Entra ID v2
+	upn := map[string]any{"sub": "u", "preferred_username": "Root@Corp.Example", "email": "root@corp.example"}
+	h.mustSignIn(upn)
+	if n := count(); n != 1 {
+		t.Fatalf("%d warnings at an OIDC sign-in:\n%s", n, logs.String())
+	}
+	upn["email_verified"] = true
+	h.mustSignIn(upn)
+	if n := count(); n != 1 {
+		t.Fatalf("a verified e-mail still warns:\n%s", logs.String())
+	}
+
+	// proxy: the user name is a UPN, the e-mail is another one; once a minute, not per request
+	proxied := []reqOpt{from("10.0.0.7:5000"), withHeader("X-Forwarded-User", "7"),
+		withHeader("X-Forwarded-Preferred-Username", "root@corp.example"),
+		withHeader("X-Forwarded-Email", "r.oot@corp.example")}
+	for i := 0; i < 5; i++ {
+		if w := h.whoami(proxied...); w.Kind != Web || w.Role != Member {
+			t.Fatalf("proxy: %+v", w)
+		}
+	}
+	if n := count(); n != 2 {
+		t.Fatalf("%d warnings after five proxy requests, want one more:\n%s", n, logs.String())
+	}
+	h.clock.add(proxyCacheTTL + time.Second)
+	h.whoami(proxied...)
+	if n := count(); n != 3 {
+		t.Fatalf("%d warnings after a minute", n)
+	}
+	if strings.Contains(logs.String(), `"entry":"nobody@corp.example"`) {
+		t.Fatalf("an entry that matches nobody warns:\n%s", logs.String())
 	}
 }

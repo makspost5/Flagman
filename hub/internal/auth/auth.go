@@ -224,11 +224,7 @@ func New(ctx context.Context, db *sql.DB, cfg Config) (*Service, error) {
 		s.log.Info("allowlist on", "emails", len(s.access.AllowedEmails), "domains", len(s.access.AllowedDomains),
 			"sign_ins_ended", res.Ended)
 	}
-	for _, entry := range res.NameOnlyAdmins {
-		s.log.Warn("a FLAGMAN_HUB_ADMINS entry with an @ matches only verified e-mails, and this one matches "+
-			"a user name, not a verified e-mail; give admin by FLAGMAN_HUB_ADMIN_GROUPS, or have the identity "+
-			"provider send a verified email claim", "entry", entry)
-	}
+	s.warnNameOnly(res.NameOnlyAdmins)
 	if res.Admins == 0 && (len(cfg.Admins) > 0 || len(cfg.AdminGroups) > 0) {
 		s.log.Warn("nobody known to the hub has the admin role by FLAGMAN_HUB_ADMINS or FLAGMAN_HUB_ADMIN_GROUPS; " +
 			"an admin gets it at their next sign-in if they match, otherwise check these settings")
@@ -249,6 +245,16 @@ func lower(list []string, cut string) []string {
 		}
 	}
 	return out
+}
+
+// warnNameOnly warns about FLAGMAN_HUB_ADMINS entries with an @ that match a user name but no
+// verified e-mail (access.nameOnlyAdmins): they make nobody admin. It names the entry only.
+func (s *Service) warnNameOnly(entries []string) {
+	for _, entry := range entries {
+		s.log.Warn("a FLAGMAN_HUB_ADMINS entry with an @ matches only verified e-mails, and this one matches "+
+			"a user name, not a verified e-mail; give admin by FLAGMAN_HUB_ADMIN_GROUPS, or have the identity "+
+			"provider send a verified email claim", "entry", entry)
+	}
 }
 
 // origin is what a browser puts in the Origin header for pages of u: no default port.
@@ -481,6 +487,7 @@ func (s *Service) proxyUser(r *http.Request) (user User, ok, refused bool, err e
 			f.Names = append(f.Names, n)
 		}
 	}
+	s.warnNameOnly(s.access.nameOnlyAdmins([]facts{f})) // once a minute at most: the result is cached
 	if !s.access.allowed(issuerProxy, f) {
 		if err := s.refuse(r, "proxy", issuerProxy, subject, email, email != ""); err != nil {
 			return User{}, false, false, err
