@@ -18,7 +18,7 @@
     ru: {
       overview: "Сводка графа", theme: "Сменить тему", full: "Во весь экран (F)", left: "Осталось",
       stagesDone: "Пройдено стадий", needsYou: "Ждут вас",
-      title: "Граф",
+      title: "Граф", archived: "В архиве",
       state: { "wait-me": "Ждёт ответа", doing: "В работе", review: "На ревью", ready: "Можно начать", blocked: "Ждёт других", done: "Готово",
         todo: "Не начата" },
       answered: "Ответ получен, ждёт агента",
@@ -88,7 +88,7 @@
     en: {
       overview: "Graph overview", theme: "Switch theme", full: "Full screen (F)", left: "Remaining",
       stagesDone: "Stages reached", needsYou: "Waiting",
-      title: "Graph",
+      title: "Graph", archived: "Archived",
       state: { "wait-me": "Waiting for an answer", doing: "In progress", review: "In review", ready: "Ready to start", blocked: "Waiting on others",
         done: "Done", todo: "Not started" },
       answered: "Answered, waiting for the agent",
@@ -544,6 +544,7 @@
     const T = (G && G.task) || {};
     fill($("title"), G ? [T.key ? T.key + " · " : "", T.title || ""] : tr.loading);
     const parts = [];
+    if (meta && meta.archived) parts.push(h("b", null, tr.archived));
     if (meta && meta.owner) parts.push([tr.owner + " ", h("b", null, person(meta.owner))]);
     (T.links || []).forEach(function (l) { parts.push(link(l.href, l.label || l.href)); });
     if (T.due) parts.push(tr.due + " " + T.due);
@@ -554,7 +555,7 @@
     parts.forEach(function (p, i) { if (i) add(sub, " · "); add(sub, p); });
     const synced = meta ? minutesSince(meta.owner_synced_at) : null;
     const stale = $("stale");
-    stale.hidden = synced == null || synced < STALE_MIN;
+    stale.hidden = (meta && meta.archived) || synced == null || synced < STALE_MIN;
     if (!stale.hidden) stale.textContent = tr.stale(tr.span(synced));
     setTitle();
   }

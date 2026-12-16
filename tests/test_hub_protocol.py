@@ -610,6 +610,9 @@ class ResponseTests(unittest.TestCase):
                         self.assertEqual(set(e), set(fields))
                 if "snapshot" in (body or {}) and name.startswith("GET"):
                     self.assertEqual(snapshot_problems(body["snapshot"]), [])
+        archive = responses["PUT /api/v1/graphs/{id}/archive"]
+        self.assertEqual(archive["status"], 204)
+        self.assertIsNone(archive["body"])
         token = responses["POST /api/v1/token (device_code)"]["body"]
         self.assertTrue(token["access_token"].startswith("fmh_at_"))
         self.assertTrue(token["refresh_token"].startswith("fmh_rt_"))

@@ -163,7 +163,15 @@ confirmed state until the owner's `fm` syncs. A local change to the same item ta
 Table to compare progress, owners and notes. The browser remembers the layout per account.
 Filter by ownership or by items waiting for an answer, or search by key, title or owner.
 Select the note count to open the journal directly. The catalog loads 24 graphs at a time.
-Search covers the whole catalog.
+Search covers the selected section. Clear **Show completed** to hide graphs where every
+item is done. Empty graphs stay visible. This setting is saved per account in this browser.
+
+**Archive a graph.** In Overview or Table, select the archive icon beside the note count.
+The graph moves to **Archive** for everyone. Its owner or a web admin can undo the move or
+restore it from Archive at any time. Search, filters and both layouts work there too.
+Direct links, notes, history and sync keep working. New updates leave the graph in Archive.
+The hub compresses snapshots when this saves space. SQLite can reuse freed pages within the
+database file, so the file on disk may stay the same size.
 
 **Notes.** The agent writes short notes to the hub journal: decisions, questions, answers,
 handoffs and blockers (`fm TASK note`). The `notes` setting decides what happens to them:

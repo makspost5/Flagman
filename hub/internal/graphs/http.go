@@ -62,6 +62,34 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request) {
 	api.JSON(w, http.StatusOK, g.meta)
 }
 
+// SetArchive is PUT /api/v1/graphs/{id}/archive.
+func (s *Service) SetArchive(w http.ResponseWriter, r *http.Request) {
+	who, g, ok := s.graphOf(w, r)
+	if !ok {
+		return
+	}
+	if who.User.ID != g.meta.Owner.ID && !who.Admin() {
+		s.fail(w, "archive", ErrNoArchive)
+		return
+	}
+	var req struct {
+		Archived *bool `json:"archived"`
+	}
+	if !api.ReadJSON(w, r, api.SmallBody, &req) {
+		return
+	}
+	if req.Archived == nil {
+		api.Invalid(w, "archived", "archived must be a boolean")
+		return
+	}
+	if err := s.setArchive(r.Context(), who, g, *req.Archived); err != nil {
+		s.fail(w, "archive", err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // Delete is DELETE /api/v1/graphs/{id}.
 func (s *Service) Delete(w http.ResponseWriter, r *http.Request) {
 	who, g, ok := s.graphOf(w, r)
@@ -188,7 +216,7 @@ func (s *Service) fail(w http.ResponseWriter, op string, err error) {
 	switch {
 	case errors.Is(err, ErrNotFound), errors.Is(err, ErrNoEntry):
 		api.Error(w, http.StatusNotFound, "not_found", err.Error())
-	case errors.Is(err, ErrNotOwner), errors.Is(err, ErrNoDelete), errors.Is(err, ErrAgentNotOwner),
+	case errors.Is(err, ErrNoArchive), errors.Is(err, ErrNotOwner), errors.Is(err, ErrNoDelete), errors.Is(err, ErrAgentNotOwner),
 		errors.Is(err, ErrWrongChannel), errors.Is(err, ErrNoHide):
 		api.Error(w, http.StatusForbidden, "forbidden", err.Error())
 	case errors.Is(err, ErrTooManyStreams):
@@ -285,6 +313,20 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	opts := listOptions{preview: q.Get("preview") == "1", limit: 24}
+	if q.Has("archived") {
+		if q.Get("archived") != "0" && q.Get("archived") != "1" {
+			api.Invalid(w, "archived", "archived must be 0 or 1")
+			return
+		}
+		opts.archived = q.Get("archived") == "1"
+	}
+	if q.Has("show_completed") {
+		if q.Get("show_completed") != "0" && q.Get("show_completed") != "1" {
+			api.Invalid(w, "show_completed", "show_completed must be 0 or 1")
+			return
+		}
+		opts.hideDone = q.Get("show_completed") == "0"
+	}
 	if opts.preview {
 		opts.scope = q.Get("scope")
 		if opts.scope != "" && opts.scope != "all" && opts.scope != "mine" && opts.scope != "waiting" {

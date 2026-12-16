@@ -401,6 +401,24 @@ func TestGraphPageInBrowser(t *testing.T) {
 	if !strings.Contains(catalog, `data-retry="first"`) {
 		t.Error("retry after failed search used the offset of another query")
 	}
+	if strings.Contains(catalog, `class="moveGraph"`) {
+		t.Error("visitor can see another owner's archive button")
+	}
+	finished := map[string]any{"version": 1, "lang": "en", "task": map[string]string{"title": "Finished project"},
+		"stages": []string{"plan", "done"}, "items": []map[string]any{{"id": "X", "title": "Task", "stage": 1, "status": "done"}}}
+	if code, out := as("maria", "POST", "/api/v1/graphs", map[string]any{"snapshot": finished}); code != 201 {
+		t.Fatal(string(out))
+	}
+	page = base + "/?checkArchive=1"
+	activePage, _ := runBrowser("--window-size=375,750", "--dump-dom")
+	if !strings.Contains(activePage, `data-archive="ready"`) {
+		t.Fatalf("archive action failed: %s", regexp.MustCompile(`data-archive="[^"]*"`).FindString(activePage))
+	}
+	page = base + "/?archived=1"
+	archivePage, _ := runBrowser("--window-size=375,750", "--dump-dom")
+	if !strings.Contains(archivePage, `data-archive="restored"`) {
+		t.Errorf("archive round trip failed: %s", regexp.MustCompile(`data-archive="[^"]*"`).FindString(archivePage))
+	}
 	page = base + "/g/" + g.ID + "?notes=1&draft=write"
 	notes, _ := runBrowser("--dump-dom")
 	if !strings.Contains(notes, `class="detail writing"`) || !strings.Contains(notes, `class="destTrigger"`) {
@@ -523,6 +541,65 @@ func TestGraphPageInBrowser(t *testing.T) {
 
 var catalogJS = `(function () {
   if (location.pathname !== "/") return;
+  const query = new URLSearchParams(location.search);
+  if (query.has("checkArchive") || query.has("archived")) {
+    const $ = sel => document.querySelector(sel);
+    async function wait(stage, condition) {
+      document.body.dataset.archive = stage;
+      while ($("#listing[aria-busy]") || $(".moving") || !condition()) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+    }
+    const done = $("#showCompleted");
+    const action = () => $(".moveGraph");
+    async function exercise() {
+      if (query.has("archived")) {
+        await wait("archive", action);
+        $('#layouts [value="table"]').click();
+        action().click();
+        await wait("restore", () => $(".empty"));
+        if ($("#notice button") && document.documentElement.scrollWidth <= innerWidth) {
+          document.body.dataset.archive = "restored";
+        }
+        return;
+      }
+      await wait("owner", () => done.checked && action());
+      done.click();
+      await wait("filter", () => !action() && $(".project"));
+      const key = Object.keys(localStorage).find(k => k.startsWith("fm-catalog-completed:"));
+      if (!key || localStorage.getItem(key) !== "0") return;
+      done.click();
+      await wait("show", action);
+      const pages = () => performance.getEntriesByType("resource").filter(e => e.name.includes("/graphs?")).length;
+      const before = pages();
+      action().click();
+      await wait("move", () => !action() && $("#notice button"));
+      $("#notice button").click();
+      await wait("undo", action);
+      if (pages() !== before) return;
+
+      // Start hiding completed graphs, then archive the still-visible finished
+      // project. Deliver the archive response after the filtered page replaces it.
+      const realFetch = window.fetch;
+      window.fetch = async function (path, options) {
+        const response = await realFetch(path, options);
+        if (path.endsWith("/archive")) {
+          while ($("#listing[aria-busy]")) await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        return response;
+      };
+      done.click();
+      action().click();
+      await wait("moved", () => !action() && $("#notice button"));
+      window.fetch = realFetch;
+      if ($(".project") && $('#filters [value="all"] small').textContent === "1" &&
+          $("#archiveLink").search === "?archived=1") {
+        document.body.dataset.archive = "ready";
+      }
+    }
+    exercise();
+    return;
+  }
   function check() {
     var card = document.querySelector("#listing.maps .project");
     if (!card) { setTimeout(check, 50); return; }

@@ -89,6 +89,7 @@ func newHub(t *testing.T) *hub {
 	mux.HandleFunc("DELETE /api/v1/graphs/{id}", svc.Delete)
 	mux.HandleFunc("GET /api/v1/graphs/{id}/snapshot", svc.GetSnapshot)
 	mux.HandleFunc("PUT /api/v1/graphs/{id}/snapshot", svc.PutSnapshot)
+	mux.HandleFunc("PUT /api/v1/graphs/{id}/archive", svc.SetArchive)
 	mux.HandleFunc("GET /api/v1/graphs/{id}/export", svc.Export)
 	mux.HandleFunc("GET /api/v1/graphs/{id}/entries", svc.Entries)
 	mux.HandleFunc("POST /api/v1/graphs/{id}/entries", svc.AddEntry)

@@ -17,8 +17,8 @@ func loadGraph(ctx context.Context, q store.Queryer, id string) (graph, error) {
 	var name, synced sql.NullString
 	var waits string
 	err := q.QueryRowContext(ctx, `SELECT g.id, g.created_at, g.rev, g.updated_at, g.owner_synced_at, g.last_seq,
-		g.waits, u.id, u.login, u.name FROM graphs g JOIN users u ON u.id = g.owner_id WHERE g.id = ?`, id).
-		Scan(&g.meta.ID, &g.meta.CreatedAt, &g.meta.Rev, &g.meta.UpdatedAt, &synced, &g.meta.LastSeq, &waits,
+		g.waits, g.archived, u.id, u.login, u.name FROM graphs g JOIN users u ON u.id = g.owner_id WHERE g.id = ?`, id).
+		Scan(&g.meta.ID, &g.meta.CreatedAt, &g.meta.Rev, &g.meta.UpdatedAt, &synced, &g.meta.LastSeq, &waits, &g.meta.Archived,
 			&g.meta.Owner.ID, &g.meta.Owner.Login, &name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return graph{}, ErrNotFound
@@ -66,7 +66,7 @@ func setRev(ctx context.Context, q store.Queryer, id string, rev int64, at strin
 }
 
 func setOwnerSynced(ctx context.Context, q store.Queryer, id, at string) error {
-	_, err := q.ExecContext(ctx, "UPDATE graphs SET owner_synced_at = ? WHERE id = ?", at, id)
+	_, err := q.ExecContext(ctx, "UPDATE graphs SET owner_synced_at = ? WHERE id = ? AND archived=0", at, id)
 	return err
 }
 
@@ -77,17 +77,32 @@ func deleteGraph(ctx context.Context, q store.Queryer, id string) error {
 }
 
 func snapshotBody(ctx context.Context, q store.Queryer, id string, rev int64) (string, error) {
+	return readBody(q.QueryRowContext(ctx, "SELECT body, packed FROM snapshots WHERE graph_id = ? AND rev = ?", id, rev))
+}
+
+func readBody(row *sql.Row) (string, error) {
 	var body string
-	err := q.QueryRowContext(ctx, "SELECT body FROM snapshots WHERE graph_id = ? AND rev = ?", id, rev).Scan(&body)
+	var packed []byte
+	err := row.Scan(&body, &packed)
 	if errors.Is(err, sql.ErrNoRows) { // deleted or replaced meanwhile
 		return "", ErrNotFound
 	}
-	return body, err
+	if err != nil || packed == nil {
+		return body, err
+	}
+	return unpackSnapshot(packed)
 }
 
-func insertSnapshot(ctx context.Context, q store.Queryer, id string, rev int64, body []byte, at string) error {
-	_, err := q.ExecContext(ctx, "INSERT INTO snapshots (graph_id, rev, body, created_at) VALUES (?, ?, ?, ?)",
-		id, rev, string(body), at)
+func insertSnapshot(ctx context.Context, q store.Queryer, id string, rev int64, body []byte, at string, archived bool) error {
+	var packed []byte
+	if archived {
+		packed = newPacker().pack(body)
+		if packed != nil {
+			body = nil
+		}
+	}
+	_, err := q.ExecContext(ctx, "INSERT INTO snapshots (graph_id, rev, body, created_at, packed) VALUES (?, ?, ?, ?, ?)",
+		id, rev, string(body), at, packed)
 	return err
 }
 

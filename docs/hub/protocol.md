@@ -273,9 +273,10 @@ happens on the web and is not part of this protocol.
 | `POST /api/v1/token` | anyone | Device flow poll and refresh. |
 | `POST /api/v1/token/revoke` | anyone with the token | Revoke a sign-in by its refresh or access token. |
 | `GET /api/v1/me` | signed in | The current user. |
-| `GET /api/v1/graphs` | signed in | The graphs the caller can open, with title and progress. |
+| `GET /api/v1/graphs` | signed in | Active or archived graphs with title and progress. |
 | `POST /api/v1/graphs` | signed in | Publish a graph with its first snapshot; the caller owns it. |
 | `GET /api/v1/graphs/{id}` | signed in | Graph metadata. |
+| `PUT /api/v1/graphs/{id}/archive` | owner or web admin | Archive or restore the graph. |
 | `DELETE /api/v1/graphs/{id}` | owner; admin from the web | Delete the graph, its snapshots and its journal. |
 | `POST /api/v1/graphs/{id}/owner` | admin from the web | Hand the graph to another person. |
 | `GET /api/v1/graphs/{id}/snapshot` | signed in | The current snapshot. |
@@ -288,8 +289,7 @@ happens on the web and is not part of this protocol.
 | `GET /api/v1/graphs/{id}/items/{item}/history` | signed in | When an item's status and stage changed, and who changed them. |
 
 "Signed in" means any person who passed SSO (role `member` or `admin`, issue #57): every
-signed-in person may read every graph of the installation, and `GET /api/v1/graphs` lists
-them all.
+signed-in person may read every graph of the installation, including archived graphs.
 
 Unless stated otherwise, a missing graph gets `404 not_found`, and a request without valid
 credentials gets `401 unauthorized` before anything else is checked (see the order of
@@ -362,13 +362,14 @@ pointing at `/api/v1/graphs/{id}`.
 - `rev`, `updated_at`: the current snapshot revision and when the hub stored it.
 - `owner_synced_at`: the last time the owner's `fm` (a bearer token of the owner) called any
   endpoint of this graph. The web page warns when it is old. It moves even when nothing in
-  the graph changed.
+  the graph changed. Archiving pauses these timestamp writes and the warning.
+- `archived` is `true` for archived graphs and omitted for active graphs.
 - `last_seq`: the `seq` of the newest journal entry, `0` when there is none.
 
 ### `GET /api/v1/graphs`
 
-The graphs the caller can open (today every graph of the installation), the most recently
-updated snapshot first (`updated_at`; answers and comments do not move a graph). `200`:
+The active graphs, most recently updated snapshot first (`updated_at`). Answers and
+comments do not move a graph. `200` with the following fields.
 
 ```json
 {
@@ -397,7 +398,15 @@ updated snapshot first (`updated_at`; answers and comments do not move a graph).
   - `items`: how many items it has, how many are `done`, and how many wait on a person
     (`wait-me`).
 - `mine`: the caller owns the graph.
-- An empty hub answers `{"graphs": []}`. Without `preview=1` the list is unchanged and unpaged.
+- An empty hub answers `{"graphs": []}`. Without `preview=1` the list is unpaged.
+
+Both list modes accept two independent filters. Invalid values return `400 invalid`.
+
+- `archived=1` selects the archive. The default `0` selects active graphs.
+- `show_completed=0` excludes graphs with at least one item and every item done.
+  The default `1` includes them. An empty graph is never complete.
+
+These filters apply before search and pagination and also restrict the three counts.
 
 The web catalog requests `GET /api/v1/graphs?preview=1`. Only this mode accepts the
 following optional parameters. Invalid values return `400 invalid` with the parameter name.
@@ -407,7 +416,7 @@ following optional parameters. Invalid values return `400 invalid` with the para
 - `q` matches a substring of the key, title, owner's name or login, case insensitive.
   The trimmed, lowercased query may contain up to 512 UTF-8 bytes.
 
-The hub filters before paging. The result also contains `counts` with the unfiltered
+The hub filters before paging. The result also contains `counts` with the pre-search
 `all`, `mine` and `waiting` totals and `more: true` when another page is available.
 The list can change between requests. Each graph includes a `preview` object.
 
@@ -423,6 +432,14 @@ The preview response has an `ETag`. Send its value in `If-None-Match` on the sam
 request. The hub checks access before responding with `304` and no body for an unchanged page.
 The response retains `Cache-Control: no-store`. The catalog keeps one first page per tab in
 session storage and validates it before displaying it again.
+
+### `PUT /api/v1/graphs/{id}/archive`
+
+Owner or web admin. Send `{"archived":true}` to archive or `{"archived":false}` to
+restore. Returns `204`, including for a repeat. The change applies to the whole team.
+The URL, revision, update time and journal stay the same. Reads, writes and export
+continue to work. A snapshot update does not restore a graph. The stream sends
+updated metadata when the archive state changes.
 
 ### `DELETE /api/v1/graphs/{id}`
 
@@ -864,7 +881,7 @@ Events, each with a JSON `data` line:
 | `event` | `id` | `data` |
 |---|---|---|
 | `snapshot` | none | `{"rev": 8, "updated_at": "...", "wait_since": {...}}`; fetch the snapshot with `GET` if `rev` is new |
-| `graph` | none | the graph metadata; sent when the owner changes and when `owner_synced_at` moves (at most once a minute) |
+| `graph` | none | the graph metadata; sent when the owner or archive state changes and when `owner_synced_at` moves (at most once a minute) |
 | `entry` | the entry's `seq` | the entry, including `hide` records |
 | `reset` | none | `{}`; the hub cannot replay what the client missed: reload the snapshot and the entries over the REST endpoints |
 | `deleted` | none | `{}`; the graph was deleted; the hub closes the stream |

@@ -27,7 +27,7 @@ func (s *Service) find(ctx context.Context, who auth.Identity, id string) (graph
 	if err != nil {
 		return graph{}, err
 	}
-	if now := s.now(); who.Kind == auth.Bearer && who.User.ID == g.meta.Owner.ID && syncedDue(g.meta.OwnerSyncedAt, now) {
+	if now := s.now(); !g.meta.Archived && who.Kind == auth.Bearer && who.User.ID == g.meta.Owner.ID && syncedDue(g.meta.OwnerSyncedAt, now) {
 		at := store.Stamp(now)
 		if err := setOwnerSynced(ctx, s.db, g.meta.ID, at); err != nil {
 			s.log.Error("owner synced", "err", err) // the request itself still works
@@ -59,7 +59,7 @@ func (s *Service) publish(ctx context.Context, who auth.Identity, snap any, key 
 			return err
 		}
 		bodyBytes := canonical(snap)
-		if err := insertSnapshot(ctx, tx, g.id, 1, bodyBytes, at); err != nil {
+		if err := insertSnapshot(ctx, tx, g.id, 1, bodyBytes, at, false); err != nil {
 			return err
 		}
 		if err := saveCard(ctx, tx, g.id, summarize(bodyBytes)); err != nil {
@@ -87,6 +87,64 @@ func (s *Service) publish(ctx context.Context, who auth.Identity, snap any, key 
 		s.audit.Emit(*record)
 	}
 	return out, err
+}
+
+// Archiving changes the catalog, never the revision or journal. Keep packed
+// revisions on restore so that bringing a graph back is a metadata update.
+func (s *Service) setArchive(ctx context.Context, who auth.Identity, g graph, archived bool) error {
+	id := g.meta.ID
+	latest := g.meta.Rev
+	var packedThrough int64
+	if g.meta.Archived {
+		packedThrough = latest
+	}
+	for {
+		if archived && packedThrough < latest {
+			if err := packHistory(ctx, s.db, id, packedThrough, latest); err != nil {
+				return err
+			}
+			packedThrough = latest
+		}
+		var record *store.AuditRecord
+		err := store.InTx(ctx, s.db, func(tx *sql.Tx) error {
+			cur, err := loadGraph(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if who.User.ID != cur.meta.Owner.ID && !who.Admin() {
+				return ErrNoArchive
+			}
+			if cur.meta.Archived == archived {
+				return nil
+			}
+			// A sync may have added revisions during compression. Release the
+			// write lock and pack just those revisions before changing the flag.
+			if archived && cur.meta.Rev > packedThrough {
+				latest = cur.meta.Rev
+				return nil
+			}
+			if err := markArchived(ctx, tx, id, archived); err != nil {
+				return err
+			}
+			event := "graph_restored"
+			if archived {
+				event = "graph_archived"
+			}
+			record = &store.AuditRecord{Event: event, Attrs: []any{"graph", id, "user", who.User.ID, "owner", cur.meta.Owner.ID, "admin", who.Admin()}}
+			return s.audit.Add(ctx, tx, *record)
+		})
+		if err != nil {
+			return err
+		}
+		if latest > packedThrough && archived {
+			continue
+		}
+		if record != nil {
+			s.audit.Emit(*record)
+			s.streams.notify(id)
+		}
+		return nil
+	}
 }
 
 // remove deletes a graph: its owner may, and an admin on the web.
@@ -150,7 +208,7 @@ func (s *Service) put(ctx context.Context, who auth.Identity, id string, baseRev
 		}
 		rev := cur.meta.Rev + 1
 		waits := nextWaits(cur.waits, snap, cur.meta.LastSeq)
-		if err := insertSnapshot(ctx, tx, id, rev, sent, now); err != nil {
+		if err := insertSnapshot(ctx, tx, id, rev, sent, now, cur.meta.Archived); err != nil {
 			return err
 		}
 		if err := saveCard(ctx, tx, id, summarize(sent)); err != nil {
@@ -230,7 +288,7 @@ func (s *Service) list(ctx context.Context, who auth.Identity, base string, opts
 			out.More = true
 			rows = rows[:opts.limit]
 		}
-		out.Counts, err = catalogCounts(ctx, s.db, who.User.ID)
+		out.Counts, err = catalogCounts(ctx, s.db, who.User.ID, opts)
 		if err != nil {
 			return out, err
 		}

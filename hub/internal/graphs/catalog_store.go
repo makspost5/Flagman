@@ -2,7 +2,6 @@ package graphs
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"strings"
 
@@ -28,6 +27,13 @@ func saveCard(ctx context.Context, q store.Queryer, id string, sum summary) erro
       search=excluded.search, total=excluded.total, done=excluded.done,
       waiting=excluded.waiting, drawing=excluded.drawing`,
 		id, sum.key, sum.title, strings.ToLower(search), sum.total, sum.done, sum.waiting, string(drawing))
+	if err != nil {
+		return err
+	}
+	// The catalog indexes need the completion flag on the same row as the
+	// owner and update time. Only write it on transitions (including backfill).
+	done := sum.total > 0 && sum.done == sum.total
+	_, err = q.ExecContext(ctx, "UPDATE graphs SET completed=? WHERE id=? AND completed<>?", done, id, done)
 	return err
 }
 
@@ -50,12 +56,7 @@ func missingCards(ctx context.Context, q store.Queryer) ([]string, error) {
 }
 
 func currentBody(ctx context.Context, q store.Queryer, id string) (string, error) {
-	var body string
-	err := q.QueryRowContext(ctx, `SELECT s.body FROM graphs g JOIN snapshots s ON s.graph_id=g.id AND s.rev=g.rev WHERE g.id=?`, id).Scan(&body)
-	if err == sql.ErrNoRows {
-		return "", ErrNotFound
-	}
-	return body, err
+	return readBody(q.QueryRowContext(ctx, `SELECT s.body,s.packed FROM graphs g JOIN snapshots s ON s.graph_id=g.id AND s.rev=g.rev WHERE g.id=?`, id))
 }
 
 func countExistingNotes(ctx context.Context, q store.Queryer, id string) error {
@@ -63,10 +64,18 @@ func countExistingNotes(ctx context.Context, q store.Queryer, id string) error {
 	return err
 }
 
+// Use a literal predicate to match the partial indexes on unfinished graphs.
+func (o listOptions) completionFilter() string {
+	if o.hideDone {
+		return " AND completed=0"
+	}
+	return ""
+}
+
 // SQLite's built-in lower() only handles ASCII. Match names in Go so search
 // also works for Cyrillic, without storing a stale copy of the user's profile.
-func matchingOwners(ctx context.Context, q store.Queryer, query string) (string, error) {
-	rows, err := q.QueryContext(ctx, `SELECT id,login,coalesce(name,'') FROM users WHERE id IN (SELECT DISTINCT owner_id FROM graphs)`)
+func matchingOwners(ctx context.Context, q store.Queryer, query string, opts listOptions) (string, error) {
+	rows, err := q.QueryContext(ctx, `SELECT id,login,coalesce(name,'') FROM users WHERE id IN (SELECT DISTINCT owner_id FROM graphs WHERE archived=?`+opts.completionFilter()+`)`, opts.archived)
 	if err != nil {
 		return "", err
 	}
@@ -88,11 +97,12 @@ func matchingOwners(ctx context.Context, q store.Queryer, query string) (string,
 	return string(b), err
 }
 
-func catalogCounts(ctx context.Context, q store.Queryer, user string) (*filterCounts, error) {
+func catalogCounts(ctx context.Context, q store.Queryer, user string, opts listOptions) (*filterCounts, error) {
 	var c filterCounts
-	err := q.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM graphs),
-    (SELECT COUNT(*) FROM graphs WHERE owner_id=?),
-    (SELECT COUNT(*) FROM graph_catalog WHERE waiting>0)`, user).Scan(&c.All, &c.Mine, &c.Waiting)
+	filter := opts.completionFilter()
+	err := q.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM graphs WHERE archived=?`+filter+`),
+    (SELECT COUNT(*) FROM graphs WHERE archived=? AND owner_id=?`+filter+`),
+    (SELECT COUNT(*) FROM graphs WHERE archived=? AND waits <> '{}')`, opts.archived, opts.archived, user, opts.archived).Scan(&c.All, &c.Mine, &c.Waiting)
 	return &c, err
 }
 
@@ -102,17 +112,17 @@ func listGraphs(ctx context.Context, q store.Queryer, user string, opts listOpti
 	stmt := `SELECT g.id, g.created_at, g.rev, g.updated_at, g.owner_synced_at, g.last_seq,
     u.id, u.login, NULLIF(u.name,''), c.task_key, c.title, c.total, c.done, c.waiting,
     CASE WHEN ? THEN c.drawing ELSE '' END, c.notes
-    FROM graphs g JOIN users u ON u.id=g.owner_id JOIN graph_catalog c ON c.graph_id=g.id WHERE 1=1`
-	args := []any{opts.preview}
+    FROM graphs g JOIN users u ON u.id=g.owner_id JOIN graph_catalog c ON c.graph_id=g.id WHERE g.archived=?` + opts.completionFilter()
+	args := []any{opts.preview, opts.archived}
 	switch opts.scope {
 	case "mine":
 		stmt += " AND g.owner_id=?"
 		args = append(args, user)
 	case "waiting":
-		stmt += " AND c.waiting>0"
+		stmt += " AND g.waits <> '{}'"
 	}
 	if opts.query != "" {
-		owners, err := matchingOwners(ctx, q, opts.query)
+		owners, err := matchingOwners(ctx, q, opts.query, opts)
 		if err != nil {
 			return nil, err
 		}
@@ -132,6 +142,7 @@ func listGraphs(ctx context.Context, q store.Queryer, user string, opts listOpti
 	out := []listEntry{}
 	for rows.Next() {
 		var g listEntry
+		g.Archived = opts.archived
 		var drawing string
 		var notes int64
 		if err := rows.Scan(&g.ID, &g.CreatedAt, &g.Rev, &g.UpdatedAt, &g.OwnerSyncedAt, &g.LastSeq,

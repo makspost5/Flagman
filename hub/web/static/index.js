@@ -4,6 +4,9 @@
 (function () {
   const labels = {
     ru: {
+      archive: "Архив", archiveEmpty: "В архиве пока нет графов", showDone: "Показывать завершённые",
+      move: "В архив", restore: "Восстановить", moved: "Граф в архиве", restored: "Граф восстановлен",
+      undo: "Отменить", moveFailed: "Не удалось переместить граф. ",
       title: "Графы", search: "Поиск по графам и авторам", noResults: "Графы не найдены",
       all: "Все графы", mine: "Мои", waiting: "Ждут меня", none: "Графов пока нет. Опубликуйте граф командой fm hub publish ЗАДАЧА.",
       clear: "Очистить", reset: "Сбросить фильтры", untitled: "Без названия", failed: "Не удалось загрузить графы. ",
@@ -12,6 +15,9 @@
       columns: ["Граф", "Состояние", "Прогресс", "Владелец", "Обновлено", "Заметки"]
     },
     en: {
+      archive: "Archive", archiveEmpty: "No archived graphs yet", showDone: "Show completed",
+      move: "Archive", restore: "Restore", moved: "Graph archived", restored: "Graph restored",
+      undo: "Undo", moveFailed: "Could not move graph. ",
       title: "Graphs", search: "Search graphs or owners", noResults: "No matching graphs",
       all: "All graphs", mine: "Mine", waiting: "Needs me", none: "No graphs yet. Publish one with fm hub publish TASK.",
       clear: "Clear", reset: "Clear filters", untitled: "Untitled", failed: "Could not load graphs. ",
@@ -22,6 +28,9 @@
   };
   const $ = id => document.getElementById(id);
   const list = $("listing");
+  const archived = new URLSearchParams(location.search).get("archived") === "1";
+  const completed = $("showCompleted");
+  let completedKey, admin, moving = false, noticeTimer;
   let tr = labels.en, layout = "maps", filter = "all", layoutKey;
   function h(tag, cls, ...children) {
     const node = document.createElement(tag);
@@ -41,7 +50,9 @@
     maps: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
     table: "M4 5h16M4 12h16M4 19h16",
     flag: "M5 21V4m0 1c6-5 8 3 15-1v10c-7 4-9-4-15 1",
-    chevron: "m9 6 6 6-6 6", cross: "M6 6l12 12M6 18 18 6", check: "m4 12 5 5L20 6"
+    archive: "M3 4h18v5H3z M5 9v11h14V9 M10 13h4",
+    restore: "M4 10a8 8 0 1 1 1 7 M4 4v6h6 M12 8v5l3 2",
+    back: "M20 12H4 M10 6l-6 6 6 6", cross: "M6 6l12 12M6 18 18 6", check: "m4 12 5 5L20 6"
   };
   function icon(name, size = 16) {
     return svg("svg", { viewBox: "0 0 24 24", width: size, height: size, fill: "none", stroke: "currentColor",
@@ -130,17 +141,77 @@
     notes.href = link.getAttribute("href") + "?notes=1";
     notes.title = tr.notes + " · " + title;
     notes.setAttribute("aria-label", notes.title + (g.preview ? " · " + g.preview.notes : ""));
+    const actions = h("div", "graphActions", notes);
+    if (g.mine || admin) {
+      const button = h("button", "moveGraph", icon(archived ? "restore" : "archive", 16));
+      button.title = (archived ? tr.restore : tr.move) + " · " + title;
+      button.setAttribute("aria-label", button.title);
+      button.addEventListener("click", () => moveGraph(g, !archived));
+      actions.append(button);
+    }
     if (layout === "maps") {
       return h("article", "project", h("div", "heading", key, flag), heading, miniature(g.preview),
-        progress, h("div", "byline", person, updated(g.updated_at), notes));
+        progress, h("div", "byline", person, updated(g.updated_at), actions));
     }
     return h("article", "project", h("div", "idLabel", key, heading), flag, progress, person,
-      updated(g.updated_at), notes, icon("chevron", 15));
+      updated(g.updated_at), actions);
   }
   const search = $("search");
   let page = [], counts = { all: 0, mine: 0, waiting: 0 }, more = false, offset = 0;
   let controller, timer, account, renderedQuery;
   const cacheKey = "fm-catalog-v1";
+
+  // Retain already loaded pages while clearing out old projects. Adjust the
+  // next offset by exactly one. A different search or a concurrent page load
+  // needs a fresh result instead of editing the wrong list.
+  async function moveGraph(g, target, request = controller, index = page.indexOf(g)) {
+    if (moving) return;
+    moving = true;
+    // The current request can finish and replace the page before the PUT returns.
+    const loading = list.hasAttribute("aria-busy");
+    const notice = $("notice");
+    clearTimeout(noticeTimer);
+    notice.hidden = true;
+    $("workspace").classList.add("moving");
+    try {
+      const response = await fetch("/api/v1/graphs/" + encodeURIComponent(g.id) + "/archive", {
+        method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ archived: target })
+      });
+      if (response.status === 401) { guest(); return; }
+      if (!response.ok) throw Error("HTTP " + response.status);
+      forget();
+      const undo = h("button", "", tr.undo);
+      undo.addEventListener("click", () => moveGraph(g, !target, request, index));
+      notice.replaceChildren(h("span", "", (target ? tr.moved : tr.restored) + " · " + (g.title || g.key || tr.untitled)), undo);
+      notice.hidden = false;
+      noticeTimer = setTimeout(() => { notice.hidden = true; notice.replaceChildren(); }, 7000);
+      const removing = target !== archived;
+      if (loading || request !== controller || request.signal.aborted || list.hasAttribute("aria-busy") ||
+          index < 0 || (removing && page.length === 1 && more)) {
+        await load();
+        return;
+      }
+      const delta = removing ? -1 : 1;
+      offset += delta;
+      counts.all += delta;
+      if (g.mine) counts.mine += delta;
+      if (g.items.waiting) counts.waiting += delta;
+      if (removing) page.splice(index, 1);
+      else page.splice(index, 0, g);
+      if (removing && page.length) {
+        list.querySelectorAll(".project")[index].remove();
+        paintToolbar();
+      } else paint();
+    } catch (e) {
+      notice.replaceChildren(tr.moveFailed + e.message);
+      notice.hidden = false;
+      noticeTimer = setTimeout(() => { notice.hidden = true; }, 7000);
+    } finally {
+      moving = false;
+      $("workspace").classList.remove("moving");
+    }
+  }
 
   function paintToolbar() {
     for (const b of $("filters").children) {
@@ -164,12 +235,15 @@
     if (layout === "table" && page.length) list.append(h("div", "columns", ...tr.columns.map(t => h("span", "", t))));
     for (const g of page) list.append(project(g));
     if (!page.length) {
-      const blank = h("div", "empty", counts.all ? tr.noResults : tr.none);
-      if (counts.all) {
+      const filtered = counts.all || !completed.checked || search.value.trim() || filter !== "all";
+      const blank = h("div", "empty", filtered ? tr.noResults : archived ? tr.archiveEmpty : tr.none);
+      if (filtered) {
         const reset = h("button", "", tr.reset);
         reset.addEventListener("click", function () {
           filter = "all";
           search.value = "";
+          completed.checked = true;
+          saveCompleted();
           load();
           search.focus();
         });
@@ -189,6 +263,7 @@
   function guest() {
     forget();
     $("workspace").hidden = true;
+    $("notice").replaceChildren();
     $("profile").hidden = true;
     $("guest").hidden = false;
     list.replaceChildren();
@@ -202,9 +277,11 @@
     controller = new AbortController();
     const signal = controller.signal;
     // A failed search leaves the previous results visible. Only continue their own query.
-    const query = JSON.stringify([filter, search.value.trim()]);
+    const query = JSON.stringify([filter, search.value.trim(), completed.checked]);
     append = append && query === renderedQuery;
     const params = new URLSearchParams({ preview: "1", scope: filter, limit: "24", offset: append ? String(offset) : "0" });
+    if (archived) params.set("archived", "1");
+    if (!completed.checked) params.set("show_completed", "0");
     if (search.value.trim()) params.set("q", search.value.trim());
     const path = "/api/v1/graphs?" + params;
     $("clear").hidden = !search.value;
@@ -255,6 +332,10 @@
       }
     }
   }
+  function saveCompleted() {
+    try { localStorage.setItem(completedKey, completed.checked ? "1" : "0"); } catch (e) { /* storage disabled */ }
+  }
+  completed.addEventListener("change", function () { saveCompleted(); load(); });
   $("more").addEventListener("click", () => load(true));
   for (const b of $("filters").children) {
     b.addEventListener("click", function () {
@@ -298,13 +379,22 @@
     if (!response.ok) throw Error("HTTP " + response.status);
     const me = await response.json();
     account = me.id;
+    admin = me.role === "admin";
+    completedKey = "fm-catalog-completed:" + account;
+    try { completed.checked = localStorage.getItem(completedKey) !== "0"; } catch (e) { /* storage disabled */ }
     layoutKey = "fm-catalog-layout:" + account;
     try { if (localStorage.getItem(layoutKey) === "table") layout = "table"; } catch (e) { /* storage disabled */ }
     $("guest").hidden = true;
     window.setupProfile(me, function (lang) {
       tr = labels[lang];
-      $("pageTitle").textContent = tr.title;
-      document.title = tr.title + " · Flagman";
+      $("pageTitle").textContent = archived ? tr.archive : tr.title;
+      document.title = $("pageTitle").textContent + " · Flagman";
+      $("completedLabel").textContent = tr.showDone;
+      const link = $("archiveLink");
+      link.href = archived ? "/" : "/?archived=1";
+      link.title = archived ? tr.title : tr.archive;
+      link.setAttribute("aria-label", link.title);
+      link.replaceChildren(icon(archived ? "back" : "archive"), h("span", "", link.title));
       $("brand").title = tr.all;
       $("clear").title = tr.clear;
       $("clear").setAttribute("aria-label", tr.clear);
