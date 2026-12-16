@@ -337,6 +337,10 @@ func TestAllowlistProxy(t *testing.T) {
 	// the sign-in page says so; graph pages send them there
 	rec := h.do("GET", "/signin", "", mallory...)
 	refused(t, rec, rec.Body.String(), rec.Code, nil)
+	const hint = "Open it by the hub's usual address"
+	if strings.Contains(rec.Body.String(), hint) || !strings.Contains(h.do("GET", "/signin", "").Body.String(), hint) {
+		t.Fatal("the hint to come through the proxy is for people who did not, not for a refused one")
+	}
 	if rec := h.do("GET", "/device", "", mallory...); rec.Code != http.StatusSeeOther {
 		t.Fatalf("/device: %d", rec.Code)
 	}

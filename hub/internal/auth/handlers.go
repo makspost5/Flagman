@@ -24,9 +24,13 @@ type pageData struct {
 
 func (d pageData) None() bool { return !d.OIDC && !d.Proxy && !d.Emergency }
 
+// Refused: the page turns away someone the allowlist keeps out. They did come through the
+// proxy, so the page does not send them there again.
+func (d pageData) Refused() bool { return d.Error == notAllowed }
+
 // ErrorRu is the Russian text of Error for the page's script, when there is one.
 func (d pageData) ErrorRu() string {
-	if d.Error == notAllowed {
+	if d.Refused() {
 		return notAllowedRu
 	}
 	return ""
@@ -66,7 +70,7 @@ var page = template.Must(template.New("signin").Parse(`<!DOCTYPE html>
   {{- if .OIDC}}
   <p><a class="button" href="/auth/oidc?next={{.Next}}" data-ru="Войти через SSO">Sign in with SSO</a></p>
   {{- end}}
-  {{- if .Proxy}}
+  {{- if and .Proxy (not .Refused)}}
   <p class="hint" data-ru="Для входа откройте хаб по обычному адресу вашей компании.">This hub signs people in through the company's sign-in proxy. Open it by the hub's usual address.</p>
   {{- end}}
   {{- if .Emergency}}
