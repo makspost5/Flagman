@@ -17,6 +17,7 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -38,6 +39,8 @@ type Config struct {
 	ReverseProxies    []netip.Prefix // other proxies in front of the hub: X-Forwarded-For only
 	Admins            []string       // IdP user names or e-mails that get the admin role
 	AdminGroups       []string       // groups whose members get the admin role
+	AllowedEmails     []string       // verified e-mails that may sign in; with AllowedDomains empty, anyone
+	AllowedDomains    []string       // e-mail domains whose verified addresses may sign in
 	EmergencyPassword string         // empty = no emergency admin
 	SessionTTL        time.Duration
 	Log               *slog.Logger
@@ -63,6 +66,9 @@ type Identity struct {
 	Kind Kind
 	User User   // zero for Anonymous
 	Via  string // "session", "proxy" or "token"
+	// Refused: an anonymous request from someone the trusted proxy signed in but the
+	// allowlist keeps out. The sign-in page tells them so.
+	Refused bool
 }
 
 // SignedIn reports whether the request comes from a known person.
@@ -83,6 +89,7 @@ func FromContext(ctx context.Context) Identity {
 // Service signs people in and identifies requests.
 type Service struct {
 	cfg         Config
+	access      access // roles and the allowlist (access_rules.go)
 	log         *slog.Logger
 	auditLog    *store.Audit
 	now         func() time.Time
@@ -100,13 +107,16 @@ type Service struct {
 
 	codeRequests *limiter // device codes asked for, by address
 	codeEntries  *limiter // codes entered on /device, by person and by address
+	refusals     *limiter // sign_in_refused records stored in the audit table
 
 	failMu   sync.Mutex
 	failures map[string][]time.Time // failed emergency passwords by client address
 	allFails []time.Time            // and all of them
 
-	proxyMu    sync.Mutex
-	proxyCache map[string]proxyEntry
+	proxyMu      sync.Mutex
+	proxyCache   map[string]proxyEntry
+	proxyRefused map[string]time.Time // people the allowlist keeps out, until when; apart, so
+	// that many of them cannot push the people let in out of proxyCache
 }
 
 // pendingSignIn is an OIDC sign-in in progress, kept sealed in the browser's cookie.
@@ -131,19 +141,31 @@ const (
 	failureWindow   = 15 * time.Minute
 	proxyCacheTTL   = time.Minute
 	maxProxyEntries = 1000
+
+	// At most this many refusals an hour go to the audit table; more go to stdout only.
+	// Anyone with an account at a public identity provider can cause them.
+	maxStoredRefusals = 100
 )
 
 // New prepares the sign-in. It ends every session of the emergency admin left from before
 // the start: when the emergency admin is switched off or its password changed, nobody stays
-// signed in with the old one.
+// signed in with the old one. It sets everyone's role again for the admins of this start, and
+// when the allowlist is on, it ends every sign-in, web and fm, of the people the list keeps
+// out: the settings change only with a restart.
+//
+// It refuses to start with a public identity provider and no allowlist: anyone on the
+// internet could sign in.
 func New(ctx context.Context, db *sql.DB, cfg Config) (*Service, error) {
 	s := &Service{
-		cfg:        cfg,
-		log:        cfg.Log,
-		now:        cfg.Now,
-		sealer:     newSealer(),
-		failures:   map[string][]time.Time{},
-		proxyCache: map[string]proxyEntry{},
+		cfg: cfg,
+		access: access{Admins: cfg.Admins, AdminGroups: cfg.AdminGroups,
+			AllowedEmails: lower(cfg.AllowedEmails, ""), AllowedDomains: lower(cfg.AllowedDomains, ".")},
+		log:          cfg.Log,
+		now:          cfg.Now,
+		sealer:       newSealer(),
+		failures:     map[string][]time.Time{},
+		proxyCache:   map[string]proxyEntry{},
+		proxyRefused: map[string]time.Time{},
 	}
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
@@ -160,6 +182,11 @@ func New(ctx context.Context, db *sql.DB, cfg Config) (*Service, error) {
 	s.Bearer = s.tokens.accessUser
 	s.codeRequests = newLimiter(maxCodeRequests, codeRequestSpan)
 	s.codeEntries = newLimiter(maxCodeEntries, codeEntrySpan)
+	s.refusals = newLimiter(maxStoredRefusals, time.Hour)
+	if cfg.OIDC != nil && publicIssuer(cfg.OIDC.Issuer) && !s.access.listOn() {
+		return nil, fmt.Errorf("FLAGMAN_HUB_OIDC_ISSUER is %s, where anyone can make an account; set "+
+			"FLAGMAN_HUB_ALLOWED_EMAILS or FLAGMAN_HUB_ALLOWED_DOMAINS to the people who may sign in", cfg.OIDC.Issuer)
+	}
 	if cfg.BaseURL != "" {
 		u, err := url.Parse(cfg.BaseURL)
 		if err != nil || u.Host == "" {
@@ -189,7 +216,45 @@ func New(ctx context.Context, db *sql.DB, cfg Config) (*Service, error) {
 	if n > 0 {
 		s.audit("emergency_sessions_ended", "sessions", n)
 	}
+	res, err := s.users.startCheck(ctx, s.access)
+	if err != nil {
+		return nil, err
+	}
+	if s.access.listOn() {
+		s.log.Info("allowlist on", "emails", len(s.access.AllowedEmails), "domains", len(s.access.AllowedDomains),
+			"sign_ins_ended", res.Ended)
+	}
+	s.warnNameOnly(res.NameOnlyAdmins)
+	if res.Admins == 0 && (len(cfg.Admins) > 0 || len(cfg.AdminGroups) > 0) {
+		s.log.Warn("nobody known to the hub has the admin role by FLAGMAN_HUB_ADMINS or FLAGMAN_HUB_ADMIN_GROUPS; " +
+			"an admin gets it at their next sign-in if they match, otherwise check these settings")
+	}
 	return s, nil
+}
+
+// lower lowers the entries (ASCII only, as the settings are) and drops a trailing cut.
+func lower(list []string, cut string) []string {
+	var out []string
+	for _, v := range list {
+		v = asciiLower(strings.TrimSpace(v))
+		if cut != "" {
+			v = strings.TrimSuffix(v, cut)
+		}
+		if v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// warnNameOnly warns about FLAGMAN_HUB_ADMINS entries with an @ that match a user name but no
+// verified e-mail (access.nameOnlyAdmins): they make nobody admin. It names the entry only.
+func (s *Service) warnNameOnly(entries []string) {
+	for _, entry := range entries {
+		s.log.Warn("a FLAGMAN_HUB_ADMINS entry with an @ matches only verified e-mails, and this one matches "+
+			"a user name, not a verified e-mail; give admin by FLAGMAN_HUB_ADMIN_GROUPS, or have the identity "+
+			"provider send a verified email claim", "entry", entry)
+	}
 }
 
 // origin is what a browser puts in the Origin header for pages of u: no default port.
@@ -216,14 +281,39 @@ func (s *Service) cookieName(base string) string {
 }
 
 // audit records an action in the audit log (store.Audit). Failed sign-ins go to stdout only:
-// anyone can cause them, and the table must not grow with them.
+// anyone can cause them, and the table must not grow with them. Refusals by the allowlist need
+// an account at the identity provider: the table keeps up to maxStoredRefusals of them an hour.
 func (s *Service) audit(event string, args ...any) {
 	r := store.AuditRecord{Event: event, Attrs: args}
-	if event == "sign_in_failed" {
+	if event == "sign_in_failed" || (event == "sign_in_refused" && !s.refusals.allow("", s.now())) {
 		s.auditLog.Emit(r)
 		return
 	}
 	s.auditLog.Write(context.Background(), r)
+}
+
+// refuse turns away a person the allowlist keeps out: it ends the sign-ins the hub may still
+// hold for them and records the refusal with the e-mail and the client address. It adds no
+// person to the hub.
+func (s *Service) refuse(r *http.Request, method, issuer, subject, email string, verified bool) error {
+	user, e, err := s.users.refuse(r.Context(), issuer, subject)
+	if err != nil {
+		return err
+	}
+	// An e-mail the IdP did not verify may be anyone's: only its domain goes into the log.
+	shown := clip(email, 320)
+	if !verified {
+		shown = ""
+		if at := strings.LastIndexByte(email, '@'); at >= 0 {
+			shown = clip(email[at:], 256)
+		}
+	}
+	args := []any{"method", method, "email", shown, "email_verified", verified, "remote", s.clientAddr(r)}
+	if user.ID != "" {
+		args = append(args, "user", user.ID, "login", user.Login, "sessions", e.Sessions, "tokens", e.Tokens)
+	}
+	s.audit("sign_in_refused", args...)
+	return nil
 }
 
 // Middleware puts the request's identity into its context and refuses web requests that
@@ -303,9 +393,12 @@ func (s *Service) identify(r *http.Request) (Identity, error) {
 		}
 	}
 	if s.fromProxy(r) {
-		user, ok, err := s.proxyUser(r)
+		user, ok, refused, err := s.proxyUser(r)
 		if err != nil || ok {
 			return Identity{Kind: Web, User: user, Via: "proxy"}, err
+		}
+		if refused {
+			return Identity{Refused: true}, nil
 		}
 	}
 	return Identity{}, nil
@@ -347,11 +440,12 @@ func inPrefixes(list []netip.Prefix, addr netip.Addr) bool {
 }
 
 // proxyUser turns the proxy's headers into a person. The result is cached for a minute, so
-// the hub does not write the database on every request.
-func (s *Service) proxyUser(r *http.Request) (User, bool, error) {
+// the hub does not write the database on every request; the role and the allowlist are
+// decided again when it runs out. refused: the allowlist keeps the person out.
+func (s *Service) proxyUser(r *http.Request) (user User, ok, refused bool, err error) {
 	subject := strings.TrimSpace(r.Header.Get(headerUser))
 	if subject == "" || len(subject) > 255 {
-		return User{}, false, nil
+		return User{}, false, false, nil
 	}
 	username := strings.TrimSpace(r.Header.Get(headerUsername))
 	email := strings.TrimSpace(r.Header.Get(headerEmail))
@@ -368,7 +462,11 @@ func (s *Service) proxyUser(r *http.Request) (User, bool, error) {
 	s.proxyMu.Lock()
 	if e, ok := s.proxyCache[key]; ok && now.Before(e.expires) {
 		s.proxyMu.Unlock()
-		return e.user, true, nil
+		return e.user, true, false, nil
+	}
+	if until, ok := s.proxyRefused[key]; ok && now.Before(until) {
+		s.proxyMu.Unlock()
+		return User{}, false, true, nil
 	}
 	s.proxyMu.Unlock()
 
@@ -379,16 +477,39 @@ func (s *Service) proxyUser(r *http.Request) (User, bool, error) {
 	if login == "" && email == "" {
 		login = subject
 	}
-	user, err := s.users.upsert(r.Context(), identity{
+	// oauth2-proxy passes only e-mails the IdP verified (unless told otherwise with
+	// --insecure-oidc-allow-unverified-email), so the hub takes X-Forwarded-Email as verified,
+	// for the admins and for the allowlist alike.
+	f := facts{Email: email, Groups: groups}
+	// The user headers are names: they match FLAGMAN_HUB_ADMINS entries without an @ only.
+	for _, n := range []string{subject, username} {
+		if n != "" {
+			f.Names = append(f.Names, n)
+		}
+	}
+	s.warnNameOnly(s.access.nameOnlyAdmins([]facts{f})) // once a minute at most: the result is cached
+	if !s.access.allowed(issuerProxy, f) {
+		if err := s.refuse(r, "proxy", issuerProxy, subject, email, email != ""); err != nil {
+			return User{}, false, false, err
+		}
+		s.proxyMu.Lock()
+		if len(s.proxyRefused) >= maxProxyEntries {
+			s.proxyRefused = map[string]time.Time{}
+		}
+		s.proxyRefused[key] = now.Add(proxyCacheTTL)
+		s.proxyMu.Unlock()
+		return User{}, false, true, nil
+	}
+	user, err = s.users.upsert(r.Context(), identity{
 		Issuer:  issuerProxy,
 		Subject: subject,
 		Login:   makeLogin(login, email),
 		Name:    cleanName(username),
-		// oauth2-proxy passes only e-mails the IdP verified (unless told otherwise).
-		Role: s.role([]string{subject, username, email}, groups),
+		Role:    s.access.role(f),
+		Facts:   &f,
 	})
 	if err != nil {
-		return User{}, false, err
+		return User{}, false, false, err
 	}
 	s.proxyMu.Lock()
 	if len(s.proxyCache) >= maxProxyEntries {
@@ -396,28 +517,7 @@ func (s *Service) proxyUser(r *http.Request) (User, bool, error) {
 	}
 	s.proxyCache[key] = proxyEntry{user: user, expires: now.Add(proxyCacheTTL)}
 	s.proxyMu.Unlock()
-	return user, true, nil
-}
-
-// role gives admin to the names in FLAGMAN_HUB_ADMINS (compared without case) and to the
-// members of FLAGMAN_HUB_ADMIN_GROUPS. Group paths from Keycloak ("/admins") match the
-// group name with or without the leading slash.
-func (s *Service) role(names []string, groups []string) Role {
-	for _, a := range s.cfg.Admins {
-		for _, n := range names {
-			if n != "" && strings.EqualFold(a, n) {
-				return Admin
-			}
-		}
-	}
-	for _, a := range s.cfg.AdminGroups {
-		for _, g := range groups {
-			if strings.TrimPrefix(a, "/") == strings.TrimPrefix(g, "/") {
-				return Admin
-			}
-		}
-	}
-	return Member
+	return user, true, false, nil
 }
 
 // checkEmergency compares the password in constant time and counts failures. An address

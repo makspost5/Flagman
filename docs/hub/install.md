@@ -22,7 +22,8 @@ Both run with a read-only root filesystem, no Linux capabilities and as non-root
   its key, from your company's CA or any other.
 - A client for the hub in your IdP: OpenID Connect, Authorization Code flow. Keycloak, ADFS,
   Entra ID, GitLab and Authentik all work. SAML and LDAP go through a broker such as
-  Keycloak or Dex.
+  Keycloak or Dex. A team without a company IdP can use Google:
+  [Sign in with Google](#sign-in-with-google).
 - Network: people reach the server on 443 (and 80, which only redirects). The hub needs one
   way out: to the IdP. See [Network](#network).
 
@@ -232,6 +233,39 @@ docker compose pull hub && docker compose up -d --wait
 The hub applies its schema migrations at start; the start line of the log says how many.
 There is no way back to an older hub on a migrated database: to go back, run the older
 image on the backup made before the upgrade.
+
+## Sign in with Google
+
+A team without a company IdP can sign in with Google accounts, personal Gmail or Google
+Workspace. Anyone can make a Google account, so the hub then needs the list of the people who
+may sign in; without it the hub does not start.
+
+In the Google Cloud Console, under "APIs & Services", "Credentials", create an OAuth client
+ID of type "Web application" with the authorized redirect URI
+`https://flagman.example.com/auth/callback` (your `FLAGMAN_HUB_BASE_URL` and
+`/auth/callback`). Google needs an `https` base URL here. The consent screen needs only the
+scopes `openid`, `email` and `profile`. Put the client secret into
+`secrets/oidc-client-secret` as in [step 4](#4-settings-and-the-secret), and set in `hub.env`:
+
+```
+FLAGMAN_HUB_OIDC_ISSUER=https://accounts.google.com
+FLAGMAN_HUB_OIDC_CLIENT_ID=1234567890-abc.apps.googleusercontent.com
+FLAGMAN_HUB_OIDC_SCOPES=openid email profile
+FLAGMAN_HUB_ALLOWED_EMAILS=alice@example.com,bob@example.com   # your team's addresses
+FLAGMAN_HUB_ADMINS=alice@example.com
+```
+
+With Google Workspace, `FLAGMAN_HUB_ALLOWED_DOMAINS=example.com` lets in every account of
+that Workspace domain instead: the hub compares it with the `hd` claim, so a personal Google
+account made with an `@example.com` address does not get in. A team on personal Gmail
+accounts uses `FLAGMAN_HUB_ALLOWED_EMAILS`. Google sends no groups claim, so give admin by e-mail in
+`FLAGMAN_HUB_ADMINS`; leave `FLAGMAN_HUB_ADMIN_GROUPS` empty. Google marks the e-mails of its
+accounts verified, which the hub requires. A person not on the list sees a page that says
+they are not allowed. The `hd` check works only when the hub signs in with Google itself, as
+here; behind `oauth2-proxy` a domain entry matches the domain of the e-mail, so restrict the
+domain in `oauth2-proxy` or use `FLAGMAN_HUB_ALLOWED_EMAILS`.
+To add or remove someone, change the list and restart the hub; a
+removed person's sessions and `fm` sign-ins end at that start.
 
 ## Sign-in through oauth2-proxy instead
 

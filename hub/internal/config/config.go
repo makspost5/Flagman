@@ -43,6 +43,8 @@ const (
 	KeyReverseProxies   = Prefix + "REVERSE_PROXIES"
 	KeyAdmins           = Prefix + "ADMINS"
 	KeyAdminGroups      = Prefix + "ADMIN_GROUPS"
+	KeyAllowedEmails    = Prefix + "ALLOWED_EMAILS"
+	KeyAllowedDomains   = Prefix + "ALLOWED_DOMAINS"
 	KeyEmergencyPass    = Prefix + "EMERGENCY_PASSWORD"
 )
 
@@ -68,6 +70,8 @@ var known = map[string]string{
 	KeyReverseProxies:   "",
 	KeyAdmins:           "",
 	KeyAdminGroups:      "",
+	KeyAllowedEmails:    "",
+	KeyAllowedDomains:   "",
 	KeyEmergencyPass:    "",
 }
 
@@ -86,6 +90,8 @@ type Config struct {
 	ReverseProxies    []netip.Prefix // reverse proxies trusted only for X-Forwarded-For (the client address)
 	Admins            []string       // IdP user names or e-mails that get the admin role
 	AdminGroups       []string       // IdP groups whose members get the admin role
+	AllowedEmails     []string       // verified e-mails that may sign in, lower case; see Allowlist
+	AllowedDomains    []string       // e-mail domains whose verified addresses may sign in, lower case
 	EmergencyPassword string         // password of the local emergency admin; empty = off
 }
 
@@ -101,6 +107,12 @@ type OIDC struct {
 // WebSignIn reports whether people can sign in to the web pages in any way.
 func (c Config) WebSignIn() bool {
 	return c.OIDC.Issuer != "" || len(c.TrustedProxies) > 0 || c.EmergencyPassword != ""
+}
+
+// Allowlist reports whether the list of people who may sign in is on: then only they and the
+// admins of FLAGMAN_HUB_ADMINS and FLAGMAN_HUB_ADMIN_GROUPS get in.
+func (c Config) Allowlist() bool {
+	return len(c.AllowedEmails) > 0 || len(c.AllowedDomains) > 0
 }
 
 // Load resolves the configuration. getenv is os.Getenv in production; environ lists the
@@ -222,6 +234,9 @@ func signIn(c *Config, v map[string]string) error {
 	}
 	c.Admins = list(v[KeyAdmins])
 	c.AdminGroups = list(v[KeyAdminGroups])
+	if err := allowlist(c, v); err != nil {
+		return err
+	}
 
 	c.EmergencyPassword = v[KeyEmergencyPass]
 	if c.EmergencyPassword != "" && len([]rune(c.EmergencyPassword)) < MinEmergencyPassword {
@@ -233,6 +248,56 @@ func signIn(c *Config, v map[string]string) error {
 			"the sign-in redirect from it", KeyBaseURL)
 	}
 	return nil
+}
+
+// allowlist reads FLAGMAN_HUB_ALLOWED_EMAILS and FLAGMAN_HUB_ALLOWED_DOMAINS: entries are
+// separated by commas or new lines (one per line suits a _FILE) and compared without case
+// (ASCII only: an entry with other letters is an error, so that no Unicode case rule makes two
+// addresses equal). A domain is the part after the @, matched exactly: example.com does not
+// let in dev.example.com. An entry in the wrong list is an error rather than a silent mismatch.
+func allowlist(c *Config, v map[string]string) error {
+	for _, e := range list(strings.ReplaceAll(v[KeyAllowedEmails], "\n", ",")) {
+		local, domain, ok := strings.Cut(e, "@")
+		if !ok || local == "" || domain == "" || strings.Contains(domain, "@") || !plainASCII(e) ||
+			strings.HasSuffix(domain, ".") || strings.HasPrefix(domain, ".") {
+			return fmt.Errorf("%s: %q is not an e-mail address in ASCII; put domains into %s",
+				KeyAllowedEmails, e, KeyAllowedDomains)
+		}
+		c.AllowedEmails = append(c.AllowedEmails, asciiLower(e))
+	}
+	for _, d := range list(strings.ReplaceAll(v[KeyAllowedDomains], "\n", ",")) {
+		if strings.Contains(d, "@") {
+			return fmt.Errorf("%s: %q has an @; give the domain alone, such as example.com, "+
+				"and put e-mail addresses into %s", KeyAllowedDomains, d, KeyAllowedEmails)
+		}
+		d = strings.TrimSuffix(d, ".") // the root of DNS: example.com. is example.com
+		if d == "" || !plainASCII(d) || strings.ContainsRune(d, '/') || strings.HasPrefix(d, ".") ||
+			strings.HasSuffix(d, ".") {
+			return fmt.Errorf("%s: %q is not a domain in ASCII, such as example.com", KeyAllowedDomains, d)
+		}
+		c.AllowedDomains = append(c.AllowedDomains, asciiLower(d))
+	}
+	return nil
+}
+
+// plainASCII: printable ASCII without spaces or commas.
+func plainASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] <= ' ' || s[i] >= 0x7f || s[i] == ',' {
+			return false
+		}
+	}
+	return true
+}
+
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
 }
 
 // checkIssuer wants https, except on the loopback address, where a test identity provider runs.

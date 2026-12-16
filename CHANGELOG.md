@@ -12,6 +12,18 @@ All notable changes to Flagman are listed here. The format follows
 - The hub catalog has a searchable Archive and a Show completed checkbox (#109). Owners and
   web admins can archive and restore graphs. The hub compresses archived snapshots
   when this saves space and keeps their history and links intact.
+- Who may sign in to the hub (#106): `FLAGMAN_HUB_ALLOWED_EMAILS` and
+  `FLAGMAN_HUB_ALLOWED_DOMAINS` let in only these people, the admins by e-mail and the members
+  of the admin groups, by an e-mail the IdP marks verified, never by user name (with Google, a
+  domain matches the Workspace domain, `hd`). An entry of `FLAGMAN_HUB_ADMINS` with an `@`
+  matches only the verified e-mail, and every start sets the roles again. Someone not on the list gets a `403` page,
+  no session and no `fm` sign-in, and the refusal is logged and in the audit
+  (`sign_in_refused`). The check runs at every sign-in, and within a minute behind the trusted
+  proxy; at start the hub ends the sessions and `fm` tokens of everyone the list keeps out
+  (`access_removed`). With Google, GitLab.com or Microsoft personal accounts as the issuer and
+  no list, the hub does not start. The install guide shows sign-in with Google, and the README
+  lists what stays open without sign-in. Migration 0009 stores with each person what their last
+  sign-in said (verified e-mail, user name, groups, Google's `hd`).
 - Status and stage of an item from the hub's web page (#102): a new journal entry kind,
   `move`, written from the card of an item (`status`, `stage`, `base_rev`; feature
   `item_moves` in `/api/v1/info`); a move based on an older snapshot is taken while its item
@@ -154,6 +166,13 @@ All notable changes to Flagman are listed here. The format follows
 
 ### Changed
 
+- Hub admins named by e-mail (#106): an entry of `FLAGMAN_HUB_ADMINS` with an `@` matches only an
+  e-mail the IdP marks verified, no longer a user name, and every start of the hub sets the
+  roles again. Admins named by a user name that contains `@` (the UPNs of Entra ID and ADFS,
+  which often come without `email_verified`) lose the role: before upgrading, move them to
+  `FLAGMAN_HUB_ADMIN_GROUPS` or have the IdP send a verified `email` claim. The log warns
+  about such an entry when that person signs in and at later starts, and at start when nobody is
+  admin.
 - Hub code layout (#85), with no change to what the hub does:
   - `hub/ARCHITECTURE.md` describes the packages and which may import which; a test checks the rules.
   - Each feature keeps its handlers, its rules and its SQL in separate files.

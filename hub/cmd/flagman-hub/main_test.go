@@ -251,6 +251,25 @@ func TestRunCommands(t *testing.T) {
 	}
 }
 
+// With a public identity provider and no allowlist the hub does not start: anyone on the
+// internet could sign in.
+func TestServeRefusesPublicIssuerWithoutList(t *testing.T) {
+	dir := t.TempDir()
+	for _, issuer := range []string{"https://accounts.google.com", "https://gitlab.com",
+		"https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0"} {
+		env := map[string]string{
+			config.KeyAddr: "127.0.0.1:0", config.KeyDataDir: dir, config.KeyBaseURL: "https://hub.example",
+			config.KeyOIDCIssuer: issuer, config.KeyOIDCClientID: "flagman-hub",
+		}
+		var out, errb bytes.Buffer
+		code := run(context.Background(), []string{"serve"}, func(k string) string { return env[k] }, nil, &out, &errb)
+		if code != 1 || !strings.Contains(out.String(), config.KeyAllowedEmails) ||
+			!strings.Contains(out.String(), config.KeyAllowedDomains) || strings.Contains(out.String(), "hub started") {
+			t.Fatalf("%s: exit %d\n%s%s", issuer, code, out.String(), errb.String())
+		}
+	}
+}
+
 func writeSelfSigned(t *testing.T, dir string) (certFile, keyFile string) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)

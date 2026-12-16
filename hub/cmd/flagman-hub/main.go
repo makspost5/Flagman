@@ -160,6 +160,8 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, onListen fu
 		ReverseProxies:    cfg.ReverseProxies,
 		Admins:            cfg.Admins,
 		AdminGroups:       cfg.AdminGroups,
+		AllowedEmails:     cfg.AllowedEmails,
+		AllowedDomains:    cfg.AllowedDomains,
 		EmergencyPassword: cfg.EmergencyPassword,
 		Log:               log,
 	}
@@ -257,6 +259,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, onListen fu
 		"schema", st.Schema,
 		"migrations_applied", st.Applied,
 		"sign_in", signInMethods(cfg),
+		"allowlist", cfg.Allowlist(),
 	)
 	if onListen != nil {
 		onListen(ln.Addr().String())
