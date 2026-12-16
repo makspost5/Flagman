@@ -35,6 +35,7 @@ func (s *Service) changes(ctx context.Context, id, base string, st *sent, now ti
 			return nil, false, err
 		}
 		events = append(events, frame("graph", 0, data))
+		st.archived = g.meta.Archived
 		st.owner, st.synced, st.graphAt = g.meta.Owner.ID, "", now
 		if g.meta.OwnerSyncedAt != nil {
 			st.synced = *g.meta.OwnerSyncedAt

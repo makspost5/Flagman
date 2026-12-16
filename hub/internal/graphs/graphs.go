@@ -97,6 +97,7 @@ func (s *Service) Stop() { s.streams.stop() }
 var (
 	ErrNotFound      = errors.New("no such graph")
 	ErrNotOwner      = errors.New("only the owner writes the snapshot")
+	ErrNoArchive     = errors.New("only the owner, or an admin on the web, may archive or restore the graph")
 	ErrNoDelete      = errors.New("only the owner, or an admin on the web, may delete the graph")
 	ErrKeyReused     = errors.New("this Idempotency-Key came with another request")
 	ErrNoEntry       = errors.New("no such entry")
@@ -124,6 +125,7 @@ type userObject struct {
 }
 
 type metadata struct {
+	Archived      bool       `json:"archived,omitempty"`
 	ID            string     `json:"id"`
 	URL           string     `json:"url"`
 	Owner         userObject `json:"owner"`
@@ -163,9 +165,9 @@ type itemCount struct {
 }
 
 type listOptions struct {
-	preview       bool
-	offset, limit int
-	scope, query  string
+	preview, archived, hideDone bool
+	offset, limit               int
+	scope, query                string
 }
 
 type filterCounts struct {

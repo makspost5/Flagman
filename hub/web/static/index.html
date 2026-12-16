@@ -25,7 +25,7 @@
   </div>
   <div id="workspace" hidden>
     <div class="titleRow">
-      <h1 id="pageTitle"></h1>
+      <div class="sectionTitle"><h1 id="pageTitle"></h1><a id="archiveLink" href="/?archived=1"></a></div>
       <div class="lookup">
         <span id="glass"></span>
         <input id="search" type="search" maxlength="128" autocomplete="off">
@@ -38,6 +38,7 @@
         <button class="filter" value="mine"></button>
         <button class="filter" value="waiting"></button>
       </div>
+      <label class="showDone"><input type="checkbox" id="showCompleted" checked><span id="completedLabel"></span></label>
       <div id="layouts">
         <button value="maps"></button>
         <button value="table"></button>
@@ -45,6 +46,7 @@
     </div>
     <div id="listing"></div>
     <button id="more" hidden></button>
+    <div id="notice" role="status" hidden></div>
   </div>
   <p class="error" id="err" role="alert" hidden></p>
 </main>
