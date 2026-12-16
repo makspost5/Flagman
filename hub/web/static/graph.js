@@ -1106,6 +1106,11 @@
   const sending = new Map(), failures = new Map();
   const notices = h("div", { class: "notices", "aria-live": "polite" });
   mainBox.append(notices);
+  function sayFailed(id, error) {
+    const notice = h("div", { class: "toast bad", role: "alert" }, id + " · " + error,
+      action("cancel", tr.close, () => notice.remove(), icon("cross")));
+    notices.append(notice);
+  }
   function requestMove(it, status, rev, note, draftId) {
     if (sending.has(it.id) || (it.move && it.move.pending)) return;
     const body = { kind: "move", item: it.id, base_rev: rev, status, stage: stageAfter(it, status) };
@@ -1152,12 +1157,9 @@
       sending.delete(it.id);
       toast.remove();
       if (error) {
-        if (!once) failures.set(it.id, { text: JSON.stringify(body), key, error });
-        if (once || view.sel !== it.id) {
-          const notice = h("div", { class: "toast bad", role: "alert" }, it.id + " · " + error,
-            action("cancel", tr.close, () => notice.remove(), icon("cross")));
-          notices.append(notice);
-        }
+        const said = once || view.sel !== it.id;
+        if (!once) failures.set(it.id, { text: JSON.stringify(body), key, error, said });
+        if (said) sayFailed(it.id, error);
       }
       queueRefresh();
     }
@@ -1196,6 +1198,12 @@
   }
   // An item linked to a subgraph has no menu: its status and stage come from the subgraph.
   function linkedStatus(it) {
+    // A move that failed before the item got linked cannot be retried: say why once and drop it.
+    const failed = failures.get(it.id);
+    if (failed) {
+      failures.delete(it.id);
+      if (!failed.said) sayFailed(it.id, failed.error);
+    }
     return [h("div", { class: "inlineControls" },
       h("span", { class: "linkedStatus state-" + it.status }, stateIcon(it.status), h("span", null, tr.status[it.status] || it.status)),
       it.recorded === it.status ? stageMeter(it) : null), // the recorded stage is stale while the statuses differ
