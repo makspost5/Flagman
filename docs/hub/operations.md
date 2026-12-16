@@ -184,7 +184,8 @@ made before the upgrade.
 
 Update the hub before the team updates the plugin. A plugin newer than the hub keeps working,
 but a graph with an item linked to a hub graph (a subgraph) stops syncing: `fm show` says the
-hub is older than the plugin. It syncs again by itself once the hub is updated.
+hub is older than the plugin. It syncs again by itself once the hub is updated; a graph whose first publish the old hub
+refused needs `fm hub publish` again after the update.
 
 ## Taking access away
 

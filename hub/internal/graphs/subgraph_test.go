@@ -550,3 +550,69 @@ func TestSubgraphsBudget(t *testing.T) {
 		t.Fatalf("loaded %d graphs, over %d", w.loaded, maxSubLoads)
 	}
 }
+
+func TestSubgraphsOneChildLinkedByManyItemsLoadsOnce(t *testing.T) {
+	h := newHub(t)
+	ivan := h.person("ivan")
+	child := h.publish(ivan, subSnap("Child", subItemJSON("C1", "done", 1, "")))
+	top := h.publish(ivan, subSnap("Top", wideItems(1000, "todo", -1, child.ID)...))
+	got := h.subgraphsWithin(top.ID, bearer(ivan), 5*time.Second).Subgraphs
+	if len(got) != 1000 {
+		t.Fatalf("%d entries", len(got))
+	}
+	for _, s := range got {
+		if !s.Available || s.Cycle || s.Status != "done" || *s.Title != "Child" {
+			t.Fatalf("%s: %+v", s.Item, s)
+		}
+	}
+	w := newSubWalk(top.ID)
+	if _, err := h.svc.childSummary(context.Background(), h.st.DB, w, child.ID, 1); err != nil || w.loaded != 1 {
+		t.Fatalf("loaded %d, %v", w.loaded, err)
+	}
+}
+
+func TestSubgraphsFirstLevelHitsTheBudget(t *testing.T) {
+	old := maxSubLoads
+	maxSubLoads = 3
+	defer func() { maxSubLoads = old }()
+	h := newHub(t)
+	ivan := h.person("ivan")
+	items := []string{}
+	for i := 0; i < 10; i++ {
+		c := h.publish(ivan, subSnap(fmt.Sprintf("C%d", i), subItemJSON("C", "done", 1, "")))
+		items = append(items, subItemJSON(fmt.Sprintf("X%d", i), "todo", -1, c.ID))
+	}
+	top := h.publish(ivan, subSnap("Top", items...))
+	got := h.subgraphs(top.ID, bearer(ivan)).Subgraphs
+	if len(got) != 10 {
+		t.Fatalf("%d entries", len(got))
+	}
+	for i, s := range got {
+		if s.Available != (i < 3) {
+			t.Fatalf("entry %d: %+v", i, s)
+		}
+	}
+}
+
+func TestWakeParentsIsCapped(t *testing.T) {
+	h := newHub(t)
+	ivan := h.person("ivan")
+	// A chain of 10 graphs above the first: only the nearest maxSubDepth are woken.
+	chain := []metadata{h.publish(ivan, subSnap("G0", subItemJSON("X", "todo", -1, "")))}
+	for i := 1; i <= 10; i++ {
+		chain = append(chain, h.publish(ivan, subSnap(fmt.Sprintf("G%d", i), subItemJSON("X", "todo", -1, chain[i-1].ID))))
+	}
+	srv := h.serve(nil)
+	streams := map[string]*stream{}
+	for _, m := range chain[1:] {
+		streams[m.ID] = open(t, srv, m.ID, "", http.StatusOK, web("maria"))
+		streams[m.ID].start(m.ID, 1)
+	}
+	h.putSnap(ivan, chain[0].ID, 1, subSnap("G0", subItemJSON("X", "done", 1, "")))
+	for i := 1; i <= maxSubDepth; i++ {
+		streams[chain[i].ID].expect("subgraph")
+	}
+	for i := maxSubDepth + 1; i <= 10; i++ {
+		streams[chain[i].ID].quiet(200 * time.Millisecond)
+	}
+}

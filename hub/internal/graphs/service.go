@@ -220,16 +220,25 @@ func (s *Service) list(ctx context.Context, who auth.Identity, base string) ([]l
 // follows, and how many graphs one request may load. Snapshots of anyone may link to anything,
 // so without the second bound a few graphs whose many items link to the same next graph, level
 // after level, would make one request read the database for minutes.
-const (
-	maxSubDepth = 8
-	maxSubLoads = 500
-)
+const maxSubDepth = 8
+
+// maxSubLoads is a variable only so that a test can lower it.
+var maxSubLoads = 500
 
 // subWalk is the state of one request's walk down the subgraphs.
 type subWalk struct {
 	seen   map[string]bool         // the graphs on the way down from the parent
 	memo   map[string]subgraphPart // graphs whose summary does not depend on the way to them
-	loaded int                     // graphs loaded so far, against maxSubLoads
+	loaded int                     // graphs visited so far, against maxSubLoads
+	cache  map[string]subLoad      // graphs read from the database in this request, each once
+}
+
+// subLoad is a graph with its current snapshot as the walk read it; found is false when the
+// graph or its snapshot is not there (any more).
+type subLoad struct {
+	g     graph
+	body  string
+	found bool
 }
 
 // subgraphPart is what childSummary found for one graph.
@@ -239,13 +248,34 @@ type subgraphPart struct {
 }
 
 func newSubWalk(parent string) *subWalk {
-	return &subWalk{seen: map[string]bool{parent: true}, memo: map[string]subgraphPart{}}
+	return &subWalk{seen: map[string]bool{parent: true}, memo: map[string]subgraphPart{}, cache: map[string]subLoad{}}
 }
 
 // stop reports whether a link to id is not followed: it comes back to a graph on the way down,
 // goes deeper than maxSubDepth, or the walk has loaded its share of graphs.
 func (w *subWalk) stop(id string, depth int) bool {
 	return w.seen[id] || depth > maxSubDepth || w.loaded >= maxSubLoads
+}
+
+// load reads graph id and its snapshot once per request.
+func (w *subWalk) load(ctx context.Context, q store.Queryer, id string) (subLoad, error) {
+	if l, ok := w.cache[id]; ok {
+		return l, nil
+	}
+	l := subLoad{}
+	g, err := loadGraph(ctx, q, id)
+	if err == nil {
+		var body string
+		body, err = snapshotBody(ctx, q, id, g.meta.Rev)
+		if err == nil {
+			l = subLoad{g: g, body: body, found: true}
+		}
+	}
+	if err != nil && !errors.Is(err, ErrNotFound) { // not found: deleted, or replaced meanwhile
+		return subLoad{}, err
+	}
+	w.cache[id] = l
+	return l, nil
 }
 
 // childSummary is the state of graph id as an item of its parent shows it: the status rule over
@@ -261,21 +291,14 @@ func (s *Service) childSummary(ctx context.Context, q store.Queryer, w *subWalk,
 		return p, nil
 	}
 	w.loaded++
-	g, err := loadGraph(ctx, q, id)
-	if errors.Is(err, ErrNotFound) {
-		w.memo[id] = subgraphPart{}
-		return subgraphPart{}, nil
-	}
+	l, err := w.load(ctx, q, id)
 	if err != nil {
 		return subgraphPart{}, err
 	}
-	body, err := snapshotBody(ctx, q, id, g.meta.Rev)
-	if errors.Is(err, ErrNotFound) { // replaced or deleted meanwhile
+	if !l.found {
 		return subgraphPart{}, nil
 	}
-	if err != nil {
-		return subgraphPart{}, err
-	}
+	body := l.body
 	items := snapItems(body)
 	list := make([]subItem, len(items))
 	for i, it := range items {
@@ -322,36 +345,32 @@ func (s *Service) subgraphs(ctx context.Context, g graph, base string) ([]subgra
 	}
 	out := []subgraphInfo{}
 	walk := newSubWalk(g.meta.ID)
+	details := map[string]subgraphInfo{} // the same graph linked by many items is described once
 	for _, it := range snapItems(body) {
 		if it.Sub == "" {
 			continue
 		}
 		info := subgraphInfo{Item: it.ID, Graph: it.Sub}
-		part, err := s.childSummary(ctx, s.db, walk, it.Sub, 1)
-		if err != nil {
+		if d, ok := details[it.Sub]; ok {
+			d.Item = it.ID
+			out = append(out, d)
+			continue
+		}
+		var part subgraphPart
+		if _, known := walk.memo[it.Sub]; !known && walk.loaded >= maxSubLoads {
+			part = subgraphPart{available: false, cycle: true} // past the budget: counts as recorded
+		} else if part, err = s.childSummary(ctx, s.db, walk, it.Sub, 1); err != nil {
 			return nil, err
 		}
-		sum, ok, cycle := part.sum, part.available, part.cycle
-		var child graph
-		if ok {
-			child, err = loadGraph(ctx, s.db, it.Sub)
-			if errors.Is(err, ErrNotFound) { // deleted meanwhile
-				ok, cycle = false, false
-			} else if err != nil {
-				return nil, err
-			}
-		}
-		if ok {
-			childBody, err := snapshotBody(ctx, s.db, it.Sub, child.meta.Rev)
-			if err != nil && !errors.Is(err, ErrNotFound) {
-				return nil, err
-			}
-			task := summarize(childBody)
-			info.Available, info.Cycle = true, cycle
-			info.subgraphDetail = &subgraphDetail{Title: task.title, Key: task.key, Owner: child.meta.Owner,
-				URL: base + "/g/" + it.Sub, Rev: child.meta.Rev, UpdatedAt: child.meta.UpdatedAt,
+		if l := walk.cache[it.Sub]; part.available && l.found {
+			sum := part.sum
+			task := summarize(l.body)
+			info.Available, info.Cycle = true, part.cycle
+			info.subgraphDetail = &subgraphDetail{Title: task.title, Key: task.key, Owner: l.g.meta.Owner,
+				URL: base + "/g/" + it.Sub, Rev: l.g.meta.Rev, UpdatedAt: l.g.meta.UpdatedAt,
 				Items: itemCount{Total: sum.Total, Done: sum.Done, Waiting: sum.Waiting}, Status: sum.Status}
 		}
+		details[it.Sub] = info
 		out = append(out, info)
 	}
 	return out, nil
@@ -395,23 +414,29 @@ func (s *Service) parents(ctx context.Context, id, base string) ([]parentInfo, e
 }
 
 // wakeParents sends the subgraph wake-up to the streams of every graph above id: its parents,
-// their parents and so on, each once. It runs after the commit of a change to id's snapshot,
+// their parents and so on, each once, up to maxSubDepth levels and maxSubLoads graphs (the
+// links of anyone may form a huge or endless web; a hierarchy that deep is not woken above that). It runs after the commit of a change to id's snapshot,
 // like streams.notify. A failure is only logged: the change itself is stored.
 func (s *Service) wakeParents(ctx context.Context, id string) {
 	ctx = context.WithoutCancel(ctx) // the change is committed even if the caller has gone
 	seen := map[string]bool{id: true}
-	for queue := []string{id}; len(queue) > 0; queue = queue[1:] {
-		links, err := parentsOf(ctx, s.db, queue[0])
-		if err != nil {
-			s.log.Error("wake parents", "graph", id, "err", err)
-			return
-		}
-		for _, l := range links {
-			if !seen[l.Graph] {
-				seen[l.Graph] = true
-				s.streams.notifySubgraph(l.Graph)
-				queue = append(queue, l.Graph)
+	level := []string{id}
+	for depth := 1; depth <= maxSubDepth && len(level) > 0 && len(seen) <= maxSubLoads; depth++ {
+		var next []string
+		for _, cur := range level {
+			links, err := parentsOf(ctx, s.db, cur)
+			if err != nil {
+				s.log.Error("wake parents", "graph", id, "err", err)
+				return
+			}
+			for _, l := range links {
+				if !seen[l.Graph] && len(seen) <= maxSubLoads {
+					seen[l.Graph] = true
+					s.streams.notifySubgraph(l.Graph)
+					next = append(next, l.Graph)
+				}
 			}
 		}
+		level = next
 	}
 }

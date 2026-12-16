@@ -80,6 +80,7 @@
       moveBtn: "Перенести",
       subMoveOff: "Статус и стадию этого пункта задаёт подграф: здесь их не меняют.",
       moveHelp: "Изменение применит fm владельца при следующей синхронизации. Если владелец уже изменил пункт, останется его вариант.",
+      subgraphStatus: "Статус этого пункта теперь берётся из подграфа.",
       graphChanged: "Граф изменился, пока вы выбирали: проверьте и повторите.",
       pending: function (to) { return "Ждёт fm владельца: → " + to; },
       notApplied: function (to) { return "Не применено: владелец изменил пункт (просили → " + to + ")"; },
@@ -154,6 +155,7 @@
       moveBtn: "Move",
       subMoveOff: "This item's status and stage come from its subgraph: they are not changed here.",
       moveHelp: "The owner's fm applies the change at its next sync. If the owner has changed the item meanwhile, their version stays.",
+      subgraphStatus: "This item's status now follows its subgraph.",
       graphChanged: "The graph changed while you were choosing: check and try again.",
       pending: function (to) { return "Waiting for the owner's fm: → " + to; },
       notApplied: function (to) { return "Not applied: the owner changed the item (asked → " + to + ")"; },
@@ -818,11 +820,12 @@
         if (err.code === "rev_conflict" || err.code === "subgraph_status") {
           // the graph moved on (or the item got linked to a subgraph meanwhile): read it
           // again, and say so in the box that comes with it
-          moveNotice = { id: it.id, text: tr.graphChanged };
+          const said = err.code === "subgraph_status" ? tr.subgraphStatus : tr.graphChanged;
+          moveNotice = { id: it.id, text: said };
           moveKey = null;
           wantRev = Math.max(wantRev, (err.details && err.details.rev) || 0);
           pullSnapshot();
-          msg.classList.add("bad"); msg.textContent = tr.graphChanged;
+          msg.classList.add("bad"); msg.textContent = said;
           return;
         }
         msg.classList.add("bad");

@@ -468,10 +468,12 @@ order of the snapshot, each with the state of the graph it links to. `200`:
   whose link comes back to a graph already on the way down (a cycle, including a graph
   linking to itself), or would go deeper than 8 levels below the graph asked about, counts
   as recorded, and `cycle` is `true`. So does every link the hub has not followed yet once
-  it has loaded 500 graphs for one request: snapshots may link to anything, and the limit
-  keeps one request short however the links are woven. A graph reached by several ways
-  without a cycle is read once. A link to a graph that is not available counts as recorded
-  too, without `cycle`. The hub never refuses a snapshot for a cycle.
+  it has visited 500 graphs for one request (the links of the graph asked about count too):
+  snapshots may link to anything, and the limit keeps one request short however the links are
+  woven; in the list of subgraphs such a link is answered as not available. A graph reached
+  by several ways without a cycle is read once, however many items link to it. The wake-up
+  of parent streams is capped the same way: it goes up 8 levels and 500 graphs. A link to a
+  graph that is not available counts as recorded too, without `cycle`. The hub never refuses a snapshot for a cycle.
 
 A graph without links answers `{"subgraphs": []}`. A page that shows the summaries reads them
 again on the stream's `subgraph` event (see [Live updates](#live-updates-sse)).
