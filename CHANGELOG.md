@@ -9,6 +9,12 @@ All notable changes to Flagman are listed here. The format follows
 
 ### Added
 
+- Flagman in other agents (#114), described in [docs/agents.md](docs/agents.md). In Codex the
+  plugin works with its hooks, on Windows too: the reminder reads the files of a patch, the
+  graph offer counts the to-do list. `fm skill DIR` installs the skill for agents that read
+  `.agents/skills` (OpenCode, Gemini CLI), without reminders. `fm config` sets the plugin's
+  settings outside Claude Code, in `~/.flagman.json`. In Codex's sandbox `fm` says when a
+  folder is not writable, and the hooks send the changes of a published graph to the hub when a turn ends.
 - The hub catalog has a searchable Archive and a Show completed checkbox (#109). Owners and
   web admins can archive and restore graphs. The hub compresses archived snapshots
   when this saves space and keeps their history and links intact.

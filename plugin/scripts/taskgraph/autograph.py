@@ -7,15 +7,14 @@ with the flagman:graph skill (auto_graph=on). auto_graph=off keeps the hook sile
 from __future__ import annotations
 
 import fnmatch
-import os
 import re
+
+from . import settings
 
 MODES = ("off", "ask", "on")
 DEFAULT_MODE = "ask"
 DEFAULT_MIN = 6
 MAX_BYTES = 1_000_000  # a bigger "plan" is not read
-MODE_ENV = "CLAUDE_PLUGIN_OPTION_AUTO_GRAPH"
-MIN_ENV = "CLAUDE_PLUGIN_OPTION_AUTO_GRAPH_MIN"
 
 # "## 1. Title", "### Task 3: Title", "### Задача 2"; not "## 2026-11-17", not steps
 _TASK_HEADING = re.compile(r"^#{2,4}\s+(?:(?:task|задача|этап)\s+)?\d+(?:[.:)]|\s|$)",
@@ -24,23 +23,20 @@ _TASK_HEADING = re.compile(r"^#{2,4}\s+(?:(?:task|задача|этап)\s+)?\d+
 _LIST_ITEM = re.compile(r"^(?:[-*+]|\d+[.)])\s+\S")
 
 
-def _setting(value: str | None, env: str) -> str:
-    if value is None:
-        value = os.environ.get(env, "")
-    value = value.strip().lower()
-    return "" if value.startswith("${user_config.") else value
+def _setting(value: str | None, key: str) -> str:
+    return (settings.get(key) if value is None else settings.clean(value)).lower()
 
 
 def mode(value: str | None = None) -> str:
     """off, ask or on; anything else is the default (ask)."""
-    v = _setting(value, MODE_ENV)
+    v = _setting(value, "auto_graph")
     return v if v in MODES else DEFAULT_MODE
 
 
 def min_items(value: str | None = None) -> int:
     """How many items make a task big; below 2 or not a number is the default (6)."""
     try:
-        n = int(_setting(value, MIN_ENV))
+        n = int(_setting(value, "auto_graph_min"))
     except ValueError:
         return DEFAULT_MIN
     return n if n >= 2 else DEFAULT_MIN

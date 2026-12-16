@@ -26,7 +26,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import hubhome
+from . import hubhome, sandbox
 
 REGISTRY_VERSION = 1
 LOCK_STALE = 180.0  # a lock not touched for this long belongs to a process that died
@@ -163,21 +163,35 @@ def requested() -> bool:
     return bool(marked() or marked("pull"))
 
 
-def after_write(folder) -> None:
+def after_write(folder) -> bool:
     """A graph write succeeded: when the folder is published, ask for a sync and start it in
-    the background. Never fails the write and never waits for the hub."""
+    the background. Never fails the write and never waits for the hub. False when the sync is
+    left to the agent's hooks (sandbox)."""
     try:
         if not hubhome.hub_enabled() or find(load_registry(), folder) is None:
-            return
+            return True
         mark(folder)
         spawn()
     except Exception:  # the write already succeeded; the next one asks again
         pass
+    return not sandbox.in_codex_command()
+
+
+def changed_since_sync(entry: dict) -> bool:
+    """The graph file is newer than its last sync, and nothing stops the graph's syncs."""
+    try:
+        cursor = state_dir(entry["id"]) / "cursor.json"
+        newer = (Path(entry["folder"]) / "taskgraph.js").stat().st_mtime > cursor.stat().st_mtime
+    except OSError:
+        return False
+    return newer and (load_state(entry["id"]).get("problem") or {}).get("code") not in BLOCKING
 
 
 def spawn() -> None:
-    """Start `fm hub sync` detached from this process, its console and its job."""
-    if not sys.executable:
+    """Start `fm hub sync` detached from this process, its console and its job. Not from a
+    command in Codex: it would die with the command or fail without the network and pause the
+    syncs of the whole machine; the hooks start it instead."""
+    if not sys.executable or sandbox.in_codex_command():
         return
     args = [sys.executable, str(FM_PY), "hub", "sync"]
     common = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
