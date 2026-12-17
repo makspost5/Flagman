@@ -8,8 +8,8 @@
 
 <img src="docs/brand/mascot.png" width="240" align="right" alt="The Flagman mascot: a robot in a cap with a flag">
 
-**Flagman** is a Claude Code plugin for big tasks split into many items and run by several
-Claude sessions at once. It keeps a dependency graph of the items and shows it in a local web
+**Flagman** is a plugin for Claude Code and Codex, and a skill for other coding agents. It is for
+big tasks split into many items and run by several sessions at once. It keeps a dependency graph of the items and shows it in a local web
 page: what is done, what waits on you, what can run in parallel, and where items conflict.
 
 The name: a flagman is the road worker with a flag who decides who goes now and who waits.
@@ -18,7 +18,8 @@ The name: a flagman is the road worker with a flag who decides who goes now and 
 
 ## Quick start
 
-Run these in Claude Code:
+In Claude Code (for Codex, OpenCode, Gemini CLI and others see
+[Other agents](docs/agents.md)):
 
 ```
 /plugin marketplace add makspost5/Flagman
@@ -26,13 +27,13 @@ Run these in Claude Code:
 /reload-plugins
 ```
 
-Then ask Claude:
+Then ask:
 
 ```
 /flagman:graph create a graph for this task
 ```
 
-Claude creates `taskgraph.js` in the task folder and opens the page. From then on every
+The session creates `taskgraph.js` in the task folder and opens the page. From then on every
 session updates its own items with the `fm` command, and the page refreshes by itself.
 
 To run a task with several parallel sessions from plan to finish, follow the
@@ -56,10 +57,10 @@ questions, finishing.
 - **Recent changes** — every `fm` change is logged with its time and rev: `fm TASK log` prints
   the last ones, the page lists them in a collapsible block.
 - **Auto graph** — when a session splits a task into 6 or more items (a plan file such as
-  `plan.md` or `docs/.../plans/*.md`, or its todo list) and there is no graph yet, Claude
+  `plan.md` or `docs/.../plans/*.md`, or its todo list) and there is no graph yet, it
   offers one, once per session. Set `auto_graph` to `on` to create it without asking, or
   `off` to keep graphs on request only.
-- **A reminder hook** — when a session edits its `plan.md` or `status.md` (or the files you set), Claude is reminded
+- **A reminder hook** — when a session edits its `plan.md` or `status.md` (or the files you set), it is reminded
   to update the graph with the exact command.
 
 ## Try the demo
@@ -101,7 +102,8 @@ These lines make every session use the graph without being asked:
 
 ## Configuration
 
-Optional settings, asked for when the plugin is enabled. All can stay empty.
+Optional settings, asked for when the plugin is enabled in Claude Code; in other agents set them
+with [`fm config`](docs/agents.md#settings). All can stay empty.
 
 | Setting | Meaning |
 |---|---|
@@ -116,7 +118,7 @@ Install the plugin at user level to have it in every session.
 ## Team hub
 
 Coming in 2.0.0 and not released yet. A team hub is a small server your team runs
-([`hub/`](hub/README.md)). You publish a graph to it, and people who do not run Claude Code
+([`hub/`](hub/README.md)). You publish a graph to it, and people who do not run an agent
 follow the task in the browser, answer its questions and leave comments. Without a hub,
 nothing changes: `fm` works only with local files as in 1.0, and nothing leaves your machine.
 
@@ -136,7 +138,8 @@ snapshot or a note, `fm` checks every text for things that look like secrets (to
 keys, passwords in URLs) and refuses with the field's name if it finds one. Transcripts,
 prompts, command output, diffs and file contents are never sent.
 
-**Sign in and publish.** In a Claude Code session, type:
+**Sign in and publish.** In a Claude Code session, type (in other agents run it
+in your terminal, see [Other agents](docs/agents.md)):
 
 ```
 ! fm hub login https://hub.example.com
@@ -144,7 +147,7 @@ prompts, command output, diffs and file contents are never sent.
 
 `fm` shows a code; open the page it names, check the code and confirm. The token is stored in
 `~/.flagman/credentials.json` (encrypted with DPAPI on Windows, mode 0600 elsewhere) and is
-never printed. Then ask Claude to publish the task, or run `fm hub publish TASK`. It prints the
+never printed. Then ask the agent to publish the task, or run `fm hub publish TASK`. It prints the
 graph's link, and from then on every `fm` change is sent in the background without slowing
 the session. People's answers and comments come back the same way. On the next prompt the
 session is told which items got them, and `fm TASK show ID` shows the text, framed as data
@@ -178,9 +181,9 @@ handoffs and blockers (`fm TASK note`). The `notes` setting decides what happens
 
 | `notes` | What happens |
 |---|---|
-| `agent-confirm` (default) | each note is a draft; Claude shows you its text and sends it only after you say yes (`fm TASK note confirm N`) |
+| `agent-confirm` (default) | each note is a draft; the agent shows you its text and sends it only after you say yes (`fm TASK note confirm N`) |
 | `agent` | notes go out right away, after the secret check |
-| `manual` | Claude writes a note only when you ask for one, and it goes out right away |
+| `manual` | the agent writes a note only when you ask for one, and it goes out right away |
 
 Change it with `fm hub config notes=agent`. Under `agent-confirm` the agent could still run
 `confirm` on its own: the skill forbids that, and it would show in the transcript.
@@ -219,7 +222,7 @@ What changed: [CHANGELOG.md](CHANGELOG.md).
 
 ## Commands
 
-Claude runs these for you through the `/flagman:graph` skill; you rarely need them by hand.
+The agent runs these for you through the `/flagman:graph` skill; you rarely need them by hand.
 
 ```
 fm [--root DIR] TASK COMMAND [key=value ...]
@@ -249,6 +252,8 @@ their `.tasks/` folders, and `--root`.
 | `log [n=20]` | the last `n` changes, oldest first: rev, time and the `ok:` message of each |
 | `check` | validate the file (`ok` or a list of problems) |
 | `open [--no-browser]` | copy the page next to `taskgraph.js` and open it |
+| `config [KEY=VALUE]...` (without `TASK`) | show or change the [settings](docs/agents.md#settings) outside Claude Code |
+| `skill DIR` (without `TASK`) | install the skill for [another agent](docs/agents.md), e.g. into `~/.agents/skills` |
 | `--version` (or `version`, without `TASK`) | print the plugin version, `flagman X.Y.Z`; include it in bug reports |
 
 Example:
@@ -295,7 +300,7 @@ not focused.
 <details>
 <summary>The reminder hook</summary>
 
-The hook watches edits (`Edit`, `Write`, `MultiEdit`) of files named `status.md` or `plan.md`
+The hook watches edits (`Edit`, `Write`, `MultiEdit`, Codex's `apply_patch`) of files named `status.md` or `plan.md`
 (change the list with the `watch_files` setting).
 When a session edits one inside a folder that has a `taskgraph.js` (found by walking up from
 the file), the hook adds a short reminder to that session's context, once per user prompt.

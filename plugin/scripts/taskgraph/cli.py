@@ -8,7 +8,7 @@ import sys
 import webbrowser
 from pathlib import Path
 
-from . import model, store
+from . import model, sandbox, settings, store
 from .model import GraphError
 
 USAGE = """\
@@ -17,6 +17,8 @@ usage: fm [--root DIR] TASK COMMAND [ARGS]   (arguments are key=value)
        fm hub login [URL] | hub logout | hub config [notes=POLICY] [ca_file=PATH]
        fm hub publish [TASK] [--overwrite] | hub link [TASK] | hub status [TASK]
        fm hub unpublish [TASK] [--delete]
+       fm config [KEY=VALUE]...   settings outside Claude Code; KEY= goes back to the default
+       fm skill DIR               install the skill for another agent, e.g. ~/.agents/skills
   init TITLE [lang=en|ru] [due=YYYY-MM-DD] [link=LABEL|HREF]...
   import FILE.json
   start ID | done ID | ask ID QUESTION | next ID [status=]   [summary=] on each
@@ -158,9 +160,8 @@ def _apply_stage_status(graph: dict, it: dict, stage, status, wait) -> list[str]
 def _cmd_init(folder: Path, args: list[str]):
     pos, o = _parse_args(args, {"lang", "due", "link"}, {"link"}, 1, 1, "init")
     lang = _one(o, "lang")
-    # Empty, or the skill's ${user_config.lang} left unsubstituted: use the default.
-    if not lang or lang.startswith("${user_config."):
-        lang = model.DEFAULT_LANG
+    # Empty, or the skill's ${user_config.lang} left unsubstituted: the setting, or en.
+    lang = settings.clean(lang) or settings.get("lang") or model.DEFAULT_LANG
     if lang not in model.LANGS:
         raise GraphError("unknown lang '%s' (expected one of %s)"
                          % (lang, ", ".join(model.LANGS)))
@@ -516,6 +517,12 @@ def _run(argv: list[str], cwd: str, out, err) -> int:
                               cwd, root)
         except hubcli.HubUsage as exc:
             raise UsageError(str(exc), usage=False) from None
+    # a task folder named "config" or "skill" still works with every graph command
+    if args[:1] in (["config"], ["skill"]) and (len(args) == 1 or args[1] not in _COMMANDS):
+        if root is not None:
+            raise UsageError("--root does not apply to %s" % args[0])
+        from . import setup
+        return (setup.config if args[0] == "config" else setup.skill)(args[1:], cwd, out)
     if len(args) < 2:
         raise UsageError("need TASK and COMMAND")
     task, command, rest = args[0], args[1], args[2:]
@@ -539,6 +546,8 @@ def _run(argv: list[str], cwd: str, out, err) -> int:
             lines += hubjournal.show_lines(folder, ids or None)
             from . import hubnotes
             lines += hubnotes.show_lines(folder, ids or None)
+        elif sandbox.active() and store.hub_hidden():
+            lines.append(sandbox.HIDDEN)
         out.write("\n".join(lines) + "\n")
         return 0
     if command == "note":
@@ -566,17 +575,17 @@ def _run(argv: list[str], cwd: str, out, err) -> int:
 
 
 def main(argv: list[str], cwd: str | None = None, out=None, err=None) -> int:
-    out = out if out is not None else sys.stdout
     err = err if err is not None else sys.stderr
+    out = out if out is not None else sys.stdout
     cwd = cwd if cwd is not None else str(Path.cwd())
     try:
         return _run(argv, cwd, out, err)
     except UsageError as exc:
         err.write("error: %s\n%s" % (exc, USAGE if exc.usage else ""))
         return 2
-    except GraphError as exc:
-        err.write("error: %s\n" % exc)
-        return 1
-    except Exception as exc:  # hand-edited file, disk trouble: one line, no traceback
+    except Exception as exc:  # GraphError, a hand-edited file, disk trouble: no traceback
         err.write("error: %s\n" % (str(exc) or type(exc).__name__))
+        if sandbox.active() and sandbox.blocked(exc) \
+                and (argv[:1] in (["hub"], ["config"]) or "note" in argv[1:4]):
+            err.write(sandbox.HUB_HINT)
         return 1

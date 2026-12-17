@@ -9,6 +9,12 @@ All notable changes to Flagman are listed here. The format follows
 
 ### Added
 
+- Flagman in other agents (#114), described in [docs/agents.md](docs/agents.md). In Codex the
+  plugin works with its hooks, on Windows too: the reminder reads the files of a patch, the
+  graph offer counts the to-do list. `fm skill DIR` installs the skill for agents that read
+  `.agents/skills` (OpenCode, Gemini CLI), without reminders. `fm config` sets the plugin's
+  settings outside Claude Code, in `~/.flagman.json`. In Codex's sandbox `fm` says when a
+  folder is not writable, and the hooks send the changes of a published graph to the hub when a turn ends.
 - The hub catalog has a searchable Archive and a Show completed checkbox (#109). Owners and
   web admins can archive and restore graphs. The hub compresses archived snapshots
   when this saves space and keeps their history and links intact.
@@ -183,6 +189,9 @@ All notable changes to Flagman are listed here. The format follows
 
 ### Fixed
 
+- `fm.cmd` looked for Python in the current folder before PATH, so a repository could bring its own
+  `py.exe` (#114). A task folder `fm` may not write in is named as such within a second, not
+  reported as locked after five.
 - Hub web forms refused as cross-site (#98): the hub's `Referrer-Policy: no-referrer` made
   browsers send `Origin: null` on its own forms, so confirming an `fm hub login` code,
   signing out or answering on a graph page failed in Chrome and Edge. The pages now use

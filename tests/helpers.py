@@ -5,13 +5,23 @@ import os
 import shutil
 import sys
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "plugin" / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-from taskgraph import model  # noqa: E402
+from taskgraph import model, settings  # noqa: E402
+
+
+def _of_an_agent(name: str) -> bool:
+    return name.startswith(("CLAUDE_PLUGIN_", "CODEX_")) or name == "PLUGIN_ROOT"
+
+
+# the tests may run inside an agent's session: its variables would change what fm does
+for _name in [n for n in os.environ if _of_an_agent(n)]:
+    del os.environ[_name]
 
 
 def make_graph(lang: str = "en") -> dict:
@@ -48,6 +58,22 @@ def make_task(tmp: Path, graph: dict) -> Path:
     with open(folder / "taskgraph.js", "w", encoding="utf-8", newline="\n") as fh:
         fh.write(model.dump(graph))
     return folder
+
+
+def clean_env(case, home: Path | None = None) -> None:
+    """For one test: changes to the environment are undone; with `home`, that home folder."""
+    env = mock.patch.dict(os.environ)
+    env.start()
+    case.addCleanup(env.stop)
+    if home is not None:
+        os.environ.update(HOME=str(home), USERPROFILE=str(home))
+
+
+def no_settings(case) -> None:
+    """For one test: as if the person had never run `fm config`."""
+    p = mock.patch.object(settings, "load", return_value={})
+    p.start()
+    case.addCleanup(p.stop)
 
 
 def find_bash() -> str:

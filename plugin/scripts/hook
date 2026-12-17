@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Hook launcher. Usage: hook post-tool | prompt (JSON on stdin).
+# Hook launcher. Usage: hook post-tool | prompt | stop (JSON on stdin).
 # Safe to source (". hook post-tool") or to run (bash hook post-tool); bash only.
 # Always ends with exit 0 (or the Python exit code); never prints errors.
 #
@@ -9,6 +9,12 @@
 case "$1" in
     post-tool) _fm_max=8192 ;;
     prompt) _fm_max=2048 ;;
+    stop)  # only Codex needs it (taskgraph/sandbox.py tells it the same way)
+        if [ -z "${PLUGIN_ROOT:-}" ] || [ "$PLUGIN_ROOT" != "${CLAUDE_PLUGIN_ROOT:-}" ]; then
+            cat >/dev/null 2>&1
+            exit 0
+        fi
+        _fm_max=2048 ;;
     *) exit 0 ;;
 esac
 IFS= read -r -d '' -n "$_fm_max" _fm_input || true
@@ -18,7 +24,8 @@ case "$1" in
     post-tool)
         # watch_files setting (CLAUDE_PLUGIN_OPTION_WATCH_FILES): comma-separated file
         # names or globs, matched against the file name without case; nothing set means
-        # status.md,plan.md. hook.py applies the same rule.
+        # status.md,plan.md. hook.py applies the same rule, and also reads the list from
+        # ~/.flagman.json (fm config): with that file Python decides.
         _fm_re='"file_path"[[:space:]]*:[[:space:]]*"([^"]*)"'
         # auto_graph setting (CLAUDE_PLUGIN_OPTION_AUTO_GRAPH): off, ask or on; anything
         # else is ask. Unless off, plan files and the todo tools go to Python too
@@ -38,8 +45,13 @@ case "$1" in
                         _fm_p="${_fm_p%"${_fm_p##*[! ]}"}"
                         case "$_fm_p" in ''|'${user_config.'*) ;; *) _fm_pats+=("$_fm_p") ;; esac
                     done
-                    [ "${#_fm_pats[@]}" -gt 0 ] || _fm_pats=(status.md plan.md)
+                    _fm_own=1
+                    [ "${#_fm_pats[@]}" -gt 0 ] || { _fm_own=0; _fm_pats=(status.md plan.md); }
                     _fm_hit=0
+                    if [ "$_fm_own" = 0 ] && { [ -f "$HOME/.flagman.json" ] || \
+                            { [ -n "${USERPROFILE:-}" ] && [ -f "$USERPROFILE/.flagman.json" ]; }; }; then
+                        _fm_hit=1
+                    fi
                     # a JSON escape in the name: let Python decide
                     case "$_fm_name" in *'\u'*) _fm_hit=1 ;; esac
                     _fm_nc=$(shopt -p nocasematch)
@@ -64,7 +76,9 @@ case "$1" in
                     exit 0
                 fi
                 ;;
-            *'"tool_name"'*'"TodoWrite"'*|*'"tool_name"'*'"TaskCreate"'*)
+            *'"tool_name"'*'"apply_patch"'*)
+                ;;  # Codex: the file names are inside the patch, Python reads them
+            *'"tool_name"'*'"TodoWrite"'*|*'"tool_name"'*'"TaskCreate"'*|*'"tool_name"'*'"update_plan"'*)
                 [ "$_fm_auto" = 1 ] || { [ "$_fm_full" = 1 ] && cat >/dev/null 2>&1; exit 0; }
                 ;;
             *)
@@ -83,7 +97,7 @@ case "$1" in
         { printf '%s' "$_fm_input"; cat; } | "${_fm_pya[@]}" "$_fm_here/hook.py" post-tool
         exit 0
         ;;
-    prompt)
+    prompt|stop)
         _fm_re='"session_id"[[:space:]]*:[[:space:]]*"([^"]*)"'
         _fm_sid=none
         if [[ $_fm_input =~ $_fm_re ]] && [ -n "${BASH_REMATCH[1]}" ]; then
@@ -92,7 +106,7 @@ case "$1" in
         fi
         _fm_dir="${CLAUDE_PLUGIN_DATA:-$HOME/.flagman}"
         _fm_m=("$_fm_dir"/reminded-"$_fm_sid"-*)
-        [ -e "${_fm_m[0]}" ] && rm -f "${_fm_m[@]}" 2>/dev/null
+        [ "$1" = prompt ] && [ -e "${_fm_m[0]}" ] && rm -f "${_fm_m[@]}" 2>/dev/null
         # the team hub is on (fm hub login wrote its config): Python starts a sync that pulls
         # the journal and tells the session what earlier syncs brought. Python looks in the
         # user profile on Windows, which Git Bash's HOME may not be.
@@ -102,7 +116,7 @@ case "$1" in
             _fm_py=$( source "$_fm_here/pick-python.sh" 2>/dev/null; printf '%s' "${PY[*]}" )
             read -r -a _fm_pya <<< "$_fm_py"
             if [ "${#_fm_pya[@]}" -gt 0 ]; then
-                { printf '%s' "$_fm_input"; cat; } | "${_fm_pya[@]}" "$_fm_here/hook.py" prompt
+                { printf '%s' "$_fm_input"; cat; } | "${_fm_pya[@]}" "$_fm_here/hook.py" "$1"
                 exit 0
             fi
         fi

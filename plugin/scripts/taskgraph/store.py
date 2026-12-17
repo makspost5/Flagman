@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import os
+import stat
+import sys
 import time
 from pathlib import Path
 from typing import Callable
 
-from . import model
+from . import model, sandbox, settings
 from .model import GraphError
 
 FILE = "taskgraph.js"
@@ -14,6 +16,7 @@ LOCK_SUFFIX = ".lock"
 
 LOCK_TIMEOUT = 5.0     # seconds to wait for the lock
 LOCK_RETRY = 0.05      # pause between lock attempts
+DENIED_RETRIES = 20    # refusals in a row without a lock there: the folder is not writable
 LOCK_STALE = 30.0      # a lock older than this is removed
 REPLACE_ATTEMPTS = 20  # os.replace tries (the browser may hold the file open)
 REPLACE_RETRY = 0.05
@@ -36,7 +39,8 @@ def resolve_task(arg: str, cwd: str, root: str | None = None,
         under = anc / ".tasks" / arg
         if under.is_dir():
             candidates.append(under)
-    if root and not root.startswith("${user_config."):
+    root = settings.clean(root) or settings.get("tasks_dir")
+    if root:
         candidates.append(Path(root) / arg)
     for cand in candidates:
         if not cand.is_dir():
@@ -69,8 +73,17 @@ def load(folder: Path) -> dict:
     return model.parse(text)
 
 
+def _blocked(folder: Path, exc: OSError) -> GraphError:
+    return GraphError("cannot write in %s: %s%s" % (
+        folder, exc.strerror or exc,
+        "; the agent's sandbox allows only the session's folder: start the session in a folder "
+        "that contains the task, or allow this one (%s)" % sandbox.DOCS
+        if sandbox.active() else ""))
+
+
 def _acquire(lock: Path) -> None:
     deadline = time.monotonic() + LOCK_TIMEOUT
+    denied = 0
     while True:
         try:
             fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -78,8 +91,13 @@ def _acquire(lock: Path) -> None:
             return
         except FileExistsError:
             pass
-        except PermissionError:
-            pass  # on Windows a lock being deleted reports this; retry
+        except PermissionError as exc:
+            # on Windows a lock being deleted reports this for a moment; retry
+            denied = 0 if os.path.exists(str(lock)) else denied + 1
+            if os.name != "nt" or denied >= DENIED_RETRIES:
+                raise _blocked(lock.parent, exc) from None
+        except OSError as exc:  # a read-only file system, no such folder
+            raise _blocked(lock.parent, exc) from None
         try:
             if time.time() - lock.stat().st_mtime > LOCK_STALE:
                 lock.unlink()
@@ -151,7 +169,22 @@ def update(folder: Path, change: Callable[[dict], str],
 def hub_on() -> bool:
     """hubhome.hub_enabled() without importing the hub modules: graph commands load none of
     them while the hub is off."""
-    return (Path.home() / ".flagman" / "config.json").is_file()
+    try:
+        return stat.S_ISREG(os.stat(str(Path.home() / ".flagman" / "config.json")).st_mode)
+    except OSError:
+        return False
+
+
+def hub_hidden() -> bool:
+    """The hub's files are there but closed to this process: ~/.flagman is only for its owner,
+    and on Windows a sandboxed command is not the owner."""
+    try:
+        os.stat(str(Path.home() / ".flagman" / "config.json"))
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
 
 
 def _notify_hub(folder: Path) -> None:
@@ -159,8 +192,11 @@ def _notify_hub(folder: Path) -> None:
     hub is off this is one stat of ~/.flagman/config.json, so writes stay as fast as in 1.0."""
     try:
         if not hub_on():
+            if sandbox.active() and hub_hidden():
+                sys.stderr.write(sandbox.NOT_SENT)
             return
         from . import hubstate
-        hubstate.after_write(folder)
+        if not hubstate.after_write(folder):
+            sys.stderr.write(sandbox.NOT_SENT)
     except Exception:  # the write is done; the hub must never fail it
         pass
