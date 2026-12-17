@@ -158,6 +158,14 @@ plan clears it and finishing completes every stage. For custom workflows the pag
 the corresponding stage by name. When there is no match it keeps the last completed stage,
 except that reopening a completed item leaves at least its final stage unfinished.
 
+**Moving from 1.0.** Graphs made with 1.0 need no change: 2.0 reads them as they are. To put
+all of them on the hub at once, sign in, then type `/flagman:migrate` in a Claude Code session,
+or run `fm hub migrate DIR... --dry-run` and, if the list is right, the same without
+`--dry-run`. It finds every graph under the folders (the tasks folder from the settings and the
+current folder when none are given, but not a whole home folder or drive), including nested
+ones, and publishes the ones the hub does not have yet. A graph the secret check refuses stays
+local and is named in the summary; a second run skips what is already on the hub.
+
 You have a few seconds to undo the request before the page sends it. The graph shows the
 confirmed state until the owner's `fm` syncs. A local change to the same item takes precedence.
 `fm TASK show ID` reports the result.
@@ -193,6 +201,7 @@ Change it with `fm hub config notes=agent`. Under `agent-confirm` the agent coul
 | `fm hub login [URL]` / `fm hub logout` | sign in with the device flow / revoke the token and forget it |
 | `fm hub config [notes=manual\|agent\|agent-confirm] [ca_file=PATH]` | show or change the hub settings; `ca_file` for a hub with a private CA |
 | `fm hub publish [TASK] [--overwrite]` | publish the graph and print its link; `--overwrite` replaces another version the hub holds with yours |
+| `fm hub migrate [DIR...] [--dry-run]` | publish every graph found under the folders that the hub does not have yet; `--dry-run` only lists them |
 | `fm hub link [TASK]` / `fm hub status [TASK]` | the graph's link / the hub, who is signed in, sync state, drafts and notes not sent |
 | `fm hub unpublish [TASK] [--delete]` | stop sending the graph; `--delete` also deletes it on the hub |
 

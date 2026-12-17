@@ -45,6 +45,10 @@ class HubUsage(Exception):
     """Bad `fm hub` command line: one line, exit 2."""
 
 
+class Postponed(HubFailure):
+    """`fm hub publish` could not reach the hub; the graph stays queued for the next sync."""
+
+
 class _Later(Exception):
     """The hub cannot be reached now: keep everything queued and pause."""
 
@@ -700,7 +704,7 @@ def _publish(folder: Path, overwrite: bool, out, err, user_agent: str) -> int:
         _push_graph(sess, entry, graphs, context)  # the journal comes with the next sync
     except _Later as exc:
         hubstate.mark(folder)
-        raise HubFailure("%s; it is sent again with the next fm write or fm hub publish %s"
+        raise Postponed("%s; it is sent again with the next fm write or fm hub publish %s"
                          % (exc, name)) from None
     except BaseException:  # signed out, a file that cannot be written: still to be sent
         hubstate.mark(folder)
