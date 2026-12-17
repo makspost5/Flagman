@@ -251,5 +251,25 @@ class MigrateTests(SyncTestCase):
         self.assertEqual(self.fake.requests, [])
 
 
+class SkillTests(unittest.TestCase):
+    SKILL = helpers.ROOT / "plugin" / "skills" / "migrate" / "SKILL.md"
+
+    def test_skill_names_the_command_and_the_order(self):
+        text = self.SKILL.read_text(encoding="utf-8")
+        head, _, body = text.partition("\n---\n")
+        self.assertIn("name: migrate", head)
+        self.assertIn("description:", head)
+        for words in ("fm hub status", "! fm hub login", "fm hub migrate", "--dry-run"):
+            self.assertIn(words, body)
+        self.assertIn("Never run `fm hub login` yourself", body)
+        self.assertNotIn("--overwrite", body.replace("Never use `--overwrite`", ""))
+
+    def test_same_fm_lookup_as_the_graph_skill(self):
+        graph = (helpers.ROOT / "plugin" / "skills" / "graph" / "SKILL.md").read_text(
+            encoding="utf-8")
+        lookup = next(line for line in graph.splitlines() if line.startswith("Command: `fm`"))
+        self.assertIn(lookup.split(" Form:")[0], self.SKILL.read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

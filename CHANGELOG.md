@@ -9,6 +9,15 @@ All notable changes to Flagman are listed here. The format follows
 
 ### Added
 
+- `fm hub migrate [DIR...] [--dry-run]` and the `/flagman:migrate` skill (#117): publish every
+  local graph found under the folders (by default the tasks folder from the settings and the
+  current folder; nested graphs too; `.git`, `node_modules`, hidden folders other than `.tasks`
+  and links are not searched) that the hub does not have yet, for moving a machine from 1.0 to
+  2.0 in one go. Each graph gets `check`, the secret check and the same publish as
+  `fm hub publish`; one that fails stays local and the rest go on, and if the hub stops
+  answering or the sign-in has expired the run stops and lists what was not sent. A second run
+  skips what is already on the hub. `--dry-run` only lists, without the network or a sign-in.
+  The command never signs in and never overwrites another version on the hub.
 - Subgraphs: an item of a graph can stand for another graph. `fm TASK sub ID TARGET|-` links
   it to a sibling task folder, a hub graph id or a hub link; the item's status and stage are then
   computed from that graph (and refused when set by hand); a link to the graph itself is
