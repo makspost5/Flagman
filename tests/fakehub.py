@@ -122,6 +122,87 @@ class FakeHub:
         self.server.server_close()
 
 
+SUB_DEPTH = 8
+
+
+def serve_subgraphs(fake: FakeHub, graphs: dict) -> None:
+    """GET .../snapshot, .../subgraphs and .../parents over `graphs` (id -> {"rev",
+    "snapshot", "owner"} as a test keeps them), as docs/hub/protocol.md describes them.
+    Summaries follow the snapshots' `sub` down to SUB_DEPTH levels (model.sub_status)."""
+    from taskgraph import model  # tests put plugin/scripts on the path first
+
+    stamp = "2026-12-09T09:40:12.007Z"
+
+    def summary(gid: str, seen: frozenset, depth: int) -> dict | None:
+        g = graphs.get(gid)
+        if g is None:
+            return None
+        items, cycle = [], False
+        for it in g["snapshot"].get("items") or []:
+            child = it.get("sub")
+            if child:
+                if child in seen or depth + 1 > SUB_DEPTH:
+                    cycle = True
+                else:
+                    s = summary(child, seen | {child}, depth + 1)
+                    if s is not None:
+                        it = dict(it, status=s["status"])
+                        cycle = cycle or s["cycle"]
+            items.append(it)
+        out = model.sub_status(items)
+        out["cycle"] = cycle
+        return out
+
+    def snapshot(_handler, _body, m):
+        g = graphs.get(m.group(1))
+        if g is None:
+            return error(404, "not_found")
+        return 200, {"rev": g["rev"], "updated_at": stamp, "wait_since": {},
+                     "snapshot": g["snapshot"]}
+
+    def subgraphs(_handler, _body, m):
+        gid = m.group(1)
+        g = graphs.get(gid)
+        if g is None:
+            return error(404, "not_found")
+        out = []
+        for it in g["snapshot"].get("items") or []:
+            child = it.get("sub")
+            if not child:
+                continue
+            s = summary(child, frozenset({gid, child}), 1)
+            if s is None:
+                out.append({"item": it["id"], "graph": child, "available": False,
+                            "cycle": False})
+                continue
+            task = graphs[child]["snapshot"].get("task") or {}
+            out.append({"item": it["id"], "graph": child, "available": True,
+                        "cycle": s["cycle"], "title": task.get("title") or None,
+                        "key": task.get("key") or None,
+                        "owner": {"id": "u_2", "login": graphs[child].get("owner"),
+                                  "name": None},
+                        "url": "%s/g/%s" % (fake.url, child), "rev": graphs[child]["rev"],
+                        "updated_at": stamp,
+                        "items": {k: s[k] for k in ("total", "done", "waiting")},
+                        "status": s["status"]})
+        return 200, {"subgraphs": out}
+
+    def parents(_handler, _body, m):
+        gid = m.group(1)
+        if gid not in graphs:
+            return error(404, "not_found")
+        out = [{"graph": pid, "item": it["id"],
+                "title": (g["snapshot"].get("task") or {}).get("title") or None,
+                "item_title": it.get("title") or "", "url": "%s/g/%s" % (fake.url, pid)}
+               for pid, g in graphs.items() for it in g["snapshot"].get("items") or []
+               if it.get("sub") == gid]
+        return 200, {"parents": out}
+
+    fake.handle("GET", r"/api/v1/graphs/([a-z0-9]+)/snapshot", snapshot)
+    fake.handle("GET", r"/api/v1/graphs/([a-z0-9]+)/subgraphs", subgraphs)
+    fake.handle("GET", r"/api/v1/graphs/([a-z0-9]+)/parents", parents)
+
+
 class FakeProxy:
     """A forward proxy: plain requests by absolute URI and CONNECT tunnels. Records what
     it was asked for. For tests only: it connects wherever it is told."""

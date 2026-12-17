@@ -7,6 +7,7 @@ hub (Go) and fm (Python) implement the same rules and run the same fixtures.
 """
 from __future__ import annotations
 
+import copy
 import io
 import ipaddress
 import json
@@ -60,6 +61,7 @@ def is_url(value: str) -> bool:
 # an unpaired surrogate: fm check lets it through, but it cannot be encoded as UTF-8
 SURROGATE = re.compile("[\ud800-\udfff]")
 SNAPSHOT_BYTES = 1048576
+GRAPH_ID = re.compile(r"[a-z0-9]{1,64}")
 HOST_MIN = 4  # shorter host names are not replaced: they match ordinary words
 ENTRY_KINDS = ("decision", "question", "answer", "handoff", "blocker", "comment", "move")
 CHANNEL_KINDS = {"agent": {"decision", "question", "answer", "handoff", "blocker"},
@@ -135,6 +137,8 @@ def snapshot_problems(snap, prefix: str = "snapshot") -> list[tuple]:
             elif len(value) < node.get("min", 0):
                 problems.append(("invalid", path, None))
             elif node.get("url") and not is_url(value):
+                problems.append(("invalid", path, None))
+            elif node.get("format") == "graph-id" and not GRAPH_ID.fullmatch(value):
                 problems.append(("invalid", path, None))
             elif node.get("ref") and value not in ids.get(node["ref"], set()):
                 problems.append(("invalid", path, None))
@@ -257,6 +261,8 @@ def prepare(local: dict, context: dict, base_rev: int | None = None) -> dict:
                 raise PrepareError("invalid", path)
             if len(value) > node.get("max", len(value)):
                 raise PrepareError("too_long", path)
+            if node.get("format") == "graph-id" and not GRAPH_ID.fullmatch(value):
+                raise PrepareError("invalid", path)
             return value
         low, high = node.get("min"), node.get("max")
         if ("enum" in node and value not in node["enum"]) \
@@ -517,7 +523,11 @@ class SnapshotTests(unittest.TestCase):
         for case in cases:
             with self.subTest(case["name"]):
                 self.assertEqual(request_problems(case["endpoint"], case["request"]), [])
-                self.assertEqual(model.validate(case["request"]["snapshot"]), [])
+                # in a snapshot `sub` is the hub graph id (a string), not the local object
+                snap = copy.deepcopy(case["request"]["snapshot"])
+                for it in snap.get("items") or []:
+                    it.pop("sub", None)
+                self.assertEqual(model.validate(snap), [])
 
     def test_invalid_requests(self):
         cases = load("snapshot/invalid.json")

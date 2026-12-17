@@ -1,14 +1,15 @@
 """The `fm` command: one short command per graph update, one short line of output."""
 from __future__ import annotations
 
+import functools
+import html
 import json
 import re
-import shutil
 import sys
 import webbrowser
 from pathlib import Path
 
-from . import model, sandbox, settings, store
+from . import model, sandbox, settings, store, subgraphs
 from .model import GraphError
 
 USAGE = """\
@@ -28,6 +29,9 @@ usage: fm [--root DIR] TASK COMMAND [ARGS]   (arguments are key=value)
   add ID TITLE [group= session= stage= status= after=DEP,DEP summary= wait=]
          [detail=TEXT]... [file=PATH]... [link=LABEL|HREF]...
   rm ID
+  sub ID TARGET|-         link an item to a subgraph (a task folder next to this one, a hub
+         graph URL or id); its status then follows the subgraph (no manual status or
+         stage). sub ID -  unlinks
   dep ID (+DEP | -DEPID)... [note=TEXT]      DEP is ID[@STAGE][:part]
   group ID [title=] [estimate=]
   session ID [name= dir= note= queue=a,b,c]
@@ -131,6 +135,20 @@ def _check_status(value: str) -> str:
     return value
 
 
+class LinkedItem(GraphError):
+    """A hand status change on an item that follows a subgraph; _run adds the task name."""
+
+    def __init__(self, iid: str, sub: dict) -> None:
+        super().__init__("")
+        self.iid = iid
+        self.what = sub.get("task") or sub.get("hub")
+
+
+def _refuse_linked(it: dict) -> None:
+    if isinstance(it.get("sub"), dict):
+        raise LinkedItem(it.get("id"), it["sub"])
+
+
 def _apply_stage_status(graph: dict, it: dict, stage, status, wait) -> list[str]:
     """Shared by `set` and `add`; returns "key=value" words for the message."""
     old_status = it.get("status")
@@ -224,6 +242,8 @@ def _cmd_set(folder: Path, args: list[str]):
 
     def change(graph: dict) -> str:
         it = _find_item(graph, pos[0])
+        if "status" in o or "stage" in o:
+            _refuse_linked(it)  # a stage can finish the item, so it counts as a status change
         words = _apply_stage_status(graph, it, _one(o, "stage"), _one(o, "status"),
                                     _one(o, "wait"))
         for key in ("summary", "title"):
@@ -247,6 +267,7 @@ def _shortcut(name: str, folder: Path, args: list[str]):
 
     def change(graph: dict) -> str:
         it = _find_item(graph, pos[0])
+        _refuse_linked(it)
         stage = status = wait = None
         if name == "start":
             status = "doing"
@@ -356,6 +377,36 @@ def _cmd_dep(folder: Path, args: list[str]):
     return store.update(folder, change)
 
 
+def _cmd_sub(folder: Path, args: list[str], err=None):
+    pos, _ = _parse_args(args, set(), min_pos=2, max_pos=2, cmd="sub")
+    iid, target = pos
+    if target != "-":
+        # the hub is asked before the graph is locked: a slow hub must not hold up other writers
+        _find_item(store.load(folder), iid)
+        warning = subgraphs.check_hub(folder, subgraphs.parse_target(target, folder),
+                                      "flagman-fm/%s" % _plugin_version())
+        if warning and err is not None:
+            err.write("warning: %s\n" % warning)
+            if sandbox.active():
+                err.write(sandbox.HUB_HINT)
+
+    def change(graph: dict) -> str:
+        it = _find_item(graph, iid)
+        if target == "-":
+            if "sub" not in it:
+                raise GraphError("item '%s' has no subgraph link" % iid)
+            del it["sub"]  # the status stays as last computed and is kept by hand again
+            return subgraphs.text(graph, "unlinked") % iid
+        sub = subgraphs.parse_target(target, folder)
+        subgraphs.check_cycle(folder, sub)
+        it["sub"] = sub
+        # the history goes to the hub with the snapshot: a hub id, never a folder name
+        return subgraphs.text(graph, "linked") % (iid, sub.get("hub") or
+                                                  subgraphs.text(graph, "local"))
+
+    return store.update(folder, change)
+
+
 def _cmd_group(folder: Path, args: list[str]):
     pos, o = _parse_args(args, {"title", "estimate"}, min_pos=1, max_pos=1, cmd="group")
 
@@ -424,7 +475,7 @@ def _cmd_conflict(folder: Path, args: list[str]):
 
 
 _UPDATE_COMMANDS = {"import": _cmd_import, "set": _cmd_set, "add": _cmd_add,
-                    "rm": _cmd_rm, "dep": _cmd_dep, "group": _cmd_group,
+                    "rm": _cmd_rm, "dep": _cmd_dep, "sub": _cmd_sub, "group": _cmd_group,
                     "session": _cmd_session, "conflict": _cmd_conflict,
                     **{n: (lambda f, a, n=n: _shortcut(n, f, a))
                        for n in ("start", "done", "ask", "next")}}
@@ -447,6 +498,37 @@ def _version() -> str:
     return "flagman %s" % _plugin_version()
 
 
+# The page template carries this empty tag; the copy in the task folder gets the configured hub
+# address in it, so an item linked to a hub graph links to its hub page. The address comes from
+# ~/.flagman/config.json each time the copy is written, never from the graph file: the task
+# folder may be kept in git and shared between machines with different hubs (or none).
+HUB_META = b'<meta name="flagman-hub" content="">'
+
+
+def _hub_base() -> str:
+    """The configured hub address (http/https, no trailing slash), or "" while the hub is off."""
+    if not store.hub_on():
+        return ""
+    try:
+        from . import hubhome
+        value = (hubhome.load_config() or {}).get("hub")
+    except Exception:  # a broken config must not break the page
+        return ""
+    if not isinstance(value, str) or not value.lower().startswith(("http://", "https://")):
+        return ""
+    return value.rstrip("/")
+
+
+def _page_bytes() -> bytes:
+    """The page copy: the template, with the hub address when one is configured."""
+    page = PAGE_TEMPLATE.read_bytes()
+    base = _hub_base()
+    if base:
+        tag = '<meta name="flagman-hub" content="%s">' % html.escape(base, quote=True)
+        page = page.replace(HUB_META, tag.encode("utf-8"), 1)
+    return page
+
+
 def _cmd_open(folder: Path, args: list[str], out) -> int:
     if any(a != "--no-browser" for a in args):
         raise UsageError("open takes only --no-browser")
@@ -454,7 +536,7 @@ def _cmd_open(folder: Path, args: list[str], out) -> int:
         raise GraphError("page template not found: %s" % PAGE_TEMPLATE)
     target = folder / "taskgraph.html"
     try:
-        shutil.copyfile(PAGE_TEMPLATE, target)
+        target.write_bytes(_page_bytes())
     except OSError as exc:
         raise GraphError("cannot write %s: %s" % (target, exc)) from None
     out.write("%s\n" % target)
@@ -471,9 +553,11 @@ def _refresh_page(folder: Path) -> None:
     """
     target = folder / "taskgraph.html"
     try:
-        if not target.is_file() or target.read_bytes() == PAGE_TEMPLATE.read_bytes():
+        if not target.is_file():
             return
-        shutil.copyfile(PAGE_TEMPLATE, target)
+        page = _page_bytes()
+        if target.read_bytes() != page:
+            target.write_bytes(page)
     except OSError:
         pass
 
@@ -534,12 +618,16 @@ def _run(argv: list[str], cwd: str, out, err) -> int:
     if command == "show":
         ids, _ = _parse_args(rest, set(), cmd="show")
         graph = store.load(folder)
+        # refreshes the graph first (and rewrites it only if a subgraph moved), so the lines
+        # below already show the fresh statuses
+        sub_lines = subgraphs.show_lines(graph, folder, ids or None)
         if ids:
             lines = []
             for iid in ids:
                 lines += _item_lines(graph, _find_item(graph, iid))
         else:
             lines = model.summary_lines(graph)
+        lines += sub_lines
         if store.hub_on():  # one stat while the hub is off
             from . import hubjournal, hubstate
             lines += hubstate.show_lines(folder)
@@ -568,7 +656,13 @@ def _run(argv: list[str], cwd: str, out, err) -> int:
         err.write("\n".join(problems) + "\n")
         return 1
     handler = _cmd_init if command == "init" else _UPDATE_COMMANDS[command]
-    graph, msg = handler(folder, rest)
+    if command == "sub":
+        handler = functools.partial(_cmd_sub, err=err)
+    try:
+        graph, msg = handler(folder, rest)
+    except LinkedItem as exc:
+        raise GraphError("the status of %s comes from subgraph %s; unlink it first: "
+                         "fm %s sub %s -" % (exc.iid, exc.what, task, exc.iid)) from None
     _refresh_page(folder)
     out.write("ok: %s (rev %d)\n" % (msg, graph["task"]["rev"]))
     return 0

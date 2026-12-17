@@ -66,6 +66,14 @@
       offline: "Не отправлено: нет связи с хабом. Текст на месте, попробуйте ещё раз.",
       itemGone: "Этого пункта уже нет в графе: запись не отправлена.",
       refused: function (m) { return "Хаб не принял запись: " + m; },
+      parents: "Родительские графы",
+      subgraph: "Подграф",
+      subProgress: function (done, total) { return "подграф: " + done + " из " + total; },
+      subWaiting: function (n) { return "ждут: " + n; },
+      subGone: "подграф недоступен",
+      subCycle: "Связи подграфов замыкаются в цикл или слишком глубоки: пункт, на котором обход остановился, взят как записан у владельца.",
+      subOpen: "Открыть",
+      ownerStill: function (state) { return "в графе владельца ещё " + state.toLowerCase(); },
       status: { todo: "не начата", doing: "в работе", "wait-me": "ждёт ответа", review: "на ревью", done: "готово" },
       statusLabel: "Сменить статус", noStage: "ни одной", cancel: "Отмена", undo: "Отменить",
       transitions: { todo: "Вернуть в план", doing: "Взять в работу", review: "Отправить на ревью", "wait-me": "Запросить ответ…", done: "Завершить" },
@@ -76,6 +84,8 @@
       stageOf: function (name) { return "стадия " + name; },
       questionPh: "Вопрос к владельцу: обязателен, когда пункт ждёт ответа…", notePh: "Заметка, если нужна…",
       moveBtn: "Перенести",
+      subMoveOff: "Статус и стадию этого пункта задаёт подграф: здесь их не меняют.",
+      subgraphStatus: "Статус этого пункта теперь берётся из подграфа.",
       graphChanged: "Граф изменился, пока вы выбирали: проверьте и повторите.",
       pending: function (to) { return "Ждёт fm владельца: → " + to; },
       notApplied: function (to) { return "Не применено: владелец изменил пункт (просили → " + to + ")"; },
@@ -136,6 +146,14 @@
       offline: "Not sent: no connection to the hub. The text is still here; try again.",
       itemGone: "This item is no longer in the graph: the note was not sent.",
       refused: function (m) { return "The hub did not take it: " + m; },
+      parents: "Parent graphs",
+      subgraph: "Subgraph",
+      subProgress: function (done, total) { return "subgraph: " + done + " of " + total; },
+      subWaiting: function (n) { return "waiting: " + n; },
+      subGone: "subgraph unavailable",
+      subCycle: "The subgraph links loop or go too deep: the item where the walk stopped is taken as its owner recorded it.",
+      subOpen: "Open",
+      ownerStill: function (state) { return "the owner's graph still says " + state.toLowerCase(); },
       status: { todo: "not started", doing: "in progress", "wait-me": "waiting for an answer", review: "in review", done: "done" },
       statusLabel: "Change status", noStage: "none yet", cancel: "Cancel", undo: "Undo",
       transitions: { todo: "Return to plan", doing: "Start work", review: "Send for review", "wait-me": "Request an answer…", done: "Mark done" },
@@ -146,6 +164,8 @@
       stageOf: function (name) { return "stage " + name; },
       questionPh: "A question for the owner: needed when the item waits for an answer…", notePh: "A note, if you like…",
       moveBtn: "Move",
+      subMoveOff: "This item's status and stage come from its subgraph: they are not changed here.",
+      subgraphStatus: "This item's status now follows its subgraph.",
       graphChanged: "The graph changed while you were choosing: check and try again.",
       pending: function (to) { return "Waiting for the owner's fm: → " + to; },
       notApplied: function (to) { return "Not applied: the owner changed the item (asked → " + to + ")"; },
@@ -249,6 +269,7 @@
   let maxSeq = 0;
   let G = null, STAGES = [], LAST = -1, byId = dict(), sessById = dict(), groupIdx = dict(), dependents = dict(), counts = dict();
   let depth = dict(), cols = [], answeredBy = dict(), lastMove = dict();
+  let subs = dict(), parents = []; // GET /subgraphs by item id; GET /parents
   let hist = null; // the history of the open card's item: {id, rev, changes, more}
 
   // The graph and list keep their viewport when a panel opens.
@@ -405,6 +426,9 @@
   function depMet(d) {
     const t = byId[d.id]; if (!t) return false;
     const need = d.stage == null ? LAST : d.stage;
+    // The owner recorded the item done (at the last stage), but its subgraph was reopened since:
+    // that stage is stale, so only the live status counts and the dependents wait again.
+    if (t.recorded === "done" && t.status !== "done") return false;
     return t.status === "done" || t.stage >= need;
   }
   function stateOf(it) {
@@ -438,8 +462,52 @@
   function stageOfItem(it) { return typeof it.stage === "number" ? it.stage : -1; }
   function isAt(it, p) { return !!p && it.status === p.status && stageOfItem(it) === p.stage; }
 
+  // ---- subgraphs ----
+
+  // The hub's live summary of the graph an item links to (GET /subgraphs), or null: none read
+  // yet, or one read for a link the item no longer has.
+  function subOf(it) {
+    const x = it.sub != null && own(subs, it.id) ? subs[it.id] : null;
+    return x && x.graph === it.sub ? x : null;
+  }
+  // The status the hub computes from the subgraph replaces the recorded one before anything
+  // reads it, so the item's mark, the readiness of the items that depend on it and the
+  // progress all agree. The recorded status is kept to say when the owner's graph lags.
+  function liveStatuses() {
+    G.items.forEach(function (it) {
+      if (!own(it, "recorded")) it.recorded = it.status;
+      const x = subOf(it);
+      it.status = (x && x.available && oneOf(x.status, STATUSES)) || it.recorded;
+    });
+  }
+  // "subgraph: 2 of 3 · waiting: 1 · @ivan", or that it is unavailable; null without a summary.
+  function subLabel(it) {
+    const x = subOf(it);
+    if (!x) return null;
+    if (!x.available) return tr.subGone;
+    const n = x.items || {};
+    return [tr.subProgress(n.done || 0, n.total || 0), n.waiting ? tr.subWaiting(n.waiting) : "",
+      x.owner ? "@" + x.owner.login : ""].filter(Boolean).join(" · ");
+  }
+  // The short mark on a node: "▸ 2/3".
+  function subMark(it) {
+    const x = subOf(it), n = (x && x.items) || {};
+    return "▸" + (x && x.available ? " " + (n.done || 0) + "/" + (n.total || 0) : "");
+  }
+  // "the owner's graph still says not started" while the recorded status lags the live one.
+  function lagNote(it) {
+    return it.recorded !== it.status && own(tr.state, it.recorded) ? tr.ownerStill(tr.state[it.recorded]) : null;
+  }
+  // A link to another graph of this hub; the id is data, so it is encoded.
+  function graphLink(id, label) {
+    const a = h("a", null, label);
+    a.href = "/g/" + encodeURIComponent(id);
+    return a;
+  }
+
   function buildModel() {
     G.items = G.items || [];
+    liveStatuses();
     STAGES = G.stages || []; LAST = STAGES.length - 1;
     byId = dict(); G.items.forEach(function (it, i) { it.idx = i; byId[it.id] = it; });
     sessById = dict(); (G.sessions || []).forEach(function (x) { sessById[x.id] = x; });
@@ -493,8 +561,10 @@
   // Where the newest move e of item it stands: null when there is nothing to show, else
   // whether it waits for the owner's fm or was not applied. moves is where the hub said each
   // item's newest move stood when it sent the snapshot; a move newer than that came after.
+  // An item linked to a subgraph shows none: the hub takes no new move of it, and fm applies
+  // none that came before the link.
   function moveOf(it, e, moves) {
-    if (!e || isAt(it, e.move.to)) return null;
+    if (!e || it.sub != null || isAt(it, e.move.to)) return null;
     const st = own(moves, it.id) ? moves[it.id] : null;
     if (!st || e.seq > st.seq) return { entry: e, pending: isAt(it, e.move.from) };
     if (st.seq !== e.seq || st.taken_rev != null) return null; // taken, or the hub's newest was hidden since
@@ -540,7 +610,25 @@
     setTimeout(function () { refreshQueued = false; refresh(); }, 0);
   }
 
+  // The way up from a subgraph: "↑ Payments / A3 · Mobile / M5", one link per parent item.
+  function paintParents() {
+    const nav = $("parents"), out = [], was = nav.hidden;
+    parents.forEach(function (p) {
+      if (!p || typeof p.graph !== "string") return;
+      if (out.length) out.push(" · ");
+      const a = graphLink(p.graph, [(p.title || p.graph) + " / ", h("b", null, String(p.item))]);
+      if (p.item_title) a.title = p.item_title;
+      out.push(a);
+    });
+    nav.hidden = !out.length;
+    nav.setAttribute("aria-label", tr.parents);
+    fill(nav, out.length ? [h("span", { "aria-hidden": "true" }, "↑ ")].concat(out) : null);
+    // the row takes height from the graph: one the person left alone fits the new box
+    if (nav.hidden !== was && !view.moved && box.querySelector("svg")) fit();
+  }
+
   function paintHeader() {
+    paintParents();
     const T = (G && G.task) || {};
     fill($("title"), G ? [T.key ? T.key + " · " : "", T.title || ""] : tr.loading);
     const parts = [];
@@ -647,6 +735,7 @@
         if (x === "ready") why = it.session ? tr.session + " " + it.session : tr.noSession;
         out.push(h("button", { type: "button", class: "row" + (it.id === view.sel ? " sel" : ""), "data-go": it.id },
           h("b", null, it.id), " · " + it.title, why ? h("span", { class: "why" }, " — " + trunc(why, 160)) : null,
+          it.sub != null ? h("span", { class: "subl" }, " ▸ " + [subLabel(it) || it.sub, lagNote(it)].filter(Boolean).join(" · ")) : null,
           it.move && it.move.pending ? h("span", { class: "pending", title: moveText(it) }, " ⇢ " + tr.pendingMark) : null));
       });
     });
@@ -888,7 +977,7 @@
     if (view.notes) { paintNotebook(journalEntries()); return; }
     const closer = action("close", tr.close, closeCard, "×");
     fill(cardInfo, closer, itemHead(it));
-    const mk = JSON.stringify([it.id, snap.rev, langOf(), it.move && it.move.entry.seq, !!sending.has(it.id), failures.has(it.id)]);
+    const mk = JSON.stringify([it.id, snap.rev, it.status, langOf(), it.move && it.move.entry.seq, !!sending.has(it.id), failures.has(it.id)]);
     if (mk !== moveKey) {
       if (picker && cardMove.contains(picker.trigger)) dismissPicker();
       moveKey = mk;
@@ -913,7 +1002,7 @@
   function itemHead(it) {
     const out = [h("h3", null, it.id + " · " + it.title)];
     const sess = it.session ? tr.session + " " + (sessById[it.session] ? sessById[it.session].name : it.session) : tr.noSession;
-    const meta = [it.group, sess].filter(Boolean);
+    const meta = [it.group, sess, lagNote(it)].filter(Boolean);
     if (it.status === "todo") meta.unshift(stateLabel(it));
     out.push(h("div", { class: "taskMeta" }, meta.join(" · ")));
     if (it.wait) {
@@ -929,6 +1018,7 @@
   function itemMore(it) {
     const out = [];
     if (it.summary) out.push(h("div", { class: "text" }, it.summary));
+    if (it.sub != null) out.push(h("h4", null, tr.subgraph), subCard(it));
     if (it.deps && it.deps.length) {
       out.push(h("h4", null, tr.dependsOn), h("ul", null, it.deps.map(function (d) {
         const t = byId[d.id];
@@ -947,6 +1037,20 @@
     if (it.details && it.details.length) out.push(h("h4", null, tr.details), h("ul", null, it.details.map(function (d) { return h("li", { class: "text" }, d); })));
     if (it.links && it.links.length) out.push(h("h4", null, tr.links), h("ul", null, it.links.map(function (l) { return h("li", null, link(l.href, l.label || l.href)); })));
     return out;
+  }
+
+  // The card's block on the subgraph: its name, owner, progress, those waiting, the way there.
+  function subCard(it) {
+    const x = subOf(it);
+    if (!x) return h("p", null, graphLink(it.sub, it.sub));
+    if (!x.available) return h("p", { class: "muted" }, tr.subGone + " (" + x.graph + ")");
+    const n = x.items || {};
+    return h("div", { class: "subcard" },
+      h("div", null, graphLink(x.graph, (x.key ? x.key + " · " : "") + (x.title || x.graph))),
+      h("div", { class: "meta" }, [tr.subProgress(n.done || 0, n.total || 0), n.waiting ? tr.subWaiting(n.waiting) : "",
+        x.owner ? tr.owner + " " + person(x.owner) : ""].filter(Boolean).join(" · ")),
+      x.cycle ? h("p", { class: "muted" }, tr.subCycle) : null,
+      h("div", null, graphLink(x.graph, tr.subOpen + " →")));
   }
 
   function notesList(mine) {
@@ -1002,6 +1106,11 @@
   const sending = new Map(), failures = new Map();
   const notices = h("div", { class: "notices", "aria-live": "polite" });
   mainBox.append(notices);
+  function sayFailed(id, error) {
+    const notice = h("div", { class: "toast bad", role: "alert" }, id + " · " + error,
+      action("cancel", tr.close, () => notice.remove(), icon("cross")));
+    notices.append(notice);
+  }
   function requestMove(it, status, rev, note, draftId) {
     if (sending.has(it.id) || (it.move && it.move.pending)) return;
     const body = { kind: "move", item: it.id, base_rev: rev, status, stage: stageAfter(it, status) };
@@ -1033,25 +1142,24 @@
         }
         if (r.status === 401) { signIn(); finish(); return; }
         const err = (r.data && r.data.error) || {};
-        if (err.code === "rev_conflict") {
+        if (err.code === "rev_conflict" || err.code === "subgraph_status") {
+          // the graph moved on, or the item got linked to a subgraph meanwhile: read it again
           wantRev = Math.max(wantRev, (err.details && err.details.rev) || 0);
           pullSnapshot();
-          finish(tr.graphChanged);
+          // a linked item cannot be moved again, which is what clears a kept error: say this one once
+          if (err.code === "subgraph_status") finish(tr.subgraphStatus, true); else finish(tr.graphChanged);
           return;
         }
         finish(err.code === "invalid" && err.field === "item" ? tr.itemGone : tr.refused(err.message || ("HTTP " + r.status)));
       }, function () { finish(tr.offline); });
     }
-    function finish(error) {
+    function finish(error, once) {
       sending.delete(it.id);
       toast.remove();
       if (error) {
-        failures.set(it.id, { text: JSON.stringify(body), key, error });
-        if (view.sel !== it.id) {
-          const notice = h("div", { class: "toast bad", role: "alert" }, it.id + " · " + error,
-            action("cancel", tr.close, () => notice.remove(), icon("cross")));
-          notices.append(notice);
-        }
+        const said = once || view.sel !== it.id;
+        if (!once) failures.set(it.id, { text: JSON.stringify(body), key, error, said });
+        if (said) sayFailed(it.id, error);
       }
       queueRefresh();
     }
@@ -1088,7 +1196,21 @@
     p.place();
     ta.focus({ preventScroll: true });
   }
+  // An item linked to a subgraph has no menu: its status and stage come from the subgraph.
+  function linkedStatus(it) {
+    // A move that failed before the item got linked cannot be retried: say why once and drop it.
+    const failed = failures.get(it.id);
+    if (failed) {
+      failures.delete(it.id);
+      if (!failed.said) sayFailed(it.id, failed.error);
+    }
+    return [h("div", { class: "inlineControls" },
+      h("span", { class: "linkedStatus state-" + it.status }, stateIcon(it.status), h("span", null, tr.status[it.status] || it.status)),
+      it.recorded === it.status ? stageMeter(it) : null), // the recorded stage is stale while the statuses differ
+    h("p", { class: "muted" }, tr.subMoveOff)];
+  }
   function mover(it) {
+    if (it.sub != null) return linkedStatus(it);
     const rev = snap.rev, queued = sending.get(it.id);
     const pending = it.move && it.move.pending;
     const shown = queued ? queued.body : pending ? it.move.entry.move.to : it;
@@ -1495,13 +1617,16 @@
       const g = s("g", { class: "node st-" + it.state, "data-id": it.id, role: "button", tabindex: 0, transform: "translate(" + xy(p.u, p.v) + ")" },
         s("title", { class: "ntip" }),
         s("rect", { class: "box", width: w, height: ht, rx: 8 }), s("rect", { class: "tint", width: w, height: ht, rx: 8 }),
-        s("text", { class: "nid", x: 10, y: 16 }, it.id, cf ? s("tspan", { class: "cfmark", dx: 5 }, "⚠" + (cf > 1 ? cf : "")) : null),
+        s("text", { class: "nid", x: 10, y: 16 }, it.id, cf ? s("tspan", { class: "cfmark", dx: 5 }, "⚠" + (cf > 1 ? cf : "")) : null,
+          it.sub != null ? s("tspan", { class: "submark", dx: 5 }, subMark(it)) : null),
         s("text", { class: "nmeta", x: w - 8, y: 15, "text-anchor": "end" }, [it.group, it.session].filter(Boolean).join(" · ")),
         s("text", { class: "ntitle", x: 12, y: 42 }, trunc(it.title, TB ? 23 : 25)));
       const step = Math.min(12, (w * .36) / STAGES.length);
       STAGES.forEach(function (x, i) {
-        const on = it.status === "done" || i <= it.stage;
-        const active = i === it.stage + 1 && (it.status === "doing" || it.status === "review");
+        // the recorded stage is stale while a linked item's live status differs from the recorded one
+        const stale = it.recorded !== it.status;
+        const on = it.status === "done" || (!stale && i <= it.stage);
+        const active = !stale && i === it.stage + 1 && (it.status === "doing" || it.status === "review");
         g.append(s("rect", { class: "sd" + (on ? " on" : active ? " active" : ""), x: 12 + i * step, y: ht - 16, width: step * .78, height: 4, rx: 2 }, s("title", null, x)));
       });
       g.append(s("text", { class: "nmeta nstate", x: w - 12, y: ht - 11, "text-anchor": "end" }));
@@ -1521,7 +1646,7 @@
       const pending = !!it.move && it.move.pending;
       n.classList.toggle("pending", pending);
       n.querySelector(".nstate").textContent = (pending ? "⇢ " : "") + stateLabel(it);
-      n.querySelector(".ntip").textContent = it.id + " · " + it.title + " — " + stateLabel(it);
+      n.querySelector(".ntip").textContent = [it.id + " · " + it.title + " — " + stateLabel(it), subLabel(it), lagNote(it)].filter(Boolean).join(" · ");
     });
     sizeNodes();
   }
@@ -1751,11 +1876,46 @@
           snap = r.data;
           showError("");
           render();
+          if (hasSubs()) pullSubgraphs(); // the links may be new
         } else if (r.status !== 304) { failed(r); return; }
         if (snap && snap.rev < wantRev) pullSnapshot();
       }, function () { later(null); });
     };
     attempt();
+  }
+
+  // The summaries of the subgraphs: after a snapshot that links to any, and on the stream's
+  // subgraph event. One GET at a time; a call while one is out reads again after it, since
+  // the answer on its way may be older than the change.
+  let subPulling = false, subAgain = false;
+  function hasSubs() { return !!G && G.items.some(function (it) { return it.sub != null; }); }
+  function pullSubgraphs() {
+    if (gone) return;
+    if (subPulling) { subAgain = true; return; }
+    subPulling = true; subAgain = false;
+    let delay = 3000;
+    const later = function (r) { setTimeout(attempt, pause(r, delay)); delay = Math.min(delay * 2, 60000); };
+    const attempt = function () {
+      if (gone) { subPulling = false; return; }
+      call("GET", api("/subgraphs")).then(function (r) {
+        if (retryable(r)) { later(r); return; }
+        subPulling = false;
+        if (r.status === 200 && r.data && Array.isArray(r.data.subgraphs)) {
+          subs = dict();
+          r.data.subgraphs.forEach(function (x) { if (x && typeof x.item === "string") subs[x.item] = x; });
+          render();
+        } else if (r.status === 401 || r.status === 404) { failed(r); return; }
+        if (subAgain) pullSubgraphs();
+      }, function () { later(null); });
+    };
+    attempt();
+  }
+  // The parents, for the header: when the page opens and when it reconnects.
+  function pullParents() {
+    if (gone) return;
+    call("GET", api("/parents")).then(function (r) {
+      if (r.status === 200 && r.data && Array.isArray(r.data.parents)) { parents = r.data.parents; paintParents(); }
+    }, function () { });
   }
 
   // Entries over REST (after a reset, or while the hub refuses the stream): from the last
@@ -1798,6 +1958,7 @@
       pullSnapshot();
     });
     es.addEventListener("entry", function (e) { addEntry(JSON.parse(e.data)); });
+    es.addEventListener("subgraph", function () { if (hasSubs()) pullSubgraphs(); });
     es.addEventListener("reset", function () { wantRev = 0; if (snap) snap.rev = -1; pullSnapshot(); pullEntries(); });
     es.addEventListener("deleted", function () { graphGone(); });
     es.addEventListener("error", function () {
@@ -1809,6 +1970,8 @@
       // refused (too many streams, the hub restarting): the page still loads what it can
       pullSnapshot();
       pullEntries();
+      if (hasSubs()) pullSubgraphs();
+      pullParents();
       call("GET", api()).then(function (r) {
         if (r.status === 200) { meta = r.data; paintHeader(); } else if (r.status === 401 || r.status === 404) { failed(r); return; }
         setTimeout(connect, pause(null, retry));
@@ -1835,6 +1998,7 @@
     }
     try { sessionStorage.removeItem("fm-signin"); } catch (e) { }
     pullSnapshot();
+    pullParents();
     connect();
-  }, function () { pullSnapshot(); connect(); });
+  }, function () { pullSnapshot(); pullParents(); connect(); });
 })();

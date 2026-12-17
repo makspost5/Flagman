@@ -105,6 +105,7 @@ var (
 	ErrWrongChannel  = errors.New("this kind of entry is not written from here")
 	ErrNoHide        = errors.New("only the author of the entry, or an admin on the web, may hide it")
 	ErrHideRecord    = errors.New("a hide record cannot be hidden")
+	ErrSubgraphMove  = errors.New("the status and stage of this item come from its subgraph")
 )
 
 // RevConflict is a PUT based on another revision than the one the hub holds.
@@ -162,6 +163,38 @@ type itemCount struct {
 	Total   int `json:"total"`
 	Done    int `json:"done"`
 	Waiting int `json:"waiting"`
+}
+
+// subgraphInfo is one linked item of GET /api/v1/graphs/{id}/subgraphs. The details are there
+// only when the subgraph is available: a nil embedded pointer adds no fields to the JSON.
+type subgraphInfo struct {
+	Item      string `json:"item"`
+	Graph     string `json:"graph"`
+	Available bool   `json:"available"`
+	Cycle     bool   `json:"cycle"`
+	*subgraphDetail
+}
+
+type subgraphDetail struct {
+	Title     *string    `json:"title"`
+	Key       *string    `json:"key"`
+	Owner     userObject `json:"owner"`
+	URL       string     `json:"url"`
+	Rev       int64      `json:"rev"`
+	UpdatedAt string     `json:"updated_at"`
+	Items     itemCount  `json:"items"`
+	Status    string     `json:"status"`
+}
+
+// parentInfo is one item of GET /api/v1/graphs/{id}/parents: an item of another graph that
+// shows this graph's progress.
+type parentInfo struct {
+	Graph     string  `json:"graph"`
+	Item      string  `json:"item"`
+	Title     *string `json:"title"`
+	ItemTitle string  `json:"item_title"`
+	URL       string  `json:"url"`
+	updatedAt string
 }
 
 type listOptions struct {

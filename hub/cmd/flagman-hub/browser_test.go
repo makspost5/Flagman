@@ -768,3 +768,376 @@ func jsString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }
+
+// needBrowser is the browser for a test in a real browser. The test is skipped when no
+// Chromium-based browser is found, unless FLAGMAN_HUB_TEST_BROWSER_REQUIRED is set (CI on Linux).
+func needBrowser(t *testing.T) string {
+	t.Helper()
+	browser := findBrowser()
+	if browser == "" {
+		if os.Getenv("FLAGMAN_HUB_TEST_BROWSER_REQUIRED") != "" {
+			t.Fatal("no browser found; set FLAGMAN_HUB_TEST_BROWSER")
+		}
+		t.Skip("no Chromium-based browser; set FLAGMAN_HUB_TEST_BROWSER")
+	}
+	return browser
+}
+
+// testHub is a hub for a test in a browser, and the listener of the stand-in for
+// oauth2-proxy in front of it that the browser talks to: each test serves its own proxy there.
+type testHub struct {
+	t     *testing.T
+	base  string // the front's address: the origin the browser sees
+	hub   string // the hub's own address
+	front net.Listener
+}
+
+func startTestHub(t *testing.T) *testHub {
+	t.Helper()
+	front, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := "http://" + front.Addr().String()
+	cfg := config.Config{Addr: "127.0.0.1:0", DataDir: t.TempDir(), LogLevel: slog.LevelInfo, BaseURL: base,
+		TrustedProxies: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}}
+	ctx, cancel := context.WithCancel(context.Background())
+	addrc := make(chan string, 1)
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, cfg, slog.New(slog.DiscardHandler), func(a string) { addrc <- a }) }()
+	var hubAddr string
+	select {
+	case hubAddr = <-addrc:
+	case err := <-done:
+		cancel()
+		t.Fatalf("serve: %v", err)
+	case <-time.After(10 * time.Second):
+		cancel()
+		t.Fatal("hub did not start")
+	}
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	return &testHub{t: t, base: base, hub: "http://" + hubAddr, front: front}
+}
+
+// send sends a request to the hub as that person, from the hub's own pages. It may be called
+// from any goroutine.
+func (th *testHub) send(login, method, path string, body any) (int, []byte, error) {
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, th.hub+path, rd)
+	req.Header.Set("X-Forwarded-User", login)
+	req.Header.Set("X-Forwarded-Preferred-Username", login)
+	req.Header.Set("Origin", th.base)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	out, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, out, nil
+}
+
+// as is send from the test's goroutine: a failure to send ends the test.
+func (th *testHub) as(login, method, path string, body any) (int, []byte) {
+	th.t.Helper()
+	code, out, err := th.send(login, method, path, body)
+	if err != nil {
+		th.t.Fatal(err)
+	}
+	return code, out
+}
+
+// headless opens page in the browser with args (--dump-dom, --screenshot=...) and returns
+// what it printed.
+func headless(t *testing.T, browser, page string, args ...string) (stdout, stderr string) {
+	t.Helper()
+	cmdCtx, stop := context.WithTimeout(context.Background(), 90*time.Second)
+	defer stop()
+	args = append([]string{"--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+		"--user-data-dir=" + t.TempDir(), "--virtual-time-budget=10000"}, append(args, page)...)
+	cmd := exec.CommandContext(cmdCtx, browser, args...)
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil && out.Len() == 0 && !strings.HasPrefix(args[len(args)-2], "--screenshot") {
+		t.Fatalf("browser: %v\n%s", err, errb.String())
+	}
+	return out.String(), errb.String()
+}
+
+// TestSubgraphPageInBrowser opens the page of a graph whose item A3 links to the graph B, and
+// the page of B: A3 carries B's progress and a link to it, shows the status the hub computes
+// from B everywhere (so A4, which depends on A3, follows it), takes B's changes without a
+// reload, and B's header leads back to both of its parents. Titles with markup stay text.
+func TestSubgraphPageInBrowser(t *testing.T) {
+	browser := needBrowser(t)
+	th := startTestHub(t)
+
+	publish := func(login string, snap map[string]any) string {
+		t.Helper()
+		code, out := th.as(login, "POST", "/api/v1/graphs", map[string]any{"snapshot": snap})
+		if code != http.StatusCreated {
+			t.Fatalf("publish: %d %s", code, out)
+		}
+		var g struct{ ID string }
+		if err := json.Unmarshal(out, &g); err != nil {
+			t.Fatal(err)
+		}
+		return g.ID
+	}
+	// B: two of three items done, the third one as given.
+	subSnap := func(third string) map[string]any {
+		stage := -1
+		if third == "done" {
+			stage = 1
+		}
+		return map[string]any{
+			"version": 1, "lang": "en",
+			"task":   map[string]any{"key": "T-2", "title": "Worker " + xss("subtitle")},
+			"stages": []any{"plan", "code"},
+			"items": []any{
+				map[string]any{"id": "B1", "title": "One " + xss("b1"), "stage": 1, "status": "done"},
+				map[string]any{"id": "B2", "title": "Two", "stage": 1, "status": "done"},
+				map[string]any{"id": "B3", "title": "Three", "stage": stage, "status": third},
+			},
+		}
+	}
+	b := publish("ivan", subSnap("todo"))
+	a := publish("maria", map[string]any{
+		"version": 1, "lang": "ru",
+		"task":   map[string]any{"key": "T-1", "title": "Payments " + xss("parent")},
+		"stages": []any{"plan", "code"},
+		"items": []any{
+			// recorded as not started: the hub computes "doing" from B
+			map[string]any{"id": "A3", "title": "Retry " + xss("a3"), "stage": -1, "status": "todo", "sub": b},
+			map[string]any{"id": "A4", "title": "After", "stage": -1, "status": "todo",
+				"deps": []any{map[string]any{"id": "A3"}}},
+		},
+	})
+	c := publish("ivan", map[string]any{
+		"version": 1, "lang": "en",
+		"task":   map[string]any{"title": "Mobile " + xss("other")},
+		"stages": []any{"plan", "code"},
+		"items":  []any{map[string]any{"id": "M5", "title": "App " + xss("m5"), "stage": -1, "status": "todo", "sub": b}},
+	})
+
+	// The proxy: maria on every request, /xss-hit counted. The first stream of each run stays
+	// open for two seconds (the browser dumps the page only once no request is open), later
+	// ones get 204. On a live run B is finished while that stream is open, and the proxy
+	// notes whether the page read the summaries again before the stream ended, which only
+	// the stream's subgraph event can make it do.
+	target, _ := url.Parse(th.hub)
+	rp := httputil.NewSingleHostReverseProxy(target)
+	rp.FlushInterval = -1
+	rp.ErrorLog = log.New(io.Discard, "", 0)
+	var mu sync.Mutex
+	var hits []string
+	var changes sync.WaitGroup
+	streamOpen, live, changed, byEvent := false, false, false, false
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/xss-hit" {
+			mu.Lock()
+			hits = append(hits, r.URL.RawQuery)
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.URL.Path == "/api/v1/graphs/"+a+"/subgraphs" {
+			mu.Lock()
+			if changed {
+				byEvent = true
+			}
+			mu.Unlock()
+		}
+		if strings.HasSuffix(r.URL.Path, "/stream") {
+			mu.Lock()
+			first, post := streamOpen, live
+			streamOpen, live = false, false
+			mu.Unlock()
+			if !first {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			if post {
+				changes.Add(1)
+				go func() {
+					defer changes.Done()
+					time.Sleep(500 * time.Millisecond)
+					// B3 now links to B itself: a cycle, which A3's card notes
+					finished := subSnap("done")
+					finished["items"].([]any)[2].(map[string]any)["sub"] = b
+					body := map[string]any{"base_rev": 1, "snapshot": finished}
+					if code, out, err := th.send("ivan", "PUT", "/api/v1/graphs/"+b+"/snapshot", body); err != nil || code != http.StatusOK {
+						t.Errorf("finish B: %d %s %v", code, out, err)
+					}
+					mu.Lock()
+					changed = true
+					mu.Unlock()
+				}()
+			}
+			sctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+			defer cancel()
+			r = r.WithContext(sctx)
+			defer func() {
+				mu.Lock()
+				changed = false // what the page reads after the stream ends does not count
+				mu.Unlock()
+			}()
+		}
+		r.Header.Set("X-Forwarded-User", "maria")
+		r.Header.Set("X-Forwarded-Preferred-Username", "maria")
+		rp.ServeHTTP(w, r)
+	})}
+	go srv.Serve(th.front)
+	t.Cleanup(func() { srv.Close() })
+
+	open := func(page string, withChange bool) string {
+		t.Helper()
+		mu.Lock()
+		streamOpen, live = true, withChange
+		mu.Unlock()
+		html, stderr := headless(t, browser, th.base+page, "--dump-dom")
+		changes.Wait()
+		t.Cleanup(func() {
+			if t.Failed() {
+				t.Logf("%s:\n%s\nbrowser:\n%s", page, html, stderr)
+			}
+		})
+		return html
+	}
+	node := func(html, id string) string {
+		mm := regexp.MustCompile(`<g class="node st-([a-z-]+)[^"]*" data-id="` + id + `"`).FindStringSubmatch(html)
+		if mm == nil {
+			return ""
+		}
+		return mm[1]
+	}
+
+	// The page speaks the language of the browser, which differs between machines.
+	says := func(html, ru, en string) bool { return strings.Contains(html, ru) || strings.Contains(html, en) }
+
+	// Before the change: B is two of three done, so A3 is in progress and A4 waits for it.
+	before := open("/g/"+a+"#A3", false)
+	for _, want := range []string{
+		`href="/g/` + b + `"`,
+		"Worker &lt;img src=/xss-hit?subtitle",
+		"Retry &lt;img src=/xss-hit?a3",
+	} {
+		if !strings.Contains(before, want) {
+			t.Errorf("before the change, the page lacks %q", want)
+		}
+	}
+	if !says(before, "подграф: 2 из 3", "subgraph: 2 of 3") {
+		t.Error("before the change, the page lacks the progress of B")
+	}
+	if !says(before, "в графе владельца ещё не начата", "the owner's graph still says not started") {
+		t.Error("before the change, the page does not say that the owner's snapshot lags")
+	}
+	// A3 takes its status from B: its card shows the status without the menu, and a line saying why
+	if !strings.Contains(before, `class="linkedStatus state-doing"`) {
+		t.Error("the card of A3 lacks the status computed from B")
+	}
+	if strings.Contains(before, `data-move="status"`) {
+		t.Error("the card of A3, linked to a subgraph, has the status menu")
+	}
+	if !says(before, "Статус и стадию этого пункта задаёт подграф", "status and stage come from its subgraph") {
+		t.Error("the card of A3 does not say that its status comes from the subgraph")
+	}
+	if got := node(before, "A3"); got != "doing" {
+		t.Errorf("before the change, A3 is %q, want the computed doing", got)
+	}
+	if got := node(before, "A4"); got != "blocked" {
+		t.Errorf("before the change, A4 is %q, want blocked", got)
+	}
+
+	// B is finished while the page is open: A3 is done and A4 can start, without a reload.
+	after := open("/g/"+a+"#A3", true)
+	if !says(after, "подграф: 3 из 3", "subgraph: 3 of 3") {
+		t.Error("after the change, the page lacks the progress of B")
+	}
+	if !says(after, "Связи подграфов замыкаются в цикл или слишком глубоки", "The subgraph links loop or go too deep") {
+		t.Error("after the change, A3's card lacks the note on the cycle below it")
+	}
+	if says(before, "замыкаются в цикл", "links loop or go too deep") {
+		t.Error("before the change, A3's card notes a cycle there is not")
+	}
+	if got := node(after, "A3"); got != "done" {
+		t.Errorf("after the change, A3 is %q, want done", got)
+	}
+	if got := node(after, "A4"); got != "ready" {
+		t.Errorf("after the change, A4 is %q, want ready", got)
+	}
+	mu.Lock()
+	if !byEvent {
+		t.Error("the page did not read the summaries again on the stream's subgraph event")
+	}
+	mu.Unlock()
+
+	// The owner records A3 done, then B is reopened: A3 follows B back to in progress, and A4,
+	// whose dependency A3's recorded last stage would still meet, waits for it again.
+	reopen := []struct {
+		login, id string
+		rev       int
+		snap      map[string]any
+	}{
+		{"maria", a, 1, map[string]any{
+			"version": 1, "lang": "ru",
+			"task":   map[string]any{"key": "T-1", "title": "Payments " + xss("parent")},
+			"stages": []any{"plan", "code"},
+			"items": []any{
+				map[string]any{"id": "A3", "title": "Retry " + xss("a3"), "stage": 1, "status": "done", "sub": b},
+				map[string]any{"id": "A4", "title": "After", "stage": -1, "status": "todo",
+					"deps": []any{map[string]any{"id": "A3"}}},
+			},
+		}},
+		{"ivan", b, 2, subSnap("todo")},
+	}
+	for _, p := range reopen {
+		body := map[string]any{"base_rev": p.rev, "snapshot": p.snap}
+		if code, out, err := th.send(p.login, "PUT", "/api/v1/graphs/"+p.id+"/snapshot", body); err != nil || code != http.StatusOK {
+			t.Fatalf("reopen: %s: %d %s %v", p.id, code, out, err)
+		}
+	}
+	reopened := open("/g/"+a+"#A3", false)
+	if got := node(reopened, "A3"); got != "doing" {
+		t.Errorf("after B is reopened, A3 is %q, want the computed doing", got)
+	}
+	if got := node(reopened, "A4"); got != "blocked" {
+		t.Errorf("after B is reopened, A4 is %q, want blocked again", got)
+	}
+
+	// B's header: both parents, each a link to its graph.
+	sub := open("/g/"+b, false)
+	nav := regexp.MustCompile(`(?s)<nav class="parents" id="parents"[^>]*>.*?</nav>`).FindString(sub)
+	if tag := nav[:strings.IndexByte(nav+">", '>')]; nav == "" || strings.Contains(tag, "hidden") {
+		t.Error("the page of B has no visible header of parents")
+	}
+	for _, want := range []string{
+		`href="/g/` + a + `"`, `href="/g/` + c + `"`, ">A3<", ">M5<",
+		"Payments &lt;img src=/xss-hit?parent", "Mobile &lt;img src=/xss-hit?other",
+	} {
+		if !strings.Contains(nav, want) {
+			t.Errorf("the header of parents lacks %q", want)
+		}
+	}
+
+	mu.Lock()
+	got := append([]string(nil), hits...)
+	mu.Unlock()
+	if len(got) > 0 {
+		t.Errorf("markup from a graph ran in the page: /xss-hit?%s", strings.Join(got, ", /xss-hit?"))
+	}
+	for _, html := range []string{before, after, reopened, sub} {
+		if regexp.MustCompile(`<(?:img|script)[^>]*xss-hit`).MatchString(html) {
+			t.Error("markup from a graph became elements")
+		}
+	}
+}

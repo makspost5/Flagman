@@ -162,3 +162,56 @@ func sweepReplies(ctx context.Context, q store.Queryer, before string) error {
 	_, err := q.ExecContext(ctx, "DELETE FROM idempotency_keys WHERE created_at <= ?", before)
 	return err
 }
+
+// replaceLinks makes links the subgraph links of parent, dropping the ones it had.
+func replaceLinks(ctx context.Context, q store.Queryer, parent string, links map[string]string) error {
+	if _, err := q.ExecContext(ctx, "DELETE FROM subgraph_links WHERE parent_id = ?", parent); err != nil {
+		return err
+	}
+	for item, child := range links {
+		if _, err := q.ExecContext(ctx, "INSERT INTO subgraph_links (parent_id, item_id, child_id) VALUES (?, ?, ?)",
+			parent, item, child); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// linksOf is the subgraph links of parent: item id to graph id.
+func linksOf(ctx context.Context, q store.Queryer, parent string) (map[string]string, error) {
+	rows, err := q.QueryContext(ctx, "SELECT item_id, child_id FROM subgraph_links WHERE parent_id = ?", parent)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var item, child string
+		if err := rows.Scan(&item, &child); err != nil {
+			return nil, err
+		}
+		out[item] = child
+	}
+	return out, rows.Err()
+}
+
+// parentLink is an item of a graph that links to another graph.
+type parentLink struct{ Graph, Item string }
+
+// parentsOf lists the items that link to child, in a stable order.
+func parentsOf(ctx context.Context, q store.Queryer, child string) ([]parentLink, error) {
+	rows, err := q.QueryContext(ctx, "SELECT parent_id, item_id FROM subgraph_links WHERE child_id = ? ORDER BY parent_id, item_id", child)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []parentLink
+	for rows.Next() {
+		var p parentLink
+		if err := rows.Scan(&p.Graph, &p.Item); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}

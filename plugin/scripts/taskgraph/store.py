@@ -137,6 +137,17 @@ def _write(path: Path, text: str) -> None:
             pass
 
 
+def _follow_subgraphs(graph: dict, folder: Path, msg: str) -> str:
+    """Every write also recomputes the items linked to local subgraphs; the changes go
+    into the history line."""
+    if not any(isinstance(i.get("sub"), dict) and i["sub"].get("task")
+               for i in graph.get("items") or []):
+        return msg
+    from . import subgraphs
+    ids = subgraphs.refresh_local(graph, folder)
+    return "; ".join(x for x in [msg] + subgraphs.notes(graph, ids) if x)
+
+
 def update(folder: Path, change: Callable[[dict], str],
            create: dict | None = None) -> tuple[dict, str]:
     folder = Path(folder)
@@ -151,6 +162,10 @@ def update(folder: Path, change: Callable[[dict], str],
         else:
             raise GraphError("no %s in %s" % (FILE, folder))
         msg = change(graph)
+        msg = _follow_subgraphs(graph, folder, msg)
+        # A top-level `hub` (the hub address) was written by a pre-release build; the task
+        # folder carries nothing about the hub, so it goes on the next write.
+        graph.pop("hub", None)
         problems = model.validate(graph)
         if problems:
             raise GraphError("; ".join(problems))

@@ -73,6 +73,7 @@
         }
        }
       },
+      "sub": {"type": "string", "min": 1, "max": 64, "format": "graph-id"},
       "summary": {"type": "string", "max": 4000, "cut": true},
       "details": {"type": "list", "max": 100, "of": {"type": "string", "max": 4000, "cut": true}},
       "links": {"type": "list", "max": 50, "of": {"$ref": "link"}}

@@ -20,6 +20,7 @@ same pull request.
 | `snapshot/invalid.json` | Requests with exactly one problem each and the error the hub answers: `status`, `error.code`, `error.field` and, for limits, `error.details`. | Answered with that error. | |
 | `entries/cases.json` | Entry requests against one graph state (`state`): `valid` with the stored entry the hub returns, `invalid` with the error. `channel` is `agent` (bearer token) or `web` (session cookie); `owner` tells whether the caller owns the graph. A case has one problem unless `problems` says how many; then the first in the protocol's order of checks answers. | Accepted or answered with that error. | |
 | `wait-since.json` | A sequence of snapshots and entries with the expected `wait_since` and the items that count as answered after each step. | `wait_since` after each step. | Which answers move an item out of `wait-me`. |
+| `subgraph-status.json` | Items of a subgraph (`status`, `stage`; a missing `stage` is -1) and the status its parent's item shows, with the counts (`want`). | The status rule of a subgraph. | The same rule (`sub_status`). |
 | `responses.json` | Example responses by endpoint: `status`, `headers` and `body`. Seq numbers, times, ids and tokens are examples. | Responses have the same fields and types. | The fake hub in the client tests serves them. |
 
 Values in `stored` and in `responses.json` that the hub sets (`seq`, `created_at`, ids,
@@ -40,7 +41,8 @@ as `{"$ref": "name"}`. A node has a `type` and rules by type:
 - **`string`**: `min` and `max` bound the length in characters (Unicode code points): over
   `max` is `too_long`, under `min` is `invalid`. `enum` lists the allowed values. `ref`
   names a top-level list (`items`, `groups`, `sessions`) whose element ids the value must
-  be one of. `url: true` means a URL of this form, case-insensitive:
+  be one of. `format: "graph-id"` means the value has the form of a graph id, `^[a-z0-9]{1,64}$`.
+  `url: true` means a URL of this form, case-insensitive:
   `http` or `https`, then `://`; a host, either an ASCII letter or digit followed by ASCII
   letters, digits, `.` and `-` (an international name in its `xn--` form), or a valid IPv6
   address in brackets that is not a plain IPv4 address (`[::1]`, `[::ffff:1.2.3.4]`, not

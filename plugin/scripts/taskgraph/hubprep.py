@@ -17,6 +17,8 @@ from pathlib import Path
 
 FIELDS_FILE = Path(__file__).resolve().parent / "snapshot-fields.json"
 SNAPSHOT_BYTES = 1048576
+# the form of a hub graph id (protocol "Conventions"); fullmatch, so a trailing newline fails
+GRAPH_ID = re.compile(r"[a-z0-9]{1,64}")
 ENTRY_BODY_BYTES = 4096
 HOST_MIN = 4  # shorter host names are not replaced: they match ordinary words
 
@@ -212,6 +214,25 @@ def _check_secret(value: str, path: str) -> None:
         raise PrepareError("secret", path, found)
 
 
+def hub_links(local: dict) -> dict:
+    """The local graph with each item's `sub` object replaced by the hub graph id it holds
+    (snapshot field `sub`), or removed when it holds none: a folder name never goes to the
+    hub. A shallow copy; the graph passed in is not changed."""
+    items = local.get("items")
+    if not isinstance(items, list) or not any(
+            isinstance(it, dict) and "sub" in it for it in items):
+        return local
+    out = []
+    for it in items:
+        if isinstance(it, dict) and "sub" in it:
+            it = dict(it)
+            sub = it.pop("sub")
+            if isinstance(sub, dict) and isinstance(sub.get("hub"), str):
+                it["sub"] = sub["hub"]
+        out.append(it)
+    return dict(local, items=out)
+
+
 def prepare(local: dict, context: dict, base_rev: int | None = None) -> dict:
     """The snapshot fm sends for a local graph, or PrepareError. base_rev None measures the
     body of POST /graphs; a number, the body of a PUT."""
@@ -276,6 +297,8 @@ def prepare(local: dict, context: dict, base_rev: int | None = None) -> dict:
                 raise PrepareError("invalid", path)
             if len(value) > node.get("max", len(value)):
                 raise PrepareError("too_long", path)
+            if node.get("format") == "graph-id" and not GRAPH_ID.fullmatch(value):
+                raise PrepareError("invalid", path)
             return value
         low, high = node.get("min"), node.get("max")
         if ("enum" in node and value not in node["enum"]) \
@@ -283,7 +306,7 @@ def prepare(local: dict, context: dict, base_rev: int | None = None) -> dict:
             return None
         return value
 
-    out = walk(fields()["snapshot"], local, "")
+    out = walk(fields()["snapshot"], hub_links(local), "")
     if out is None:
         raise PrepareError("invalid", "")
     body = {"snapshot": out} if base_rev is None else {"base_rev": base_rev, "snapshot": out}

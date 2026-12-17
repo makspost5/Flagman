@@ -113,6 +113,7 @@ Every error response, except `304` and the stream, has this body:
 | 405 | `method_not_allowed` | | |
 | 409 | `rev_conflict` | The snapshot, or a move whose item changed since, was based on another revision. | `{"rev": N}`, the current one |
 | 409 | `idempotency_key_reused` | The same `Idempotency-Key` came with a different request. | |
+| 409 | `subgraph_status` | A move of an item linked to a subgraph, whose status and stage come from it. Field `item`. | |
 | 413 | `too_large` | The body is over the size limit. | `{"max": N}` bytes |
 | 415 | `unsupported_media_type` | A body that is not `application/json`. | |
 | 429 | `rate_limited`, `too_many_streams` | Too many requests or open streams. `Retry-After` gives seconds. | |
@@ -286,6 +287,8 @@ happens on the web and is not part of this protocol.
 | `POST /api/v1/graphs/{id}/entries/{seq}/hide` | the entry's author; admin from the web | Hide an entry. |
 | `GET /api/v1/graphs/{id}/stream` | signed in | Server-sent events for the graph. |
 | `GET /api/v1/graphs/{id}/export` | signed in | The graph, its snapshot and journal in one document. |
+| `GET /api/v1/graphs/{id}/subgraphs` | signed in | The graph's items linked to other graphs, with their progress. |
+| `GET /api/v1/graphs/{id}/parents` | signed in | The items of other graphs that link to this graph. |
 | `GET /api/v1/graphs/{id}/items/{item}/history` | signed in | When an item's status and stage changed, and who changed them. |
 
 "Signed in" means any person who passed SSO (role `member` or `admin`, issue #57): every
@@ -406,6 +409,10 @@ Both list modes accept two independent filters. Invalid values return `400 inval
 - `show_completed=0` excludes graphs with at least one item and every item done.
   The default `1` includes them. An empty graph is never complete.
 
+Progress, completion and waiting in this list come from the snapshot. An item linked to a
+subgraph counts with the status its owner last sent, so the list can lag behind the
+graph's page until the owner's `fm` syncs.
+
 These filters apply before search and pagination and also restrict the three counts.
 
 The web catalog requests `GET /api/v1/graphs?preview=1`. Only this mode accepts the
@@ -463,6 +470,84 @@ is one of [the item history](#get-apiv1graphsiditemsitemhistory) with the item's
 as `item`.
 The hub records each export in its audit log.
 
+### `GET /api/v1/graphs/{id}/subgraphs`
+
+The items of the graph's current snapshot that have a `sub` (see [Format](#format)), in the
+order of the snapshot, each with the state of the graph it links to. `200`:
+
+```json
+{
+  "subgraphs": [
+    {
+      "item": "A3",
+      "graph": "p4m8x2k9q7cd",
+      "available": true,
+      "cycle": false,
+      "title": "Payments retry: the worker",
+      "key": "T-2",
+      "owner": {"id": "u_3j7f0p2c", "login": "maria", "name": null},
+      "url": "https://hub.example.com/g/p4m8x2k9q7cd",
+      "rev": 5,
+      "updated_at": "2026-12-09T09:40:12.007Z",
+      "items": {"total": 6, "done": 2, "waiting": 1},
+      "status": "doing"
+    },
+    {"item": "A5", "graph": "zz9q4m1x0c2b", "available": false, "cycle": false}
+  ]
+}
+```
+
+- `available`: the linked graph exists. When it does not (it was deleted, or never was:
+  the hub does not check `sub`), the entry has only `item`, `graph`, `available` and `cycle`.
+- `title`, `key`: the subgraph's `task.title` and `task.key`, `null` when missing or empty.
+  `owner`, `url`, `rev`, `updated_at`: from its [metadata](#graph-metadata).
+- `items`: the subgraph's items, those `done`, and those `wait-me`.
+- `status`: the status the linked item shows, by the rule of
+  [`fixtures/subgraph-status.json`](fixtures/subgraph-status.json) over the subgraph's
+  current snapshot: no items is `todo`; all `done` is `done`; all `done` or `review` with at
+  least one `review` is `review`; any item started (a status other than `todo`, or a `stage`
+  of 0 or more) is `doing`; otherwise `todo`. A subgraph's `wait-me` items are counted in
+  `waiting` but never make the status `wait-me`: they wait on the subgraph's owner.
+- Levels: an item of the subgraph that links to a subgraph of its own counts with the status
+  the hub computes for that one, and so on down, rather than the status recorded in the
+  snapshot; so a deep hierarchy is fresh even while owners in between are offline. An item
+  whose link comes back to a graph already on the way down (a cycle, including a graph
+  linking to itself), or would go deeper than 8 levels below the graph asked about, counts
+  as recorded, and `cycle` is `true`. So does every link the hub has not followed yet once
+  it has visited 500 graphs for one request (the links of the graph asked about count too):
+  snapshots may link to anything, and the limit keeps one request short however the links are
+  woven; in the list of subgraphs such a link is answered as not available. A graph reached
+  by several ways without a cycle is read once, however many items link to it. The wake-up
+  of parent streams is capped the same way: it goes up 8 levels and 500 graphs. A link to a
+  graph that is not available counts as recorded too, without `cycle`. The hub never refuses a snapshot for a cycle.
+
+A graph without links answers `{"subgraphs": []}`. A page that shows the summaries reads them
+again on the stream's `subgraph` event (see [Live updates](#live-updates-sse)).
+
+### `GET /api/v1/graphs/{id}/parents`
+
+The items of other graphs whose `sub` is this graph, for the header of a subgraph's page.
+The graph whose snapshot changed most recently (`updated_at`) comes first; links from graphs
+that no longer exist are left out. `200`:
+
+```json
+{
+  "parents": [
+    {
+      "graph": "k7q2m9x4p1ab",
+      "item": "A3",
+      "title": "Payments retry",
+      "item_title": "The retry worker",
+      "url": "https://hub.example.com/g/k7q2m9x4p1ab"
+    }
+  ]
+}
+```
+
+`title` is the parent's `task.title` (`null` when missing or empty), `item_title` the
+linked item's `title` (`""` when it has none). One graph may link to this one from several
+items: each is an entry. A graph that no other links to answers `{"parents": []}`.
+
 ### Idempotency
 
 `POST /api/v1/graphs` and `POST /api/v1/graphs/{id}/entries` accept an
@@ -500,7 +585,7 @@ follow it exactly. In short:
 | `task` | `key`, `title`, `links`, `due`, `updated`, `rev` |
 | `groups[]` | `id`, `title`, `estimate` |
 | `sessions[]` | `id`, `name`, `note`, `queue` |
-| `items[]` | `id`, `title`, `group`, `session`, `stage`, `status`, `wait`, `deps`, `summary`, `details`, `links` |
+| `items[]` | `id`, `title`, `group`, `session`, `stage`, `status`, `wait`, `deps`, `sub`, `summary`, `details`, `links` |
 | `items[].deps[]` | `id`, `stage`, `kind`, `note` |
 | `links[]` | `label`, `href` (`http` or `https`, no user name or password) |
 | `conflicts[]` | `a`, `b`, `why` |
@@ -515,7 +600,9 @@ The hub checks, besides the allow-list: types, the `enum` of each field, text an
 limits, that every `href` is an absolute `http` or `https` URL by the grammar in the
 [fixtures README](fixtures/README.md) (an ASCII host, no user name or password), that ids are unique within `groups`, `sessions` and `items`, that every
 reference (an item's `group` and `session`, a dependency, a queue entry, a conflict) names an
-existing id, and that stage numbers are in range. It does not check for dependency cycles.
+existing id, and that stage numbers are in range. An item's `sub` is the id of the hub graph whose
+progress the item shows; it must have the form of a graph id, but the hub does not check that the
+graph exists, that the caller can read it, or that the graphs do not form a cycle. It does not check for dependency cycles.
 
 Every graph that passes `fm check` must, once the client has prepared it as described in
 [What the client must do before sending](#what-the-client-must-do-before-sending), either
@@ -775,6 +862,11 @@ the owner changed the item meanwhile, the owner's change wins.
   against the current snapshot.
 - `body`: optional, a note; required, as the question, when `status` is `wait-me`
   (`400 invalid`, field `body`). When set, it follows the rules of every entry's `body`.
+- An item of the current snapshot that has `sub` (linked to a subgraph) gets its status and
+  stage from that graph, so neither is moved by hand: a move of it, of the status, the stage
+  or both, gets `409 subgraph_status`, field `item`, after the `base_rev` check. `fm`
+  refuses the same change locally. The page shows the status of such an item without
+  the menu, with a line saying that it comes from the subgraph.
 
 The hub stores `move` with the entry: `from` is the item in the current snapshot, read
 under the same write lock as the entry, and `rev` is that snapshot's `rev` (the current
@@ -788,6 +880,9 @@ change of the local graph:
 
 - It takes the moves that are not hidden and came from the web (`via: web`). When the same
   item has a later move in the same pull, the earlier one is **superseded** and not applied.
+- A move of an item that is linked to a subgraph in the local graph (the owner linked it
+  after the move was written) is **not applied**: `fm show` says the item follows a
+  subgraph. The page shows no pending mark for an item linked to a subgraph either.
 - A move is **applied** when the local item has exactly the status and stage of `from`, and
   the hub holds the version the client sent last (no conflict, see
   [`PUT .../snapshot`](#put-apiv1graphsidsnapshot)). Otherwise it is **not applied**, and
@@ -885,6 +980,7 @@ Events, each with a JSON `data` line:
 | `entry` | the entry's `seq` | the entry, including `hide` records |
 | `reset` | none | `{}`; the hub cannot replay what the client missed: reload the snapshot and the entries over the REST endpoints |
 | `deleted` | none | `{}`; the graph was deleted; the hub closes the stream |
+| `subgraph` | none | `{}`; the snapshot of a graph below this one changed (a subgraph, its subgraphs and so on), or such a graph was deleted: read [`/subgraphs`](#get-apiv1graphsidsubgraphs) again |
 
 Clients must ignore events with a name they do not know.
 
@@ -900,6 +996,12 @@ than 1000 entries come between two reads of a live stream. Only `entry` events c
 
 Events of one stream come in the order of the changes; entries in the order of `seq`, none
 left out. A snapshot event may repeat a `rev` the client has already seen.
+
+A `subgraph` event carries nothing: the client reads the summaries again. Changes that come
+close together may give one event, and a graph's stream gets one even when the change does
+not move the summary it shows. A change to the graph's own snapshot is a `snapshot` event
+only. The stream does not send `subgraph` on connect: a page reads the summaries when it
+opens.
 
 Every 20 seconds without events the hub sends a comment line `: ping`, so that proxies keep
 the connection open. A person may have 20 open streams at most, whatever the credentials;

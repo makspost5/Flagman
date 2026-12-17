@@ -197,8 +197,9 @@ Change it with `fm hub config notes=agent`. Under `agent-confirm` the agent coul
 | `fm hub unpublish [TASK] [--delete]` | stop sending the graph; `--delete` also deletes it on the hub |
 
 All hub state is in `~/.flagman`: the settings, the token, which graphs are published and what
-is waiting to be sent. Nothing is added to the task folder, so a task folder kept in git does
-not carry it. Deleting `~/.flagman/config.json` turns the hub off again. The API is in
+is waiting to be sent. The graph file gets nothing about the hub, so a task folder kept in git
+does not carry it; only the page copy `taskgraph.html` that `fm open` writes carries the hub's
+address (`<meta name="flagman-hub">`), so that an item linked to a hub graph links to its page. Deleting `~/.flagman/config.json` turns the hub off again. The API is in
 [docs/hub/protocol.md](docs/hub/protocol.md).
 
 **Running a hub.** Install it with [Docker Compose](docs/hub/install.md),
@@ -244,6 +245,7 @@ their `.tasks/` folders, and `--root`.
 | `set ID [stage= status= wait= summary= title= group= session=]` | change an item, full control |
 | `rm ID` | remove an item (refused while something refers to it) |
 | `dep ID +DEP -DEPID [note=]` | add or remove dependencies; `DEP` is `ID[@STAGE][:part]` |
+| `sub ID TARGET` / `sub ID -` | link an item to a subgraph (a task folder next to this one, a hub graph URL or id) or unlink it; while linked, the item's status and stage are not set by hand |
 | `group ID [title= estimate=]` | create or update a group |
 | `session ID [name= dir= note= queue=a,b]` | create or update a session; its state comes from its items |
 | `conflict A B WHY` / `conflict A B -` | mark or clear a conflict between two items |

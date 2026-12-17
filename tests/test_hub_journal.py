@@ -546,6 +546,22 @@ class MoveTests(JournalTestCase):
         self.assertEqual((result, now), ("not_applied", {"status": "todo", "stage": -1}))
         self.assertEqual(self.inbox()[0]["move_why"], "conflict")
 
+    def test_a_move_of_an_item_linked_since_is_not_applied(self):
+        # written while 3 was a plain item; the owner linked it to a subgraph before the pull
+        self.graph_hub.move(self.gid, "3", ("todo", -1), ("doing", 0))
+
+        def link(g):
+            next(it for it in g["items"] if it["id"] == "3")["sub"] = {"task": "other"}
+            return "link 3"
+        with mock.patch.object(hubstate, "after_write"):
+            store.update(self.folder, link)
+        self.pull()
+        self.assertEqual(self.item("3")["status"], "todo")
+        self.assertEqual(self.results(), [(1, "not_applied", {"status": "todo", "stage": -1})])
+        self.assertEqual(self.inbox()[0]["move_why"], "linked")
+        _, out, _ = self.fm("show", "3")
+        self.assertIn("not applied: the item follows a subgraph", out)
+
     def test_moves_that_are_hidden_from_fm_or_broken_change_nothing(self):
         e = self.graph_hub.move(self.gid, "3", ("todo", -1), ("doing", 0), "oops")
         self.graph_hub.hide(self.gid, e["seq"])

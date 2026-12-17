@@ -103,6 +103,16 @@ fm SHOP-1 open
 - `after=P1` means P2 can start when P1 is done. `after=P2@code` means "when P2 has finished
   the `code` stage": the load test can start on written code before the PR is merged.
 - Change dependencies later with `fm SHOP-1 dep O2 +P3 -O1`.
+- An item can stand for a whole other graph: `fm SHOP-1 sub O1 SHOP-ENV` links it to the task
+  folder `SHOP-ENV` next to this one (or to a hub graph: a link `<hub>/g/<id>` or just the id;
+  `fm SHOP-1 sub O1 -` unlinks). A graph cannot be its own subgraph, and while you are signed
+  in to the hub `fm` asks it once whether a hub graph exists: an id the hub does not have is
+  refused, a hub that does not answer only gets a warning. From then on the item's status and stage are computed from
+  that graph and cannot be set by hand (`fm` refuses and says to unlink first). `fm SHOP-1 show O1`
+  prints, for example, `O1 ▸ subgraph SHOP-ENV: 3 of 5 · waiting: 1` (in the graph's language, as
+  are the history lines about subgraphs; `lang=ru` gives `O1 ▸ подграф SHOP-ENV: 3 из 5 · ждут: 1`), or says the subgraph is
+  unavailable (the folder is gone; the item keeps its last status), or that the status will
+  update once the graph is published. `fm` never publishes the subgraph for you.
 - A **conflict** marks two items in different sessions that touch the same thing. They can
   still run in parallel, but the second one to change the shared code rebases on the first.
   Items that conflict a lot belong in one session, one after the other.

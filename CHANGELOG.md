@@ -9,6 +9,26 @@ All notable changes to Flagman are listed here. The format follows
 
 ### Added
 
+- Subgraphs: an item of a graph can stand for another graph. `fm TASK sub ID TARGET|-` links
+  it to a sibling task folder, a hub graph id or a hub link; the item's status and stage are then
+  computed from that graph (and refused when set by hand); a link to the graph itself is
+  refused, and so is a hub graph the hub says it does not have (asked once while signed in);
+  `fm show` prints how far the subgraph is (its lines and the history notes about subgraphs
+  are in the graph's language), and the hub snapshot carries only the hub graph id. The hub
+  keeps the parents of a graph current (`/subgraphs`, `/parents`, the `subgraph` live event)
+  and its page shows the subgraph and the way back; the local page shows the subgraph on the
+  item's card, as a link to the hub page when the item is linked to a hub graph. The hub
+  address goes into the page copy that `fm open` writes, taken from `~/.flagman/config.json`;
+  the graph file gets nothing about the hub. In Codex's sandbox a link to a hub graph is kept
+  unchecked, and `fm` says to run it with approval to leave the sandbox (docs/agents.md).
+
+  **Upgrade order: update the hub before the plugin.** A hub from before subgraphs refuses a
+  snapshot with an item linked to a hub graph (`unknown_field`). The plugin then stops
+  sending that graph instead of sending it again after every write: `fm show` and
+  `fm hub status` say "the hub is older than this plugin and does not take subgraphs". The
+  stop clears itself once the hub is updated (the next sync sees another hub version and
+  sends the snapshot), after a plugin update, or with `fm hub publish TASK`. Graphs without
+  such a link are not affected.
 - Flagman in other agents (#114), described in [docs/agents.md](docs/agents.md). In Codex the
   plugin works with its hooks, on Windows too: the reminder reads the files of a patch, the
   graph offer counts the to-do list. `fm skill DIR` installs the skill for agents that read
@@ -41,6 +61,11 @@ All notable changes to Flagman are listed here. The format follows
   text into the item. The hub also keeps the history of each item's status and stage, with
   who changed it (`GET /api/v1/graphs/{id}/items/{item}/history`, in the export as
   `item_changes`), and the card shows it.
+- An item linked to a subgraph gets its status and stage from that graph, so the hub refuses a
+  move of it from the web (`409 subgraph_status`, field `item`), for the status and for the
+  stage alike, and its card shows the status without the menu, with a line saying that it comes from
+  the subgraph. A move written before the owner linked the item is not applied by `fm`
+  ("the item follows a subgraph"), and the page shows no pending mark for it.
 - The standalone page and the hub now show progress and active conflicts
   above a full-width graph with color-coded items. Cards open over the graph. Both pages have a
   full-screen view and a theme switch. The hub catalog has an Overview with miniature graphs

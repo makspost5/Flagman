@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import subprocess
 import unittest
 
@@ -227,6 +228,16 @@ class ModelTests(unittest.TestCase):
              '. plugin/scripts/pick-python.sh; "${PY[@]}" -c "print(1)"'],
             cwd=str(ROOT), capture_output=True, text=True, timeout=60)
         self.assertEqual(out.stdout.strip(), "1", out.stderr)
+
+    def test_sub_status_fixture(self):
+        # The same fixture runs in the hub tests (Go): one rule for both.
+        path = ROOT / "docs" / "hub" / "fixtures" / "subgraph-status.json"
+        for case in json.loads(path.read_text(encoding="utf-8")):
+            with self.subTest(case["name"]):
+                self.assertEqual(model.sub_status(case["items"]), case["want"])
+
+    def test_sub_depth(self):
+        self.assertEqual(model.SUB_DEPTH, 8)
 
 
 if __name__ == "__main__":

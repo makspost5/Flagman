@@ -12,11 +12,12 @@ notes (hubnotes), each with its Idempotency-Key, and pulls the journal from its 
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import time
 from pathlib import Path
 
-from . import hubclient, hubhome, hubjournal, hubnotes, hubprep, hubstate, store
+from . import hubclient, hubhome, hubjournal, hubnotes, hubprep, hubstate, store, subgraphs
 from .hubclient import HubError, HubFailure, HubUnreachable, NotSignedIn
 from .hubstate import BLOCKING
 from .model import GraphError
@@ -35,6 +36,9 @@ PULL_PAGES = 20          # pages per sync; the rest comes with the next one
 
 
 valid_id = hubstate.valid_id
+# the hub's answer to a snapshot field it does not know, when that field is an item's
+# subgraph link: the hub is older than this plugin
+_SUB_FIELD = re.compile(r"(?:^|\.)items\[[0-9]+\]\.sub\Z")
 
 
 class HubUsage(Exception):
@@ -137,6 +141,9 @@ def _send_create(sess: hubclient.Session, entry: dict) -> bool:
         if _transient(exc):
             raise _later(exc) from None
         entry["create"] = None  # refused for good
+        if _old_hub(exc):
+            entry["problem"] = _old_hub_problem(sess)
+            return False
         entry["problem"] = {"code": "key_reused" if exc.code == "idempotency_key_reused"
                             else "refused", "hub_code": exc.code, "field": exc.field,
                             "message": exc.text}
@@ -181,6 +188,8 @@ def _send_put(sess: hubclient.Session, gid: str, state: dict) -> None:
             state["problem"] = {"code": "gone"}
         elif exc.status == 403:
             state["problem"] = {"code": "owner", "owner": _owner(sess, gid)}
+        elif _old_hub(exc):
+            state["problem"] = _old_hub_problem(sess)
         else:
             state["problem"] = {"code": "refused", "hub_code": exc.code, "field": exc.field,
                                 "message": exc.text}
@@ -194,6 +203,34 @@ def _send_put(sess: hubclient.Session, gid: str, state: dict) -> None:
                  synced_at=hubstate.now_iso(),
                  wait_since=_wait_since(body.get("wait_since"), snapshot))
     hubstate.save_state(gid, state)
+
+
+def _old_hub(exc: HubError) -> bool:
+    return exc.status == 400 and exc.code == "unknown_field" \
+        and isinstance(exc.field, str) and _SUB_FIELD.search(exc.field) is not None
+
+
+def _hub_version(sess: hubclient.Session) -> str | None:
+    try:
+        version = (sess.request("GET", "/api/v1/info")[1] or {}).get("hub_version")
+    except HubFailure:
+        return None
+    return hubclient.clean(version, 100) if isinstance(version, str) else None
+
+
+def _old_hub_problem(sess: hubclient.Session) -> dict:
+    """The hub does not know `sub`: stop the graph until the hub or this plugin changes,
+    rather than send the same snapshot to be refused after every write."""
+    return {"code": "old_hub", "plugin": sess.client.user_agent,
+            "hub_version": _hub_version(sess)}
+
+
+def _old_hub_gone(sess: hubclient.Session, problem: dict) -> bool:
+    """Another plugin, or the hub answers with another version: worth sending again."""
+    if problem.get("plugin") != sess.client.user_agent:
+        return True
+    version = _hub_version(sess)
+    return version is not None and version != problem.get("hub_version")
 
 
 def _owner(sess: hubclient.Session, gid: str) -> str | None:
@@ -218,10 +255,56 @@ def _wait_since(value, snapshot: dict) -> dict:
 def _sync_graph(sess: hubclient.Session, entry: dict, graphs: list, context: dict) -> None:
     """Bring one published graph up to date: push, then pull. Raises _Later when the hub
     cannot be reached."""
+    _follow_subgraphs(sess, entry)
     _push_graph(sess, entry, graphs, context)
     if valid_id(entry.get("id")) and not entry.get("create"):
         _send_notes(sess, entry["id"])
         _pull(sess, entry, context)
+
+
+class _NoChange(Exception):
+    """Nothing to write after all: the graph changed meanwhile."""
+
+
+def _follow_subgraphs(sess: hubclient.Session, entry: dict) -> None:
+    """Before the snapshot goes: set the items linked to hub graphs from the hub, and write
+    the hub id of each local subgraph published meanwhile, through a graph write (history
+    "A3: done <- subgraph ...", in the graph's language), so that the snapshot sent next carries both. Items with a
+    local folder follow it on every write already. Raises _Later when the hub cannot be
+    reached."""
+    folder = Path(entry["folder"])
+    try:
+        graph = store.load(folder)
+    except GraphError:
+        return  # the push says what is wrong with it
+    if not subgraphs.hub_links(graph) and not subgraphs.has_local_links(graph):
+        return
+    gid = entry.get("id") if valid_id(entry.get("id")) and not entry.get("create") else None
+    sums: dict = {}
+    try:
+        changed = subgraphs.refresh_hub(sess, graph, folder, gid, sums)
+    except HubUnreachable as exc:
+        raise _later(exc) from None
+    except HubError as exc:  # only those worth asking again come out
+        raise _later(exc) from None
+    if not changed and not subgraphs.fill_hub_ids(graph, folder):
+        return
+    names = {i: s.get("title") or s.get("graph") for i, s in sums.items()}
+
+    def change(g: dict) -> str:
+        moved = subgraphs.apply_hub(g, sums)
+        filled = subgraphs.fill_hub_ids(g, folder)
+        if not moved and not filled:
+            raise _NoChange()
+        by_id = {it.get("id"): it for it in g.get("items") or []}
+        # no folder name in the history: it goes to the hub with the snapshot
+        return "; ".join(subgraphs.notes(g, moved, names) + [
+            subgraphs.text(g, "to_hub") % (i, by_id[i]["sub"]["hub"]) for i in filled])
+    try:
+        store.update(folder, change)
+    except (_NoChange, GraphError):
+        return  # a graph locked or changed meanwhile: the next sync tries again
+    hubstate.unmark(folder)  # the snapshot that follows carries this write
 
 
 def _send_notes(sess: hubclient.Session, gid: str) -> None:
@@ -322,7 +405,11 @@ def _push_graph(sess: hubclient.Session, entry: dict, graphs: list, context: dic
     if not valid_id(gid):
         return
     state = hubstate.load_state(gid)
-    if state.get("problem") and state["problem"].get("code") in BLOCKING:
+    problem = state.get("problem") or {}
+    if problem.get("code") == "old_hub" and _old_hub_gone(sess, problem):
+        state["problem"] = None
+        hubstate.save_state(gid, state)
+    elif problem.get("code") in BLOCKING:
         return
     if state.get("put"):  # an unanswered PUT goes first, exactly as it was
         _send_put(sess, gid, state)
@@ -591,6 +678,10 @@ def _publish(folder: Path, overwrite: bool, out, err, user_agent: str) -> int:
             hubstate.save_state(entry["id"], state)
     sess = _session(config, user_agent, COMMAND_TIMEOUT)
     context = _context()
+    try:  # the first snapshot already carries what the subgraphs say
+        _follow_subgraphs(sess, entry or {"folder": str(folder)})
+    except _Later:
+        pass  # the publish itself finds out; the statuses come with a later sync
     if entry is None:
         try:
             snapshot = hubprep.prepare(store.load(folder), context)
@@ -620,8 +711,18 @@ def _publish(folder: Path, overwrite: bool, out, err, user_agent: str) -> int:
     if problem:
         err.write("error: %s\n" % hubstate.describe_problem(problem, name))
         return 1
+    _mark_parents(folder)
     _say(out, "ok: %s is on the hub: %s" % (name, entry["url"]))
     return 0
+
+
+def _mark_parents(folder: Path) -> None:
+    """Published graphs next to this one that link to it by folder: their snapshots can
+    carry its hub id now, so they sync (after the command, see _spawn_if_marked)."""
+    graphs = hubstate.load_registry()
+    for parent in subgraphs.local_parents(folder):
+        if hubstate.find(graphs, parent) is not None:
+            hubstate.mark(parent)
 
 
 def link(args: list, cwd: str, root: str | None, out, err) -> int:

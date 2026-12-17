@@ -114,6 +114,8 @@ func (s *Service) Stream(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-l.wake:
 			_, open = push()
+		case <-l.subgraph:
+			open = send(frame("subgraph", 0, []byte("{}")))
 		case <-ping.C:
 			// Also reads the graph: a graph event held back by graphEvery goes out here.
 			var wrote bool

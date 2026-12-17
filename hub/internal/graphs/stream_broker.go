@@ -28,6 +28,7 @@ type broker struct {
 type listener struct {
 	graph, user string
 	wake        chan struct{} // holds one wake-up: wake-ups that come meanwhile merge into it
+	subgraph    chan struct{} // the same, for a change in one of the graph's subgraphs
 	stop        chan struct{} // closed when the hub stops
 }
 
@@ -45,7 +46,7 @@ func (b *broker) join(graph, user string) (*listener, error) {
 	case b.perUser[user] >= b.max:
 		return nil, ErrTooManyStreams
 	}
-	l := &listener{graph: graph, user: user, wake: make(chan struct{}, 1), stop: make(chan struct{})}
+	l := &listener{graph: graph, user: user, wake: make(chan struct{}, 1), subgraph: make(chan struct{}, 1), stop: make(chan struct{})}
 	if b.graphs[graph] == nil {
 		b.graphs[graph] = map[*listener]struct{}{}
 	}
@@ -72,11 +73,22 @@ func (b *broker) leave(l *listener) {
 
 // notify wakes the streams of graph: something of it changed and is committed.
 func (b *broker) notify(graph string) {
+	b.wakeAll(graph, func(l *listener) chan struct{} { return l.wake })
+}
+
+// notifySubgraph wakes the streams of graph with the other wake-up: the snapshot of a graph
+// below it changed. Nothing of graph itself is read again; the stream only tells its client,
+// which reads the subgraph summaries again.
+func (b *broker) notifySubgraph(graph string) {
+	b.wakeAll(graph, func(l *listener) chan struct{} { return l.subgraph })
+}
+
+func (b *broker) wakeAll(graph string, ch func(*listener) chan struct{}) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for l := range b.graphs[graph] {
 		select {
-		case l.wake <- struct{}{}:
+		case ch(l) <- struct{}{}:
 		default: // a wake-up is already waiting
 		}
 	}

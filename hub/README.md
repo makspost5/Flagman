@@ -107,7 +107,7 @@ path instead of `NAME`. Setting both is an error.
 | `/device` | The person confirms a sign-in of `fm` (device flow). |
 | `/tokens` | The person's sign-ins of `fm`, to revoke; admins also revoke everyone's. |
 | `/` | The main page. Switch between Overview and Table, search by key, title or owner, filter by ownership or pending answers and open notes directly. |
-| `/g/{id}` | The graph and list update live. Open an item to answer a question, change its status or see its history. The status menu sets completed stages automatically. Use the Notes button beside the zoom controls to read or write notes on the graph or an item. Someone not signed in goes to `/signin` first and comes back. |
+| `/g/{id}` | The graph and list update live. Open an item to answer a question, change its status or see its history. The status menu sets completed stages automatically. An item linked to another graph shows that graph's progress and a link to it instead of the status menu, and the graph lists the graphs it is a subgraph of. Use the Notes button beside the zoom controls to read or write notes on the graph or an item. Someone not signed in goes to `/signin` first and comes back. |
 | `/api/v1/info` | Hub and protocol version, limits. No credentials. |
 | `/api/v1/device/code`, `/api/v1/token`, `/api/v1/token/revoke` | Sign-in of `fm` (`POST`), see [protocol](../docs/hub/protocol.md#authentication). |
 | `/api/v1/me` | The signed-in person: id, login, name and role. |
@@ -116,7 +116,8 @@ path instead of `NAME`. Setting both is an error.
 | `/api/v1/graphs/{id}/entries`, `/api/v1/graphs/{id}/entries/{seq}/hide` | The graph's journal: read and add entries, hide one, see [protocol](../docs/hub/protocol.md#journal-entries). |
 | `/api/v1/graphs/{id}/items/{item}/history` | When the item's status and stage changed and who changed them, see [protocol](../docs/hub/protocol.md#moves-from-the-web). |
 | `/api/v1/graphs/{id}/export` | The graph, its snapshot, its whole journal and the history of its items in one JSON document. Each export is in the [audit](#audit). |
-| `/api/v1/graphs/{id}/stream` | Live updates of the graph for open pages (server-sent events), see [protocol](../docs/hub/protocol.md#live-updates-sse). At most 20 open streams per person. |
+| `/api/v1/graphs/{id}/subgraphs`, `/api/v1/graphs/{id}/parents` | Subgraphs: the graph's items linked to other graphs with their progress and status, and the items of other graphs that link to this one, see [protocol](../docs/hub/protocol.md#get-apiv1graphsidsubgraphs). The status follows subgraphs of subgraphs up to 8 levels down; a cycle is shown, never refused. |
+| `/api/v1/graphs/{id}/stream` | Live updates of the graph for open pages (server-sent events), see [protocol](../docs/hub/protocol.md#live-updates-sse); a change in a subgraph sends the `subgraph` event. At most 20 open streams per person. |
 
 **User settings.** Select your initial in the upper right to change the interface language
 and theme, manage fm sign-ins or connect a device. Language and theme are saved per account

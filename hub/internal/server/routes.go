@@ -50,6 +50,8 @@ func addRoutes(mux *http.ServeMux, o Options) {
 		mux.HandleFunc("POST /api/v1/graphs/{id}/entries", g.AddEntry)
 		mux.HandleFunc("POST /api/v1/graphs/{id}/entries/{seq}/hide", g.Hide)
 		mux.HandleFunc("GET /api/v1/graphs/{id}/stream", g.Stream)
+		mux.HandleFunc("GET /api/v1/graphs/{id}/subgraphs", g.Subgraphs)
+		mux.HandleFunc("GET /api/v1/graphs/{id}/parents", g.Parents)
 		mux.HandleFunc("GET /api/v1/graphs/{id}/items/{item}/history", g.ItemHistory)
 	}
 

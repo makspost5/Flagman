@@ -470,6 +470,63 @@ class PageTests(unittest.TestCase):
         for label in ("bad-task-link", "bad-item-link", "data-link", "vbscript:msgbox(5)"):
             self.assertIn(label, dom.text)
 
+    def test_page_subgraph_link_goes_to_the_hub(self):
+        g = make_graph()
+        g["items"][2]["sub"] = {"hub": "abc123"}
+        folder = Path(tempfile.mkdtemp(prefix="fm-page-"))
+        self.addCleanup(shutil.rmtree, folder, True)
+        page = PAGE.read_text(encoding="utf-8").replace(
+            '<meta name="flagman-hub" content="">',
+            '<meta name="flagman-hub" content="https://hub.example.com/">', 1)
+        (folder / "taskgraph.html").write_bytes(page.encode("utf-8"))
+        (folder / "taskgraph.js").write_bytes(model.dump(g).encode("utf-8"))
+        dom = _Dom(dump_dom(folder / "taskgraph.html", "?lang=en#3", 2000))
+        self.assertEqual(dom.err_text(), "")
+        hrefs = [a.get("href", "") for t, a in dom.tags if t == "a"]
+        self.assertIn("https://hub.example.com/g/abc123", hrefs)
+        self.assertIn("Subgraph", dom.text)
+
+    def test_page_link_from_graph_written_by_fm(self):
+        # the whole way: hub configured, `fm sub` writes the data, `fm open` writes the page copy;
+        # the graph file never holds the hub address, the page links to the hub all the same
+        import io
+        from unittest import mock
+        from taskgraph import cli, hubhome
+        home = Path(tempfile.mkdtemp(prefix="fm-home-"))
+        self.addCleanup(shutil.rmtree, home, True)
+        env = dict(os.environ, HOME=str(home), USERPROFILE=str(home))
+        folder = home / ".tasks" / "T"
+        folder.mkdir(parents=True)
+        (folder / "taskgraph.js").write_bytes(model.dump(make_graph()).encode("utf-8"))
+        with mock.patch.dict(os.environ, env, clear=True):
+            hubhome.save_config({"hub": "https://hub.example.com/"})
+            for args in (["sub", "3", "abc123"], ["open", "--no-browser"], ["start", "1"]):
+                code = cli.main([str(folder)] + args, out=io.StringIO(), err=io.StringIO())
+                self.assertEqual(code, 0, args)
+        data = (folder / "taskgraph.js").read_text(encoding="utf-8")
+        self.assertNotIn("hub.example.com", data)
+        self.assertNotIn('"hub": "http', data)
+        dom = _Dom(dump_dom(folder / "taskgraph.html", "?lang=en#3", 2000))
+        self.assertEqual(dom.err_text(), "")
+        hrefs = [a.get("href", "") for t, a in dom.tags if t == "a"]
+        self.assertIn("https://hub.example.com/g/abc123", hrefs)
+
+    def test_page_subgraph_without_hub_shows_the_folder_name(self):
+        g = make_graph()
+        g["items"][2]["sub"] = {"task": "child-task"}
+        dom = self._open_graph(g, "?lang=ru#3")
+        self.assertEqual(dom.err_text(), "")
+        self.assertIn("Подграф", dom.text)
+        self.assertIn("child-task", dom.text)
+        self.assertFalse([a for t, a in dom.tags if t == "a" and "child-task" in a.get("href", "")])
+
+    def test_page_subgraph_hub_id_without_a_hub_address_is_plain_text(self):
+        g = make_graph()
+        g["items"][2]["sub"] = {"hub": "abc123"}
+        dom = self._open_graph(g, "?lang=en#3")
+        self.assertIn("abc123", dom.text)
+        self.assertFalse([a for t, a in dom.tags if t == "a" and "abc123" in a.get("href", "")])
+
     def _wait_hint(self, graph: dict, lang: str) -> str:
         """The "Waiting on you" sentence of the hints, up to its full stop."""
         dom = self._open_graph(graph, "?lang=" + lang)

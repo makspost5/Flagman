@@ -230,6 +230,9 @@ func (s *Service) fail(w http.ResponseWriter, op string, err error) {
 		writeProblem(w, problem)
 	case errors.Is(err, ErrKeyReused):
 		api.Error(w, http.StatusConflict, "idempotency_key_reused", err.Error())
+	case errors.Is(err, ErrSubgraphMove):
+		field := "item"
+		api.ErrorField(w, http.StatusConflict, "subgraph_status", err.Error(), &field, nil)
 	case errors.As(err, &conflict):
 		api.ErrorField(w, http.StatusConflict, "rev_conflict", err.Error(), nil, map[string]any{"rev": conflict.Rev})
 	default:
@@ -379,4 +382,37 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeRaw(w, http.StatusOK, body)
+}
+
+// Subgraphs is GET /api/v1/graphs/{id}/subgraphs: the items linked to other graphs, each with
+// that graph's summary.
+func (s *Service) Subgraphs(w http.ResponseWriter, r *http.Request) {
+	_, g, ok := s.graphOf(w, r)
+	if !ok {
+		return
+	}
+	list, err := s.subgraphs(r.Context(), g, s.base(r))
+	if err != nil {
+		s.fail(w, "subgraphs", err)
+		return
+	}
+	api.JSON(w, http.StatusOK, struct {
+		Subgraphs []subgraphInfo `json:"subgraphs"`
+	}{list})
+}
+
+// Parents is GET /api/v1/graphs/{id}/parents: the items of other graphs linked to this one.
+func (s *Service) Parents(w http.ResponseWriter, r *http.Request) {
+	_, g, ok := s.graphOf(w, r)
+	if !ok {
+		return
+	}
+	list, err := s.parents(r.Context(), g.meta.ID, s.base(r))
+	if err != nil {
+		s.fail(w, "parents", err)
+		return
+	}
+	api.JSON(w, http.StatusOK, struct {
+		Parents []parentInfo `json:"parents"`
+	}{list})
 }

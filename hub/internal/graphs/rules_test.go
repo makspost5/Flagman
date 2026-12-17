@@ -113,3 +113,29 @@ func TestSummarize(t *testing.T) {
 		t.Fatalf("summary: %+v", s)
 	}
 }
+
+// The status rule is shared with fm: both run docs/hub/fixtures/subgraph-status.json.
+func TestSubStatusFixture(t *testing.T) {
+	var cases []struct {
+		Name  string `json:"name"`
+		Items []struct {
+			Status string `json:"status"`
+			Stage  *int   `json:"stage"` // omitted for done and doing items: -1
+		} `json:"items"`
+		Want subSummary `json:"want"`
+	}
+	readFixture(t, "subgraph-status.json", &cases)
+	for _, c := range cases {
+		items := []subItem{}
+		for _, it := range c.Items {
+			stage := -1
+			if it.Stage != nil {
+				stage = *it.Stage
+			}
+			items = append(items, subItem{Status: it.Status, Stage: stage})
+		}
+		if got := subStatus(items); got != c.Want {
+			t.Errorf("%s: got %+v, want %+v", c.Name, got, c.Want)
+		}
+	}
+}

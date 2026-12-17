@@ -50,6 +50,12 @@ button:disabled { cursor: default; opacity: .5; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .legend b { color: var(--text); }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+/* the way up from a subgraph: one link per parent item */
+.parents { padding: 5px 16px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); overflow-wrap: anywhere;
+  max-height: 20vh; overflow: auto; } /* many parents scroll, the graph keeps its room */
+body.focus .parents { display: none; }
+.parents a, .subcard a { color: var(--doing); text-decoration: none; }
+.parents a:hover, .subcard a:hover { text-decoration: underline; }
 .c-done { background: var(--done); } .c-wait-me { background: var(--wait); } .c-doing { background: var(--doing); }
 .c-review { background: var(--review); } .c-ready { background: var(--ready); } .c-blocked, .c-todo { background: var(--blocked); }
 /* Panels float above a fixed canvas. Opening them never resizes the SVG or resets pan/zoom. */
@@ -365,3 +371,11 @@ button[aria-haspopup=dialog][aria-expanded=true] { box-shadow: 0 0 0 2px color-m
 @media (max-height: 315px) {
   .detail.writing { bottom: 6px; }
 }
+
+/* subgraphs */
+svg .submark { font-size: 10.5px; font-weight: 600; fill: var(--muted); }
+.subl { color: var(--muted); font-size: 12px; }
+.subcard > * { margin: 2px 0; }
+.linkedStatus { display: inline-flex; align-items: center; gap: 7px; color: var(--tone); font-size: 13px; font-weight: 550; }
+.linkedStatus span:last-child::first-letter { text-transform: uppercase; }
+.linkedStatus span:last-child { display: inline-block; }

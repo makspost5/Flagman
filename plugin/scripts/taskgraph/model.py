@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path, PureWindowsPath
 
 STATUSES = ("todo", "doing", "wait-me", "review", "done")
 LANGS = ("ru", "en")
@@ -17,6 +19,7 @@ HISTORY_MAX = 100      # entries kept in `history`; older ones are dropped
 HISTORY_MSG_MAX = 200  # characters of one entry's message
 
 
+SUB_DEPTH = 8  # how deep a subgraph is followed; deeper (or a cycle) is taken as recorded
 VERSION = 1  # taskgraph.js format; 1.x releases read it, new fields stay optional
 
 
@@ -100,6 +103,35 @@ def _is_id(value) -> bool:
     return isinstance(value, str) and value != ""
 
 
+SUB_HUB_ID = re.compile(r"^[a-z0-9]{1,64}\Z")
+
+
+def is_folder_name(name) -> bool:
+    """A plain folder name: no path, no drive (`C:foo` leaves the directory on Windows)."""
+    return (isinstance(name, str) and name not in ("", ".", "..") and ".." not in name
+            and not any(c in name for c in "/\\:") and Path(name).name == name
+            and PureWindowsPath(name).drive == "")
+
+
+def _sub_problems(iid: str, sub) -> list[str]:
+    """The link of an item to a subgraph: {task?, hub?, stage_before?}, at least one of
+    task and hub. `task` is a folder name next to this graph's folder, never a path."""
+    if not isinstance(sub, dict):
+        return ["item '%s': sub must be an object" % iid]
+    out: list[str] = []
+    task, hub = sub.get("task"), sub.get("hub")
+    if "task" not in sub and "hub" not in sub:
+        out.append("item '%s': sub needs task or hub" % iid)
+    if "task" in sub and not is_folder_name(task):
+        out.append("item '%s': sub.task must be a folder name, not a path" % iid)
+    if "hub" in sub and not (isinstance(hub, str) and SUB_HUB_ID.match(hub)):
+        out.append("item '%s': sub.hub must be a graph id (a-z, 0-9, up to 64)" % iid)
+    sb = sub.get("stage_before")
+    if "stage_before" in sub and (not isinstance(sb, int) or isinstance(sb, bool)):
+        out.append("item '%s': sub.stage_before must be an integer" % iid)
+    return out
+
+
 def validate(graph: dict) -> list[str]:
     problems: list[str] = []
     version = graph.get("version")
@@ -157,6 +189,8 @@ def validate(graph: dict) -> list[str]:
             problems.append("item '%s': unknown session '%s'" % (iid, it["session"]))
         if it.get("group") is not None and it["group"] not in group_ids:
             problems.append("item '%s': unknown group '%s'" % (iid, it["group"]))
+        if "sub" in it:
+            problems.extend(_sub_problems(iid, it["sub"]))
         for d in it.get("deps") or []:
             did = d.get("id")
             if did == iid:
@@ -408,3 +442,28 @@ def summary_lines(graph: dict) -> list[str]:
         lines.append("sessions: " + _ids(["%s %s" % (s.get("name") or s["id"], ses_states[s["id"]])
                                           for s in sessions]))
     return lines[:MAX_SUMMARY_LINES]
+
+
+def sub_status(items: list[dict]) -> dict:
+    """The status of a subgraph from its items (hub rule, fixture subgraph-status.json).
+
+    No items or nothing started is todo; all done is done; all done or review with at least
+    one review is review; anything else started is doing. A todo item with a stage of 0 or
+    more counts as started (a missing stage is -1). wait-me items are only counted: a parent
+    never gets wait-me from a subgraph."""
+    total = len(items)
+    done = sum(1 for i in items if i.get("status") == "done")
+    review = sum(1 for i in items if i.get("status") == "review")
+    waiting = sum(1 for i in items if i.get("status") == "wait-me")
+    started = any(i.get("status") != "todo" or i.get("stage", -1) >= 0 for i in items)
+    if total == 0:
+        status = "todo"
+    elif done == total:
+        status = "done"
+    elif done + review == total:
+        status = "review"
+    elif started:
+        status = "doing"
+    else:
+        status = "todo"
+    return {"status": status, "total": total, "done": done, "waiting": waiting}
