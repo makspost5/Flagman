@@ -14,14 +14,17 @@ from .store import FILE
 
 MAX_DEPTH = 8  # folders below each root
 JUNCTION = 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT; OneDrive folders carry other tags
-# AppData and Library: a home folder holds thousands of program folders there, no tasks
-SKIP = {".git", "node_modules", "venv", ".venv", "__pycache__", "AppData", "Library"}
+SKIP = {".git", "node_modules", "venv", ".venv", "__pycache__"}
+# right in the home folder only: thousands of program folders there, no tasks
+HOME_SKIP = {"AppData", "Library"}
 # an earlier publish the person has to decide about (hubstate.describe_problem)
 DECIDE = ("expired", "key_reused")
 
 
-def _walk_into(parent: str, name: str) -> bool:
+def _walk_into(parent: str, name: str, home: str) -> bool:
     if name in SKIP or (name.startswith(".") and name != ".tasks"):
+        return False
+    if name in HOME_SKIP and os.path.normcase(parent) == home:
         return False
     try:
         st = os.lstat(os.path.join(parent, name))
@@ -46,6 +49,10 @@ def find_graphs(roots: list[Path]) -> list[Path]:
     """Graph folders (holding taskgraph.js) under `roots`, nested ones too: resolved, each
     once, sorted by path without regard to case."""
     found: dict[str, Path] = {}
+    try:
+        home = os.path.normcase(str(Path.home().resolve()))
+    except (RuntimeError, KeyError, OSError):  # no home folder known
+        home = ""
     for root in roots:
         top = Path(root).resolve()
         base = len(top.parts)
@@ -56,7 +63,7 @@ def find_graphs(roots: list[Path]) -> list[Path]:
             if len(Path(here).parts) - base >= MAX_DEPTH:
                 dirs[:] = []
                 continue
-            dirs[:] = [d for d in dirs if _walk_into(here, d)]
+            dirs[:] = [d for d in dirs if _walk_into(here, d, home)]
     return sorted(found.values(), key=lambda p: str(p).lower())
 
 

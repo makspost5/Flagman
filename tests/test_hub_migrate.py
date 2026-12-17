@@ -42,11 +42,18 @@ class FindTests(unittest.TestCase):
         self.assertEqual(self.names(), ["A", "B", "graph-C"])
 
     def test_skips_noise_and_hidden_folders_but_not_dot_tasks(self):
-        for noise in (".git", "node_modules", ".cache", "venv", ".venv", "__pycache__",
-                      "AppData", "Library"):
+        for noise in (".git", "node_modules", ".cache", "venv", ".venv", "__pycache__"):
             write_graph(self.root / noise / "x" / ("in" + noise.strip(".")))
         write_graph(self.root / ".tasks" / "K")
         self.assertEqual(self.names(), ["K"])
+
+    def test_program_folders_are_skipped_only_in_the_home_folder(self):
+        write_graph(self.root / "AppData" / "x" / ".tasks" / "IN_APPDATA")
+        write_graph(self.root / "Library" / "x" / ".tasks" / "IN_LIBRARY")
+        write_graph(self.root / "Projects" / "Library" / ".tasks" / "A")
+        write_graph(self.root / "Projects" / "AppData" / ".tasks" / "B")
+        with mock.patch.object(Path, "home", lambda: self.root):
+            self.assertEqual(sorted(self.names()), ["A", "B"])
 
     def test_overlapping_roots_give_each_graph_once(self):
         write_graph(self.root / "repo1" / ".tasks" / "A")

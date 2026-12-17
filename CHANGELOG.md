@@ -12,8 +12,8 @@ All notable changes to Flagman are listed here. The format follows
 - `fm hub migrate [DIR...] [--dry-run]` and the `/flagman:migrate` skill (#117): publish every
   local graph found under the folders (by default the tasks folder from the settings and the
   current folder, unless that is the home folder or a drive root; nested graphs too; `.git`,
-  `node_modules`, `AppData`, `Library`, hidden folders other than `.tasks` and links are not
-  searched) that the hub does not have yet, for moving a machine from 1.0 to
+  `node_modules`, `venv`, `__pycache__`, hidden folders other than `.tasks`, `AppData` and
+  `Library` right in the home folder, and links are not searched) that the hub does not have yet, for moving a machine from 1.0 to
   2.0 in one go. Each graph gets `check`, the secret check and the same publish as
   `fm hub publish`; one that fails stays local and the rest go on, and if the hub stops
   answering or the sign-in has expired the run stops and lists what was not sent. A second run
