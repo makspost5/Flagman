@@ -10,7 +10,8 @@ from pathlib import Path
 from . import hubclient, hubhome
 from .hubclient import HubError, HubFailure, clean
 
-COMMANDS = ("login", "logout", "config", "publish", "link", "status", "unpublish", "sync")
+COMMANDS = ("login", "logout", "config", "publish", "link", "status", "unpublish", "sync",
+            "migrate")
 GRAPH_COMMANDS = ("publish", "link", "status", "unpublish")  # take TASK and --root
 LOGIN_TIMEOUT = 10.0  # seconds per request while a person waits at the terminal
 DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
@@ -39,6 +40,12 @@ def run(args: list[str], out, err, user_agent: str, cwd: str = ".",
             if rest:
                 raise HubUsage("sync takes no arguments")
             return hubsync.run_sync(user_agent, wait=True)
+        except hubsync.HubUsage as exc:
+            raise HubUsage(str(exc)) from None
+    if command == "migrate":
+        from . import hubmigrate, hubsync
+        try:
+            return hubmigrate.migrate(rest, cwd, out, err, user_agent)
         except hubsync.HubUsage as exc:
             raise HubUsage(str(exc)) from None
     if command == "login":
