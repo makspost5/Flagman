@@ -162,7 +162,7 @@ except that reopening a completed item leaves at least its final stage unfinishe
 all of them on the hub at once, sign in, then type `/flagman:migrate` in a Claude Code session,
 or run `fm hub migrate DIR... --dry-run` and, if the list is right, the same without
 `--dry-run`. It finds every graph under the folders (the tasks folder from the settings and
-the current folder when none are given), including nested ones, and publishes the ones the
+the current folder when none are given, but not a whole home folder or drive), including nested ones, and publishes the ones the
 hub does not have yet. A graph the secret check refuses stays local and is named in the
 summary; a second run skips what is already on the hub.
 

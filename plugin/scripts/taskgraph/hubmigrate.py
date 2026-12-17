@@ -14,7 +14,10 @@ from .store import FILE
 
 MAX_DEPTH = 8  # folders below each root
 JUNCTION = 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT; OneDrive folders carry other tags
-SKIP = {".git", "node_modules", "venv", ".venv", "__pycache__"}
+# AppData and Library: a home folder holds thousands of program folders there, no tasks
+SKIP = {".git", "node_modules", "venv", ".venv", "__pycache__", "AppData", "Library"}
+# an earlier publish the person has to decide about (hubstate.describe_problem)
+DECIDE = ("expired", "key_reused")
 
 
 def _walk_into(parent: str, name: str) -> bool:
@@ -28,6 +31,17 @@ def _walk_into(parent: str, name: str) -> bool:
     return not (stat.S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0) == JUNCTION)
 
 
+def _same_file(folder: Path):
+    """One key for one graph however its path is spelled (a case-insensitive macOS disk)."""
+    try:
+        st = os.stat(str(folder / FILE))
+        if st.st_ino:
+            return (st.st_dev, st.st_ino)
+    except OSError:
+        pass
+    return os.path.normcase(str(folder))
+
+
 def find_graphs(roots: list[Path]) -> list[Path]:
     """Graph folders (holding taskgraph.js) under `roots`, nested ones too: resolved, each
     once, sorted by path without regard to case."""
@@ -38,7 +52,7 @@ def find_graphs(roots: list[Path]) -> list[Path]:
         for here, dirs, files in os.walk(str(top), followlinks=False):
             if FILE in files:
                 path = Path(here).resolve()
-                found.setdefault(os.path.normcase(str(path)), path)
+                found.setdefault(_same_file(path), path)
             if len(Path(here).parts) - base >= MAX_DEPTH:
                 dirs[:] = []
                 continue
@@ -60,18 +74,25 @@ def migrate(args: list[str], cwd: str, out, err, user_agent: str) -> int:
         roots.append(path.resolve())
     if not roots:
         tasks = settings.clean(settings.get("tasks_dir"))
-        roots = [Path(p).resolve() for p in (tasks, cwd) if p and Path(p).is_dir()]
+        here = Path(cwd).resolve()
+        if here == Path.home().resolve() or here == Path(here.anchor):
+            here = None  # the whole home folder or drive: only when given on purpose
+        roots = [Path(p).resolve() for p in (tasks, here) if p and Path(p).is_dir()]
     graphs = find_graphs(roots)
     if not graphs:
-        err.write("error: no graphs found in %s; pass the folders: fm hub migrate DIR...\n"
-                  % ", ".join(str(r) for r in roots))
+        err.write("error: no graphs found%s; pass the folders: fm hub migrate DIR...\n"
+                  % (" in " + ", ".join(str(r) for r in roots) if roots else ""))
         return 1
     if dry:
         return _run(graphs, (hubhome.load_config() or {}).get("hub"), True, out, err, user_agent)
     hub = hubsync._config()["hub"]  # the hub is off: its error, nothing sent
+    lock = hubstate.Lock()
+    if not lock.acquire(wait=hubsync.LOCK_WAIT):
+        raise HubFailure("another fm hub command or sync is running; try again")
     try:
-        return hubsync._locked(_run)(graphs, hub, False, out, err, user_agent)
+        return _run(graphs, hub, False, out, err, user_agent, lock)
     finally:
+        lock.release()
         hubsync._spawn_if_marked()
 
 
@@ -87,11 +108,14 @@ def _check(folder: Path, registry: list, hub: str | None, context: dict) -> tupl
     entry = hubstate.find(registry, folder) if hub else None
     if entry is not None and entry.get("hub") != hub:
         return "skipped", "published on %s" % entry.get("hub")
+    if entry is not None and not entry.get("id"):
+        problem = entry.get("problem") or {}
+        if problem.get("code") in DECIDE:  # it may be on the hub already: a copy is not made
+            return "skipped", hubstate.describe_problem(problem, folder.name)
     if entry is not None and entry.get("id"):
-        try:
-            problem = hubstate.load_state(entry["id"]).get("problem")
-        except hubhome.HomeError:
-            problem = True
+        problem = hubstate.load_state(entry["id"]).get("problem") or {}
+        if problem.get("code") == "gone":  # deleted on the hub, maybe on purpose
+            return "skipped", hubstate.describe_problem(problem, folder.name)
         if not problem:
             return "already", str(entry.get("url") or "")
     try:
@@ -101,13 +125,16 @@ def _check(folder: Path, registry: list, hub: str | None, context: dict) -> tupl
     return "publish", ""
 
 
-def _run(graphs: list[Path], hub: str | None, dry: bool, out, err, user_agent: str) -> int:
+def _run(graphs: list[Path], hub: str | None, dry: bool, out, err, user_agent: str,
+         lock: hubstate.Lock | None = None) -> int:
     registry = hubstate.load_registry() if hub else []
     context = hubsync._context()
     count = {"publish": 0, "already": 0, "skipped": 0, "not sent": 0}
     stop = None
     for folder in graphs:
         label = "%s (%s)" % (folder.name, folder)
+        if lock is not None:
+            lock.touch()  # held past LOCK_STALE it would be taken over by a background sync
         if stop is not None:
             count["not sent"] += 1
             out.write("not sent: %s\n" % label)

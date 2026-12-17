@@ -11,6 +11,8 @@ from tests import helpers
 from tests.fakehub import error
 from tests.test_hub_client import run
 from tests.test_hub_sync import GITHUB, SyncTestCase
+from unittest import mock
+
 from taskgraph import hubhome, hubmigrate, hubstate, model
 
 
@@ -40,7 +42,8 @@ class FindTests(unittest.TestCase):
         self.assertEqual(self.names(), ["A", "B", "graph-C"])
 
     def test_skips_noise_and_hidden_folders_but_not_dot_tasks(self):
-        for noise in (".git", "node_modules", ".cache", "venv", ".venv", "__pycache__"):
+        for noise in (".git", "node_modules", ".cache", "venv", ".venv", "__pycache__",
+                      "AppData", "Library"):
             write_graph(self.root / noise / "x" / ("in" + noise.strip(".")))
         write_graph(self.root / ".tasks" / "K")
         self.assertEqual(self.names(), ["K"])
@@ -78,6 +81,17 @@ class FindTests(unittest.TestCase):
     def test_a_root_that_is_a_graph_folder(self):
         task = write_graph(self.root / "K")
         self.assertEqual(hubmigrate.find_graphs([task]), [task.resolve()])
+
+    def test_the_same_graph_spelled_in_another_case_is_found_once(self):
+        write_graph(self.root / "Repo" / ".tasks" / "A")
+        other = Path(str(self.root / "repo"))
+        if not other.is_dir():
+            self.skipTest("this file system tells letter case apart")
+        # as on macOS: case-insensitive, but neither normcase nor resolve fixes the case
+        with mock.patch.object(hubmigrate.os.path, "normcase", lambda p: p), \
+                mock.patch.object(Path, "resolve", lambda self, strict=False: self.absolute()):
+            found = hubmigrate.find_graphs([self.root / "Repo", other])
+        self.assertEqual(len(found), 1)
 
     def test_sorted_without_regard_to_case(self):
         write_graph(self.root / "b")
@@ -243,6 +257,57 @@ class MigrateTests(SyncTestCase):
         code, _, err = run(["hub", "publish", str(self.a)])
         self.assertEqual(code, 1)
         self.assertIn("it is sent again with the next fm write or fm hub publish A", err)
+
+    def test_an_earlier_publish_without_an_answer_is_not_sent_again(self):
+        for code in ("expired", "key_reused"):
+            graphs = [g for g in hubstate.load_registry() if g["folder"] != str(self.b)]
+            graphs.append({"folder": str(self.b), "hub": self.fake.url, "id": None, "url": None,
+                           "published_at": None, "create": None, "problem": {"code": code}})
+            hubstate.save_registry(graphs)
+            code_, out, _ = self.migrate("--dry-run")
+            self.assertEqual(code_, 1)
+            self.assertIn("skipped: B (%s): " % self.b, out)
+        code_, out, _ = self.migrate()
+        self.assertIn("skipped: B (%s): the hub refused" % self.b, out)
+        self.assertFalse(self.on_hub(self.b))
+        self.assertEqual(len(self.graph_hub.graphs), 2)
+
+    def test_expired_names_the_choice(self):
+        graphs = [{"folder": str(self.b), "hub": self.fake.url, "id": None, "url": None,
+                   "published_at": None, "create": None, "problem": {"code": "expired"}}]
+        hubstate.save_registry(graphs)
+        _, out, _ = self.migrate("--dry-run")
+        self.assertIn("an earlier publish got no answer for 7 days", out)
+
+    def test_a_graph_gone_from_the_hub_is_not_brought_back(self):
+        run(["hub", "publish", str(self.b)])
+        gid = hubstate.find(hubstate.load_registry(), self.b)["id"]
+        state = hubstate.load_state(gid)
+        state["problem"] = {"code": "gone"}
+        hubstate.save_state(gid, state)
+        del self.graph_hub.graphs[gid]
+        code, out, _ = self.migrate()
+        self.assertEqual(code, 1)
+        self.assertIn("skipped: B (%s): the graph is gone from the hub" % self.b, out)
+        self.assertEqual(len(self.graph_hub.graphs), 2)
+
+    def test_the_lock_is_kept_fresh_during_a_long_run(self):
+        touched = []
+        real = hubstate.Lock.touch
+        with mock.patch.object(hubstate.Lock, "touch",
+                               lambda lock: (touched.append(lock.path), real(lock))):
+            self.assertEqual(self.migrate()[0], 0)
+        self.assertGreaterEqual(len(touched), 3)
+
+    def test_the_home_folder_is_not_searched_by_default(self):
+        write_graph(self.home / "Downloads" / "Flagman" / "examples" / "demo")
+        old = os.getcwd()
+        os.chdir(str(self.home))
+        self.addCleanup(os.chdir, old)
+        code, out, err = run(["hub", "migrate", "--dry-run"])
+        self.assertEqual(code, 1)
+        self.assertIn("pass the folders", err)
+        self.assertNotIn("demo", out)
 
     def test_usage_errors(self):
         self.assertEqual(self.migrate("--overwrite")[0], 2)
