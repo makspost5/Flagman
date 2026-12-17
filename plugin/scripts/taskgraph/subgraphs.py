@@ -131,8 +131,13 @@ def check_hub(folder: Path, sub: dict, user_agent: str) -> str | None:
         return None
     if gid == _published_id(folder):
         raise GraphError("item cannot link to its own graph (hub graph %s)" % gid)
-    if sub.get("task") or not store.hub_on():
-        return None  # a sibling folder exists locally; with the hub off fm stays offline
+    if sub.get("task"):
+        return None  # a sibling folder exists locally
+    if not store.hub_on():
+        if store.hub_hidden():  # an agent's sandbox closes ~/.flagman (Windows)
+            return "could not check graph %s on the hub (its settings are not readable " \
+                "here); linked anyway" % gid
+        return None  # with the hub off fm stays offline
     from . import hubclient, hubhome, hubsync
     try:
         config = hubhome.load_config() or {}

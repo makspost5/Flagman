@@ -50,9 +50,10 @@ network. What this means for Flagman:
   sandbox and send it to the hub when the turn ends.
 - **Subgraphs**: an item linked to a task folder next to this one follows it inside the sandbox.
   `fm TASK sub ID TARGET` with a hub graph id or link asks the hub whether it has that graph;
-  without the network it links the item anyway and says the graph was not checked. Approve it
-  outside the sandbox to have it checked. The status of an item linked to a hub graph comes from
-  the hub, so in the sandbox it changes when the hooks sync the graph at the end of the turn.
+  without the network or `~/.flagman` it links the item anyway and says the graph was not
+  checked. Approve it outside the sandbox to have it checked. The status of an item linked to a
+  hub graph comes from the hub, so in the sandbox it changes when the hooks next sync the graph
+  at the end of a turn.
 - **`fm hub ...`, `fm TASK note ...` and `fm config KEY=VALUE`**: need the network or files in your
   home folder. On Windows so does `fm TASK show` for people's notes from the hub: the sandbox
   cannot read `~/.flagman` there. Codex asks you to approve running them outside the sandbox, or

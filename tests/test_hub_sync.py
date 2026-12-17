@@ -871,12 +871,29 @@ class SubTargetCheckTests(SyncTestCase):
 
     def test_in_a_sandbox_the_warning_says_how_to_check(self):
         self.fake.answer("GET /api/v1/graphs/abc123", error(503, "unavailable"))
+        quiet = {k: "" for k in ("CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_SANDBOX")}
+        with mock.patch.dict(os.environ, quiet):
+            code, _, err = self.fm("sub", "3", "abc123")
+        self.assertEqual(code, 0)
+        self.assertIn("warning: could not check graph abc123 on the hub", err)
+        self.assertNotIn(sandbox.HUB_HINT, err)
+        self.fm("sub", "3", "-")
+        self.fake.answer("GET /api/v1/graphs/abc123", error(503, "unavailable"))
         with mock.patch.dict(os.environ, CODEX_SANDBOX_NETWORK_DISABLED="1"):
             code, _, err = self.fm("sub", "3", "abc123")
         self.assertEqual(code, 0)
+        self.assertIn("warning: could not check graph abc123 on the hub", err)
         self.assertIn(sandbox.HUB_HINT, err)
-        code, _, err = self.fm("sub", "3", "abc123")
-        self.assertNotIn(sandbox.HUB_HINT, err)
+
+    def test_hub_files_closed_to_a_sandbox_say_the_link_is_unchecked(self):
+        with mock.patch.object(store, "hub_on", return_value=False), \
+                mock.patch.object(store, "hub_hidden", return_value=True):
+            code, _, err = self.fm("sub", "3", "abc123")
+        self.assertEqual(code, 0)
+        self.assertIn("could not check graph abc123 on the hub (its settings are not "
+                      "readable here)", err)
+        self.assertEqual(self.sub(), {"hub": "abc123"})
+        self.assertEqual(self.gets("abc123"), [])
 
     def test_not_signed_in_links_without_asking(self):
         hubhome.credentials_path().unlink()
