@@ -15,7 +15,7 @@ from unittest import mock
 from tests import helpers
 from tests.fakehub import error, serve_subgraphs
 from tests.test_hub_client import TOKENS, HubTestCase, run
-from taskgraph import cli, hubclient, hubhome, hubprep, hubstate, hubsync, model, store
+from taskgraph import cli, hubclient, hubhome, hubprep, hubstate, hubsync, model, sandbox, store
 
 FIXTURES = helpers.ROOT / "docs" / "hub" / "fixtures"
 UA = "flagman-fm/test"
@@ -868,6 +868,15 @@ class SubTargetCheckTests(SyncTestCase):
         self.assertEqual(code, 0)
         self.assertIn("warning: could not check graph abc123 on the hub", err)
         self.assertEqual(self.sub(), {"hub": "abc123"})
+
+    def test_in_a_sandbox_the_warning_says_how_to_check(self):
+        self.fake.answer("GET /api/v1/graphs/abc123", error(503, "unavailable"))
+        with mock.patch.dict(os.environ, CODEX_SANDBOX_NETWORK_DISABLED="1"):
+            code, _, err = self.fm("sub", "3", "abc123")
+        self.assertEqual(code, 0)
+        self.assertIn(sandbox.HUB_HINT, err)
+        code, _, err = self.fm("sub", "3", "abc123")
+        self.assertNotIn(sandbox.HUB_HINT, err)
 
     def test_not_signed_in_links_without_asking(self):
         hubhome.credentials_path().unlink()

@@ -45,7 +45,10 @@ def credentials_path() -> Path:
 
 def hub_enabled() -> bool:
     """The cheap check the rest of fm and the hook make before touching anything else."""
-    return config_path().is_file()
+    try:
+        return config_path().is_file()
+    except OSError:  # closed to this process (store.hub_hidden)
+        return False
 
 
 # ---------------------------------------------------------------- files

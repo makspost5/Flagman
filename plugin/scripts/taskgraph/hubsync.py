@@ -415,6 +415,8 @@ def _push_graph(sess: hubclient.Session, entry: dict, graphs: list, context: dic
         _send_put(sess, gid, state)
         if state.get("problem"):
             return
+    # before the file is read: a write from now on shows as a change (changed_since_sync)
+    state["read_mtime"] = hubstate.graph_mtime(entry["folder"])
     try:
         local = store.load(Path(entry["folder"]))
         snapshot = hubprep.prepare(local, context, base_rev=state["rev"])

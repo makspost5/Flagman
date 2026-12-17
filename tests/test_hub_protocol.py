@@ -17,7 +17,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests import helpers  # noqa: F401  (puts plugin/scripts on sys.path)
+from tests import helpers
 from taskgraph import cli, model
 
 FIXTURES = Path(__file__).resolve().parent.parent / "docs" / "hub" / "fixtures"
@@ -440,6 +440,7 @@ class FixtureFilesTests(unittest.TestCase):
         self.assertNotIn("dir", node["sessions"]["of"]["fields"])
 
     def test_allow_list_covers_what_fm_writes(self):
+        helpers.no_settings(self)
         # Every field fm writes is in the allow-list, except the local paths: a new field in
         # the local format must be added to the protocol or left out on purpose here.
         with tempfile.TemporaryDirectory() as tmp:

@@ -39,13 +39,10 @@ class HookCase(unittest.TestCase):
         self.root_file.write_text("x", encoding="utf-8")
         self.state = self.tmp / "state"
         self.state.mkdir()
-        # a watch_files setting of the Claude Code session running the tests must not leak in
-        env = mock.patch.dict(os.environ)
-        env.start()
-        self.addCleanup(env.stop)
-        os.environ.pop(hook.WATCH_ENV, None)
-        for name in (autograph.MODE_ENV, autograph.MIN_ENV, hook.TASKS_DIR_ENV):
-            os.environ.pop(name, None)
+        # settings of the person or the agent session running the tests must not leak in
+        self.home = self.tmp / "home"
+        self.home.mkdir()
+        helpers.clean_env(self, self.home)
 
     def post(self, path, sid="s1"):
         return hook.handle_post_tool(
@@ -420,7 +417,7 @@ class FilterTests(HookCase):
 
     def test_impl_plan_md_takes_fast_path(self):
         env = self.fake_env()
-        env[autograph.MODE_ENV] = "off"  # with auto graph on, a *plan*.md goes to Python
+        env["CLAUDE_PLUGIN_OPTION_AUTO_GRAPH"] = "off"  # with auto graph on, a *plan*.md goes to Python
         for name in ("impl-plan.md", "my-status.md"):
             r = self.run_hook("post-tool", {"session_id": "f", "tool_input": {
                 "file_path": "/x/" + name}}, env)
@@ -451,7 +448,7 @@ class WatchFilesTests(HookCase):
         self.assertEqual(hook.watch_patterns(" PROGRESS.md , *.status.md,"),
                          ["progress.md", "*.status.md"])
         self.assertEqual(hook.watch_patterns(), default)
-        os.environ[hook.WATCH_ENV] = "notes.md"
+        os.environ["CLAUDE_PLUGIN_OPTION_WATCH_FILES"] = "notes.md"
         self.assertEqual(hook.watch_patterns(), ["notes.md"])
 
     def test_is_watched(self):
@@ -468,7 +465,7 @@ class WatchFilesTests(HookCase):
         progress = self.sess_dir / "PROGRESS.md"
         progress.write_text("x", encoding="utf-8")
         self.assertIsNone(self.post(progress))
-        os.environ[hook.WATCH_ENV] = "PROGRESS.md"
+        os.environ["CLAUDE_PLUGIN_OPTION_WATCH_FILES"] = "PROGRESS.md"
         text = self.post(progress, "s2")
         self.assertTrue(text.startswith("Task graph K-1, session 02 items:"), text)
         self.assertIsNone(self.post(self.sess_file, "s3"))
@@ -485,8 +482,8 @@ class WatchFilesScriptTests(HookCase):
         env = dict(os.environ, CLAUDE_PLUGIN_DATA=str(self.state),
                    PATH=fake.as_posix() + os.pathsep + os.environ["PATH"])
         if watch is not None:
-            env[hook.WATCH_ENV] = watch
-        env[autograph.MODE_ENV] = "off"  # only watch_files decides here
+            env["CLAUDE_PLUGIN_OPTION_WATCH_FILES"] = watch
+        env["CLAUDE_PLUGIN_OPTION_AUTO_GRAPH"] = "off"  # only watch_files decides here
         r = subprocess.run([helpers.find_bash(), HOOK_SH.as_posix(), "post-tool"],
                            input=json.dumps({"session_id": sid,
                                              "tool_input": {"file_path": path}}).encode("utf-8"),
@@ -518,7 +515,7 @@ class WatchFilesScriptTests(HookCase):
         progress = self.sess_dir / "PROGRESS.md"
         progress.write_text("x", encoding="utf-8")
         env = dict(os.environ, CLAUDE_PLUGIN_DATA=str(self.state))
-        env[hook.WATCH_ENV] = "PROGRESS.md"
+        env["CLAUDE_PLUGIN_OPTION_WATCH_FILES"] = "PROGRESS.md"
         r = subprocess.run([helpers.find_bash(), HOOK_SH.as_posix(), "post-tool"],
                            input=json.dumps({"session_id": "e2e", "tool_input": {
                                "file_path": str(progress)}}).encode("utf-8"),
@@ -609,7 +606,7 @@ class AutoGraphTests(HookCase):
         self.assertIn(self.task.resolve().as_posix(), text)
 
     def test_names_graphs_in_tasks_dir(self):
-        os.environ[hook.TASKS_DIR_ENV] = str(self.tmp / ".tasks")
+        os.environ["CLAUDE_PLUGIN_OPTION_TASKS_DIR"] = str(self.tmp / ".tasks")
         other = self.tmp / "elsewhere"
         other.mkdir()
         path = other / "plan.md"
@@ -630,26 +627,26 @@ class AutoGraphTests(HookCase):
     def test_folder_hint(self):
         text = self.edit(self.plan("plan.md", 6))
         self.assertIn(self.repo.resolve().as_posix() + "/.tasks/<KEY>", text)
-        os.environ[hook.TASKS_DIR_ENV] = str(self.tmp / "T")
+        os.environ["CLAUDE_PLUGIN_OPTION_TASKS_DIR"] = str(self.tmp / "T")
         text = self.edit(self.plan("plan.md", 6), sid="s9")
         self.assertIn((self.tmp / "T").resolve().as_posix() + "/<KEY>", text)
 
     def test_settings_from_env(self):
-        os.environ[autograph.MODE_ENV] = "off"
+        os.environ["CLAUDE_PLUGIN_OPTION_AUTO_GRAPH"] = "off"
         path = self.plan("plan.md", 9)
         payload = {"session_id": "e", "cwd": str(self.repo), "tool_name": "Write",
                    "tool_input": {"file_path": str(path)}}
         self.assertIsNone(hook.handle_post_tool(payload, self.state, TG))
-        os.environ[autograph.MODE_ENV] = "on"
-        os.environ[autograph.MIN_ENV] = "10"
+        os.environ["CLAUDE_PLUGIN_OPTION_AUTO_GRAPH"] = "on"
+        os.environ["CLAUDE_PLUGIN_OPTION_AUTO_GRAPH_MIN"] = "10"
         self.assertIsNone(hook.handle_post_tool(payload, self.state, TG))
-        os.environ[autograph.MIN_ENV] = "9"
+        os.environ["CLAUDE_PLUGIN_OPTION_AUTO_GRAPH_MIN"] = "9"
         self.assertIn("now", hook.handle_post_tool(payload, self.state, TG))
 
     def test_hooks_json_matcher(self):
         data = json.loads((ROOT / "plugin" / "hooks" / "hooks.json").read_text(encoding="utf-8"))
         self.assertEqual(data["hooks"]["PostToolUse"][0]["matcher"],
-                         "Edit|Write|MultiEdit|TodoWrite|TaskCreate")
+                         "Edit|Write|MultiEdit|TodoWrite|TaskCreate|apply_patch|update_plan")
 
 
 class AutoGraphScriptTests(FilterTests):
@@ -658,7 +655,7 @@ class AutoGraphScriptTests(FilterTests):
             self._env = self.fake_env()
         env = dict(self._env)
         if mode is not None:
-            env[autograph.MODE_ENV] = mode
+            env["CLAUDE_PLUGIN_OPTION_AUTO_GRAPH"] = mode
         r = self.run_hook("post-tool", dict(payload, session_id="g"), env)
         self.assertEqual((r.returncode, r.stdout), (0, b""))
         return self.started.exists()

@@ -1,4 +1,4 @@
-"""PostToolUse / UserPromptSubmit logic of the reminder hook."""
+"""PostToolUse / UserPromptSubmit / Stop logic of the reminder hook."""
 from __future__ import annotations
 
 import fnmatch
@@ -10,12 +10,12 @@ import sys
 import time
 from pathlib import Path
 
-from . import autograph, model, store
+from . import autograph, model, sandbox, settings, store
 
-DEFAULT_WATCH = "status.md,plan.md"
-WATCH_ENV = "CLAUDE_PLUGIN_OPTION_WATCH_FILES"  # the plugin's watch_files setting
-TASKS_DIR_ENV = "CLAUDE_PLUGIN_OPTION_TASKS_DIR"
-TODO_TOOLS = ("TodoWrite", "TaskCreate")
+DEFAULT_WATCH = settings.DEFAULTS["watch_files"]
+TODO_TOOLS = ("TodoWrite", "TaskCreate", "update_plan")
+# the files a Codex patch leaves behind; a moved file counts under its new name
+_PATCH_FILE = re.compile(r"^\*\*\* (Add File|Update File|Move to): (.+?)\s*$", re.MULTILINE)
 MAX_ITEMS = 8
 PULL_EVERY = 20  # seconds: prompts ask the hub for a graph's new entries at most this often
 
@@ -23,9 +23,9 @@ PULL_EVERY = 20  # seconds: prompts ask the hub for a graph's new entries at mos
 def watch_patterns(value: str | None = None) -> list[str]:
     """File names or globs from the watch_files setting; empty means the default."""
     if value is None:
-        value = os.environ.get(WATCH_ENV, "")
-    pats = [p.strip().lower() for p in value.split(",")]
-    pats = [p for p in pats if p and not p.startswith("${user_config.")]
+        value = settings.get("watch_files")
+    pats = [settings.clean(p).lower() for p in value.split(",")]
+    pats = [p for p in pats if p]
     return pats or DEFAULT_WATCH.split(",")
 
 
@@ -111,8 +111,7 @@ def _bump_counter(state_dir: Path, sid: str) -> int:
 
 
 def _tasks_dir() -> str:
-    value = os.environ.get(TASKS_DIR_ENV, "").strip()
-    return "" if value.startswith("${user_config.") else value
+    return settings.get("tasks_dir")
 
 
 def _folder_hint(root: str) -> str:
@@ -153,8 +152,8 @@ def _auto_graph(payload: dict, state_dir: Path, fm_cmd: str, patterns: list[str]
     sid = str(payload.get("session_id") or "")
     cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else ""
     file_path = tool_input.get("file_path")
-    if tool == "TodoWrite":
-        todos = tool_input.get("todos")
+    if tool in ("TodoWrite", "update_plan"):  # Codex calls its list a plan
+        todos = tool_input.get("todos" if tool == "TodoWrite" else "plan")
         n, source = (len(todos) if isinstance(todos, list) else 0), "todo list"
     elif tool == "TaskCreate":
         Path(state_dir).mkdir(parents=True, exist_ok=True)
@@ -238,6 +237,31 @@ def handle_post_tool(payload: dict, state_dir: Path, fm_cmd: str,
     return _neutral_text(graph, task, fm_cmd)
 
 
+def patched_files(payload: dict) -> list[str]:
+    """Absolute paths of the files a Codex apply_patch call added or changed. The patch is in
+    tool_input.command, its paths are relative to the session's folder."""
+    tool_input = payload.get("tool_input")
+    patch = tool_input.get("command") if isinstance(tool_input, dict) else None
+    if not isinstance(patch, str):
+        return []
+    cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else ""
+    files: list[str] = []
+    for kind, name in _PATCH_FILE.findall(patch):
+        if kind == "Move to" and files:
+            files.pop()  # the name the file had before
+        files.append(os.path.join(cwd, name))
+    return files
+
+
+def post_tool_text(payload: dict, state_dir: Path, fm_cmd: str) -> str | None:
+    """handle_post_tool for one call of any agent: a Codex patch may touch several files."""
+    if payload.get("tool_name") != "apply_patch":
+        return handle_post_tool(payload, state_dir, fm_cmd)
+    texts = [handle_post_tool(dict(payload, tool_input={"file_path": f}), state_dir, fm_cmd)
+             for f in patched_files(payload)]
+    return "\n".join(t for t in texts if t) or None
+
+
 def handle_prompt(payload: dict, state_dir: Path) -> None:
     prefix = "reminded-%s-" % _safe(str(payload.get("session_id") or ""))
     try:
@@ -251,18 +275,37 @@ def handle_prompt(payload: dict, state_dir: Path) -> None:
         pass
 
 
+def _published() -> list:
+    from . import hubhome, hubstate
+    hub = (hubhome.load_config() or {}).get("hub")
+    return [g for g in hubstate.load_registry()
+            if g.get("hub") == hub and hubstate.valid_id(g.get("id"))] if hub else []
+
+
+def send_changes() -> bool:
+    """In Codex fm leaves the sync to the hooks: start it when a graph changed after its last
+    sync or something asked for one. True when there was something to send."""
+    from . import hubstate
+    if not sandbox.in_codex_hook():
+        return False
+    for g in _published():
+        if hubstate.changed_since_sync(g):
+            hubstate.mark(g["folder"])
+    if not hubstate.marked():
+        return False
+    if not hubstate.in_backoff():
+        hubstate.spawn()
+    return True
+
+
 def hub_notice(payload: dict, state_dir: Path, fm_cmd: str,
                now: float | None = None) -> str | None:
     """With the hub on: start a background sync that pulls the journal of the graphs this
     session works on (bound by map-<sid>.json, and the graph above cwd when published), and
     return one line about what earlier syncs brought for the session, or None."""
-    from . import hubhome, hubjournal, hubstate
+    from . import hubjournal, hubstate
     now = time.time() if now is None else now
-    hub = (hubhome.load_config() or {}).get("hub")
-    if not hub:
-        return None
-    graphs = [g for g in hubstate.load_registry()
-              if g.get("hub") == hub and hubstate.valid_id(g.get("id"))]
+    graphs = _published()
     if not graphs:
         return None
     sid = _safe(str(payload.get("session_id") or ""))
@@ -280,6 +323,7 @@ def hub_notice(payload: dict, state_dir: Path, fm_cmd: str,
             g = hubstate.find(graphs, near)
             if g is not None:
                 targets.append((g, None))
+    sending = send_changes()
     if not targets:
         return None
     ask = False
@@ -288,7 +332,7 @@ def hub_notice(payload: dict, state_dir: Path, fm_cmd: str,
         if not isinstance(at, (int, float)) or not 0 <= now - at < PULL_EVERY:
             hubstate.mark(g["folder"], "pull")
             ask = True
-    if ask and not hubstate.in_backoff():
+    if ask and not sending and not hubstate.in_backoff():
         hubstate.spawn()
     parts = []
     for g, graph_session in targets:
@@ -304,13 +348,17 @@ def hub_notice(payload: dict, state_dir: Path, fm_cmd: str,
 
 
 def _fm_cmd() -> str:
+    fm = Path(__file__).resolve().parent.parent.parent / "bin" / "fm"
+    if os.name == "nt" and sandbox.in_codex_hook():
+        # Codex does not put the plugin's bin/ on PATH and runs commands in PowerShell
+        return "& '%s.cmd'" % fm.as_posix().replace("'", "''")
     if os.name == "nt":
         # plain `fm` from the plugin's bin/ on PATH: PowerShell runs fm.cmd, Git Bash
         # runs fm. `bash` in PowerShell is WSL, and an extensionless path opens the
         # Windows "choose an app" dialog.
         return "fm"
     # run through bash: a checkout made on Windows has no exec bit on bin/fm
-    return 'bash "%s"' % (Path(__file__).resolve().parent.parent.parent / "bin" / "fm").as_posix()
+    return 'bash "%s"' % fm.as_posix()
 
 
 def _say(event: str, text: str) -> None:
@@ -343,7 +391,7 @@ def main(argv: list[str]) -> int:
         if not isinstance(payload, dict):
             raise ValueError("payload is not an object")
         if mode == "post-tool":
-            text = handle_post_tool(payload, state_dir, _fm_cmd())
+            text = post_tool_text(payload, state_dir, _fm_cmd())
             if text:
                 _say("PostToolUse", text)
         elif mode == "prompt":
@@ -352,6 +400,8 @@ def main(argv: list[str]) -> int:
                 text = hub_notice(payload, state_dir, _fm_cmd())
                 if text:
                     _say("UserPromptSubmit", text)
+        elif mode == "stop" and store.hub_on():
+            send_changes()
     except Exception as exc:  # the hook must never disturb the session
         _log_error(state_dir, exc)
     return 0

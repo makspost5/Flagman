@@ -68,6 +68,7 @@ class InitTests(CliTestCase):
         self.assertIn("no items yet", out)
 
     def test_init_default_lang_is_en(self):
+        helpers.no_settings(self)
         for extra in ([], ["lang="], ["lang=${user_config.lang}"]):
             with self.subTest(extra=extra):
                 folder = self.tmp / ("L-%d" % len(list(self.tmp.iterdir())))
