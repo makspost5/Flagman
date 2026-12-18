@@ -223,6 +223,10 @@ All notable changes to Flagman are listed here. The format follows
   - Transactions go through one helper.
 - CI actions and the hub's base images are pinned by digest, with Dependabot proposing
   updates (#71); the hub CI runs `govulncheck` on every change and weekly.
+- The hub's Go toolchain is named to the patch (#121): `hub/Dockerfile` builds with
+  `golang:1.27.5-trixie` by digest and `hub/go.mod` has `toolchain go1.27.5`, so CI tests run
+  on the same compiler. A release stops if a binary was built with another Go version, and runs
+  `govulncheck` on the binary of each platform.
 
 ### Fixed
 

@@ -36,6 +36,44 @@ class PublicKeyTests(unittest.TestCase):
         self.assertIn(f"{digest}  cosign.pub", docs)
 
 
+def buildinfo(version: bytes, at: int = 64) -> bytes:
+    """A blob with Go build info at offset at, the way the linker writes it since Go 1.18."""
+    header = hub_release.BUILDINFO_MAGIC + bytes([8, 2]) + bytes(16)
+    return b"\x00" * at + header + bytes([len(version)]) + version + b"\x00" * 40
+
+
+class ToolchainTests(unittest.TestCase):
+    def test_the_dockerfile_go_mod_and_ci_name_the_same_toolchain(self):
+        image, go = hub_release.build_toolchain((ROOT / "hub" / "Dockerfile").read_text(encoding="utf-8"))
+        self.assertRegex(image, r"^golang:\d+\.\d+\.\d+-[0-9a-z.]+@sha256:[0-9a-f]{64}$")
+        gomod = (ROOT / "hub" / "go.mod").read_text(encoding="utf-8")
+        self.assertIn(f"\ntoolchain {go}\n", gomod, "go.mod's toolchain line must match hub/Dockerfile")
+        ci = (ROOT / ".github" / "workflows" / "hub.yml").read_text(encoding="utf-8")
+        self.assertIn(hub_release.GOVULNCHECK, ci)
+
+    def test_build_stage_must_name_the_patch_and_the_digest(self):
+        for line in ("FROM --platform=$BUILDPLATFORM golang:1.27-trixie@sha256:" + "a" * 64 + " AS build",
+                     "FROM --platform=$BUILDPLATFORM golang:1.27.5-trixie AS build",
+                     "FROM golang:1.27.5-trixie@sha256:" + "a" * 64 + " AS build"):
+            with self.assertRaises(ReleaseError, msg=line):
+                hub_release.build_toolchain(line + "\n")
+        self.assertEqual(hub_release.build_toolchain(
+            "# x\nFROM --platform=$BUILDPLATFORM golang:1.27.5-trixie@sha256:" + "b" * 64 + " AS build\n")[1],
+            "go1.27.5")
+
+    def test_binary_go_version(self):
+        self.assertEqual(hub_release.binary_go_version(buildinfo(b"go1.27.5")), "go1.27.5")
+        self.assertEqual(hub_release.binary_go_version(buildinfo(b"go1.28rc1", at=4096)), "go1.28rc1")
+        # the magic off a 16-byte boundary is a string in the program, not the build info
+        decoy = b"\x00" * 3 + hub_release.BUILDINFO_MAGIC + bytes([8, 2]) + bytes(16) + b"\x08go1.20.1"
+        data = decoy + b"\x00" * (128 - len(decoy)) + buildinfo(b"go1.27.5", at=0)
+        self.assertEqual(hub_release.binary_go_version(data), "go1.27.5")
+        for bad in (b"no build info here" * 10, buildinfo(b"go1.27.5")[:80],
+                    buildinfo(b"not-a-version"), buildinfo(b"go1.27.5").replace(bytes([8, 2]), bytes([8, 0]), 1)):
+            with self.assertRaises(ReleaseError):
+                hub_release.binary_go_version(bad)
+
+
 class VersionTests(unittest.TestCase):
     def test_versions(self):
         for good in ["2.0.0", "10.20.30", "2.0.0-rc.1", "0.0.0-dev.abc1234"]:
