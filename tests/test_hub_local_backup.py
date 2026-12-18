@@ -266,7 +266,7 @@ class RestoreTests(BackupRestoreCase):
         self.file.unlink()
         code, out, err = self.restore("--yes")
         self.assertEqual(code, 1)
-        self.assertIn(str(self.file), err)
+        self.assertIn(self.file.name, err)  # Windows: resolve() expands 8.3 names
         self.assertEqual(self.ran.calls, [])
         self.assertEqual(self.spawned, [])
 
