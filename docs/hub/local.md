@@ -48,6 +48,7 @@ Intel Macs have no hub binary in the release: build the hub from source
 | `fm hub install --local` | update the hub to the plugin's version: a backup of the database first, then the new binary; the data and the port stay |
 | `fm hub install --local --new-key` | make a new owner key; every sign-in made with the old one ends |
 | `fm hub uninstall [--purge]` | stop and remove the hub; its data stays unless `--purge` (asks first; `--yes` skips the question) |
+| `fm hub backup [PATH]` / `fm hub restore FILE` | copy the database / put a copy back ([below](#backup-and-restore)) |
 
 Nothing starts the hub with the computer. When `fm` needs the hub (a sync, `publish`, `open`)
 and finds it stopped, it starts it. Inside a command in Codex it does not: Codex ends what its
@@ -65,6 +66,46 @@ your own terminal.
   data/backups/          the backups made before each update
   hub.log, hub.pid       the hub's log and process id
 ```
+
+## Backup and restore
+
+```
+fm hub backup                      # into ~/.flagman/hub/data/backups, as hub-<UTC time>.db
+fm hub backup D:/backups           # into an existing folder, or to a file name
+fm hub restore D:/backups/hub-20261218-101500.db
+```
+
+`fm hub backup` copies the database whether the hub runs or not. The copy is checked and is
+whole once it has its name; it never overwrites a file. It holds everything the hub knows,
+including the notes and the journal, so keep it as you keep your other files, and keep one
+off this disk.
+
+`fm hub restore FILE` asks first (`--yes` skips the question), stops the hub, puts the copy in
+place of the database and starts the hub again. The database it replaced stays next to it as
+`data/hub.db.before-restore-<time>`; remove it once the restored hub works. If the copy is not
+a hub database, or is of a newer hub, nothing changes and the hub starts again on what it had.
+
+The graphs of this machine that are in the copy are synced with the local hub afterwards, and
+changes made to them since the copy was taken go up with the next sync. A graph published here
+after the copy was taken is not in it: `fm hub restore` names it, and `fm hub publish TASK`
+publishes it again.
+
+### Moving from a Docker hub
+
+A backup of a hub you ran in Docker (or of any hub where you published your graphs) goes into
+the local hub the same way:
+
+```
+docker compose exec hub /flagman-hub backup /backups/hub-move.db
+fm hub install --local --switch
+fm hub restore backups/hub-move.db
+```
+
+In Git Bash put `MSYS_NO_PATHCONV=1` before `docker compose exec`. The graphs of this machine
+that are in the copy become yours on the local hub (the local owner is another person to the
+hub than the one you signed in as there), and `fm` syncs them with the local hub instead of the
+old one; their journals, notes and history come along, with the old author names. Graphs other
+people published stay theirs. Once the local hub works, stop the Docker hub.
 
 ## How it is protected
 

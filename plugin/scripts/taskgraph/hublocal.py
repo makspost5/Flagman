@@ -32,6 +32,7 @@ MAX_DOWNLOAD = 200 * 1024 * 1024
 PLUGIN_JSON = Path(__file__).resolve().parents[2] / ".claude-plugin" / "plugin.json"
 SUPPORTED = ("windows_amd64", "linux_amd64", "linux_arm64", "darwin_arm64")
 KEY_FILE = "local-owner.key"
+RUN_WAIT = 600  # seconds for flagman-hub backup or restore
 
 
 class Usage(Exception):
@@ -446,14 +447,131 @@ def status_line() -> list:
     return lines
 
 
+def _run_hub(p: Paths, args: list[str]) -> str:
+    """flagman-hub ARGS with the hub's settings (backup, restore): what it printed, or
+    HubFailure with its error."""
+    res = subprocess.run([str(p.bin), *args], env=_hub_env(p), cwd=str(p.root), stdin=subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=RUN_WAIT)
+    if res.returncode != 0:
+        why = hubclient.clean(res.stderr.decode("utf-8", "replace").strip())
+        raise HubFailure(why or "flagman-hub %s ended with code %d" % (args[0], res.returncode))
+    return res.stdout.decode("utf-8", "replace")
+
+
 def backup(p: Paths) -> None:
     """flagman-hub backup into data/backups, before the binary is replaced."""
-    env = _hub_env(p)
-    res = subprocess.run([str(p.bin), "backup"], env=env, cwd=str(p.root), stdin=subprocess.DEVNULL,
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
-    if res.returncode != 0:
-        raise HubFailure("the backup before the update failed, nothing was changed: %s"
-                         % hubclient.clean(res.stderr.decode("utf-8", "replace")))
+    try:
+        _run_hub(p, ["backup"])
+    except HubFailure as exc:
+        raise HubFailure("the backup before the update failed, nothing was changed: %s" % exc) from None
+
+
+# ---------------------------------------------------------------- backup and restore
+
+
+def _installed(p: Paths) -> str:
+    url = hub_url(p)
+    if not url or not p.bin.exists():
+        raise HubFailure("no local hub is installed; run: fm hub install --local")
+    return url
+
+
+def _print(out, text: str) -> None:
+    for line in text.splitlines():
+        if line.strip():
+            out.write(hubclient.clean(line) + "\n")
+
+
+def backup_cmd(args: list[str], out) -> int:
+    """fm hub backup [PATH]: a copy of the local hub's database, whether the hub runs or not."""
+    if len(args) > 1 or (args and args[0].startswith("-")):
+        raise Usage("backup takes one PATH: a file to write or an existing folder")
+    p = paths()
+    _installed(p)
+    target = [str(Path(args[0]).expanduser().resolve())] if args else []
+    _print(out, _run_hub(p, ["backup", *target]))
+    return 0
+
+
+def restore(args: list[str], out, err, user_agent: str) -> int:
+    """fm hub restore FILE: the local hub's database replaced by FILE, a backup of this hub or
+    of another hub of the same person (a Docker hub). Then the graphs of this machine that are
+    in it are the owner's and fm syncs them with the local hub."""
+    yes = "--yes" in args
+    files = [a for a in args if a != "--yes"]
+    if len(files) != 1 or files[0].startswith("-"):
+        raise Usage("restore takes one FILE, a backup of a hub's database, and --yes")
+    config = hubhome.load_config()
+    if not is_local(config):
+        hub = (config or {}).get("hub")
+        raise HubFailure("fm hub restore puts a backup into the local hub, and fm uses %s; run "
+                         "fm hub install --local --switch first" % hubclient.clean(hub) if hub else
+                         "no local hub is set up; run: fm hub install --local")
+    p = paths()
+    src = Path(files[0]).expanduser().resolve()
+    if not src.is_file():
+        raise HubFailure("no backup at %s" % src)
+    _no_sandbox("fm hub restore")
+    if not yes:
+        if not sys.stdin or not sys.stdin.isatty():
+            raise Usage("restore replaces the local hub's database with %s; confirm with --yes" % src)
+        if input("Replace the local hub's database with %s? [y/N] " % src).strip().lower() not in ("y", "yes"):
+            out.write("ok: nothing was changed\n")
+            return 0
+    stop_hub(p, err)
+    try:
+        text = _run_hub(p, ["restore", str(src)])
+    except HubFailure as exc:
+        try:
+            start_hub(p)
+        except HubFailure as again:
+            err.write("warning: the hub did not start again: %s\n" % again)
+        raise HubFailure("the restore failed, the hub keeps its database: %s" % exc) from None
+    _print(out, text)
+    url = start_hub(p)
+    login_by_key(url, user_agent)
+    moved, gone = _take_graphs(url, user_agent)
+    out.write("ok: %d graph%s of this machine sync%s with %s\n"
+              % (len(moved), "" if len(moved) == 1 else "s", "s" if len(moved) == 1 else "", url))
+    for entry in gone:
+        out.write("  not in the backup: %s (%s)\n" % (entry["folder"], hubclient.clean(entry.get("hub"))))
+    if gone:
+        out.write("  publish one here if you want it on this hub: fm hub publish TASK\n")
+    return 0
+
+
+def _take_graphs(url: str, user_agent: str) -> tuple:
+    """After a restore: every graph of the registry that the restored hub has becomes the
+    owner's (an admin hands it over) and points at this hub. (moved, not found) entries."""
+    from . import hubstate, hubsync
+    sess = hubsync._session(hubhome.load_config(), user_agent, 10)
+    me = ((hubhome.load_credentials() or {}).get("user") or {}).get("login")
+    if not isinstance(me, str) or not me:
+        raise HubFailure("the local hub did not say who its owner is; run: fm hub login")
+    entries = hubstate.load_registry()
+    moved, gone = [], []
+    for entry in entries:
+        gid = entry.get("id")
+        if not isinstance(gid, str) or not hubsync.valid_id(gid):
+            continue
+        try:
+            body = sess.request("GET", "/api/v1/graphs/%s" % gid)[1] or {}
+        except hubclient.HubError as exc:
+            if exc.status == 404:
+                gone.append(entry)
+                continue
+            raise
+        owner = body.get("owner") if isinstance(body.get("owner"), dict) else {}
+        if owner.get("login") != me:
+            sess.request("POST", "/api/v1/graphs/%s/owner" % gid, {"login": me})
+        entry.update(hub=url, url="%s/g/%s" % (url, gid), problem=None)
+        moved.append(entry)
+    hubstate.save_registry(entries)
+    for entry in moved:
+        hubstate.mark(entry["folder"])  # changes made since the backup go up
+    if moved:
+        hubstate.spawn()
+    return moved, gone
 
 
 # ---------------------------------------------------------------- install
