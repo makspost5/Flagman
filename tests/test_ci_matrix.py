@@ -1,5 +1,6 @@
 """Which test jobs CI runs (tools/ci_matrix.py): the whole matrix on main, a smaller one in
-pull requests, macOS in a pull request only when platform code changes, one job for docs."""
+pull requests and never macOS there (its runners queue for a quarter of an hour), one job
+for docs."""
 from __future__ import annotations
 
 import importlib.util
@@ -31,16 +32,14 @@ class PickTests(unittest.TestCase):
         self.assertEqual(pick("pull_request", ["plugin/scripts/taskgraph/model.py"]),
                          [UBUNTU_39, UBUNTU_313, WINDOWS_39])
 
-    def test_platform_code_in_a_pull_request_adds_macos(self):
+    def test_a_pull_request_never_runs_macos(self):
+        # platform code too: macOS runs on main, every night and on a manual run
         for path in ("plugin/bin/fm", "plugin/scripts/taskgraph/hublocal.py",
-                     "plugin/scripts/taskgraph/hook.py", "tests/test_hub_local.py",
-                     "plugin/scripts/hook", "plugin/scripts/hook.cmd",
-                     "plugin/scripts/pick-python.sh", "plugin/hooks/hooks.json",
-                     "tests/browser.py", "tests/test_page.py", "tests/test_hub_migrate.py",
-                     ".github/workflows/tests.yml", "tools/ci_matrix.py"):
+                     "plugin/scripts/taskgraph/hubstate.py", "plugin/scripts/hook.cmd",
+                     "tests/browser.py", ".github/workflows/tests.yml", "tools/ci_matrix.py"):
             with self.subTest(path=path):
                 self.assertEqual(pick("pull_request", ["README.md", path]),
-                                 [UBUNTU_39, UBUNTU_313, WINDOWS_39, MACOS_39])
+                                 [UBUNTU_39, UBUNTU_313, WINDOWS_39])
 
     def test_docs_alone_run_one_job(self):
         # some tests read the docs (tests/test_docs.py): one fast job still runs them
@@ -52,10 +51,9 @@ class PickTests(unittest.TestCase):
         self.assertEqual(pick("pull_request", ["docs/hub/fixtures/snapshot.json"]),
                          [UBUNTU_39, UBUNTU_313, WINDOWS_39])
 
-    def test_an_unknown_change_list_runs_the_pull_request_matrix_with_macos(self):
-        # without the list of files (git failed) nothing can be skipped
-        self.assertEqual(pick("pull_request", None),
-                         [UBUNTU_39, UBUNTU_313, WINDOWS_39, MACOS_39])
+    def test_an_unknown_change_list_runs_the_pull_request_matrix(self):
+        # without the list of files (git failed) the docs-only shortcut cannot be taken
+        self.assertEqual(pick("pull_request", None), [UBUNTU_39, UBUNTU_313, WINDOWS_39])
 
 
 if __name__ == "__main__":
