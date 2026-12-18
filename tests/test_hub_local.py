@@ -658,7 +658,44 @@ class RevokeDirectTests(ProcessTestCase):
 
     def test_team_hub_on_loopback_still_uses_the_proxy_without_a_local_hub(self):
         from taskgraph import hubcli
-        hublocal.paths().env.unlink()
-        hublocal.paths().bin.unlink()
+        import shutil
+        shutil.rmtree(str(hublocal.paths().root))
         client = hubcli._client(self.url, {"hub": self.url}, "ua")
         self.assertFalse(client.direct)
+
+
+class RevokeEdgeTests(ProcessTestCase):
+    dead_proxy = RevokeDirectTests.dead_proxy
+
+    def test_logout_after_uninstall_still_direct(self):
+        self.local_config()
+        self.up = True
+        hublocal.login_by_key(self.url, "ua")
+        run(["hub", "install", "--team", "https://hub.example.com"])
+        run(["hub", "uninstall"])
+        with self.dead_proxy():
+            code, out, err = run(["hub", "logout"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("POST /api/v1/token/revoke", self.fake.routes())
+
+    def test_port_change_revokes_old_token_on_the_new_address(self):
+        revoked = []
+        from taskgraph import hubcli
+        self.local_config()
+        self.up = True
+        hublocal.login_by_key(self.url, "ua")
+        old_refresh = hubhome.load_credentials()["refresh_token"]
+        with mock.patch.object(hubcli, "_revoke_quietly", lambda creds, config, ua: revoked.append(creds)), \
+                mock.patch.object(hublocal, "_release", lambda *a: ("n", b"a", b"s", b"g")), \
+                mock.patch.object(hubverify, "check_release", lambda *a: None), \
+                mock.patch.object(hublocal, "extract_binary", lambda *a: b"hub"), \
+                mock.patch.object(hublocal, "backup", lambda p: None), \
+                mock.patch.object(hublocal, "stop_hub", lambda p, err=None: True), \
+                mock.patch.object(hublocal, "start_hub", lambda p: hublocal.hub_url(p)), \
+                mock.patch.object(hublocal, "login_by_key", lambda url, ua: None), \
+                mock.patch.object(hublocal, "plugin_version", lambda: "2.0.0"):
+            code, out, err = run(["hub", "install", "--local", "--port", "9872"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(revoked), 1)
+        self.assertEqual(revoked[0]["refresh_token"], old_refresh)
+        self.assertEqual(revoked[0]["hub"], "http://127.0.0.1:9872")

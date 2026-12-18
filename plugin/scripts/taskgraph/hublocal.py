@@ -312,6 +312,13 @@ def _is_hub_process(pid: int, p: Paths | None = None) -> bool:
     return bool(exe) and _same_file(exe, (p or paths()).bin)
 
 
+def _other_process(pid: int, p: Paths) -> bool:
+    """pid now runs a program other than our binary (the number was reused). An unreadable
+    path does not count: the hub may still be running."""
+    exe = _exe_of(pid)
+    return exe is not None and not _same_file(exe, p.bin)
+
+
 def _kill(pid: int) -> None:
     import signal
     try:
@@ -347,7 +354,7 @@ def stop_hub(p: Paths, err=None) -> bool:
         pass  # the wait below decides
     deadline = _now() + STOP_WAIT
     while _now() <= deadline:
-        if not is_running(p) and not (pid and _pid_alive(pid) and _is_hub_process(pid, p)):
+        if not is_running(p) and not (pid and _pid_alive(pid) and not _other_process(pid, p)):
             _forget_pid(p)
             return True
         _sleep(0.2)
@@ -580,6 +587,7 @@ def _install_local(opts: dict, out, err, user_agent: str) -> int:
     if os.name != "nt":
         os.chmod(str(tmp), 0o755)
 
+    old_local = hub_url(p)  # the same hub data, maybe at another port after this install
     running = p.bin.exists() and is_running(p)
     if opts["port"] is not None:
         port = opts["port"] if running and opts["port"] == env_port(p) else pick_port(opts["port"], True)
@@ -612,7 +620,9 @@ def _install_local(opts: dict, out, err, user_agent: str) -> int:
     hubhome.save_config(new)
     if old and old.get("hub") != url:
         from . import hubcli
-        hubcli._revoke_quietly(old, config, user_agent)
+        # a port change: the old token lives in the same data, now served at the new address
+        target = dict(old, hub=url) if old.get("hub") == old_local else old
+        hubcli._revoke_quietly(target, config, user_agent)
     out.write("ok: flagman-hub %s runs at %s (data in %s)\n" % (version, url, p.data))
     out.write("web: fm hub open\n")
     return 0

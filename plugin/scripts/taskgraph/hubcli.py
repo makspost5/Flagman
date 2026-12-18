@@ -90,7 +90,7 @@ def _direct(url: str) -> bool:
         return False
     from . import hublocal
     p = hublocal.paths()
-    return p.env.exists() or p.bin.exists()
+    return p.env.exists() or p.bin.exists() or p.data.exists()  # data: also after uninstall
 
 
 def _reviver(config: dict | None, url: str | None = None):
