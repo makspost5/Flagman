@@ -50,9 +50,10 @@ rely on that: it applies the allow-list and the limits itself.
 | Who | Can | Cannot |
 |---|---|---|
 | Anyone who reaches the port | Health checks, the hub's version, metrics (keep `/metrics` inside), start a device sign-in (rate-limited) | Read or write graphs or the journal |
-| A member | Read every graph, write to the journal (a move of an item too, which the owner's `fm` applies only while the owner has not changed the item, and which puts no text of theirs into the graph), publish and update their own graphs, sign `fm` in, revoke their own sign-ins | Change others' graphs or snapshots directly, hide entries, delete graphs, read the audit |
-| An admin | What a member can, plus hide entries, delete graphs, revoke anyone's sign-ins | Act as someone else; read token values (they are not stored) |
-| `fm`'s token | What its person can as a member | Admin powers, even for an admin |
+| A member | Read every graph, archived ones too, and export it; write to the journal (a move of an item too, which the owner's `fm` applies only while the owner has not changed the item, and which puts no text of theirs into the graph); hide their own entries; publish, update, archive and delete their own graphs; sign `fm` in, revoke their own sign-ins | Change others' graphs or snapshots directly, hide others' entries, archive or delete others' graphs, hand a graph over, read the audit |
+| An admin, on the web | What a member can, plus hide any entry, archive or delete any graph, hand a graph to another person, end all sign-ins of anyone (web sessions and `fm`) | Write another person's snapshot or agent notes, act as someone else, read token values (they are not stored), read the audit from the web (on the host only, for now) |
+| The emergency admin | What an admin can on the web | Sign `fm` in, confirm a device, own a graph |
+| `fm`'s token | What its person can as a member, on their own graphs and entries | Admin powers, even for an admin |
 | The admin of the server | Everything in the database and backups | |
 | Your IdP | Says who a person is, whether their e-mail is verified and, by groups, who is admin | |
 

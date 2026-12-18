@@ -76,6 +76,10 @@ func (i Identity) SignedIn() bool { return i.Kind != Anonymous }
 
 // Admin reports whether the request may use admin powers: an admin, from the web. A bearer
 // token acts for its person but never as an admin (protocol "Authentication").
+// LocalIssuer is the issuer of people the hub signs in itself (the emergency admin): they
+// have no SSO account and cannot sign fm in.
+const LocalIssuer = "local"
+
 func (i Identity) Admin() bool { return i.Kind == Web && i.User.Role == Admin }
 
 type ctxKey struct{}

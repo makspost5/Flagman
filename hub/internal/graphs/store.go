@@ -70,6 +70,21 @@ func setOwnerSynced(ctx context.Context, q store.Queryer, id, at string) error {
 	return err
 }
 
+// setOwner hands graph id to person ownerID. Their fm has not synced it yet.
+func setOwner(ctx context.Context, q store.Queryer, id, ownerID string) error {
+	_, err := q.ExecContext(ctx, "UPDATE graphs SET owner_id = ?, owner_synced_at = NULL WHERE id = ?", ownerID, id)
+	return err
+}
+
+// userByLogin finds a person the hub knows by login: their id and who signed them in.
+func userByLogin(ctx context.Context, q store.Queryer, login string) (id, issuer string, found bool, err error) {
+	err = q.QueryRowContext(ctx, "SELECT id, issuer FROM users WHERE login = ?", login).Scan(&id, &issuer)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", false, nil
+	}
+	return id, issuer, err == nil, err
+}
+
 // deleteGraph removes the graph; its snapshots and its journal go with it (ON DELETE CASCADE).
 func deleteGraph(ctx context.Context, q store.Queryer, id string) error {
 	_, err := q.ExecContext(ctx, "DELETE FROM graphs WHERE id = ?", id)

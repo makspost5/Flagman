@@ -220,8 +220,9 @@ items of any graph and publishes their own graphs. A move from the web never cha
 snapshot: the owner's `fm` applies it to the owner's graph, unless the owner changed the item
 meanwhile. People named in `FLAGMAN_HUB_ADMINS` (by IdP user name, or by an e-mail the IdP marks
 verified: an entry with an `@` never matches a user name; groups are the safer choice) or in a
-group from `FLAGMAN_HUB_ADMIN_GROUPS` are `admin`: they also hide entries, delete and hand over
-graphs, revoke tokens and read the audit. The role is set again at every sign-in (with the
+group from `FLAGMAN_HUB_ADMIN_GROUPS` are `admin`: on the web they also hide anyone's entries,
+archive, delete and hand over anyone's graphs, and end anyone's sign-ins. Reading the
+[audit](#audit) from the web comes later; until then the admin of the hub's host reads it. The role is set again at every sign-in (with the
 trusted proxy, within a minute), so a person removed from the group is a member from their next
 sign-in, and at every start from what the person's last sign-in said, so a person removed from
 `FLAGMAN_HUB_ADMINS` is a member from the restart (`role_changed` in the audit), or from their
@@ -271,7 +272,8 @@ gives the schema version, how many migrations were applied and whether the allow
 The hub records these actions in the `audit` table of its database and as `"msg":"audit"`
 lines on stdout: `sign_in`, `sign_out`, `role_changed`, `device_approved`, `device_denied`,
 `token_issued`, `token_revoked`, `emergency_sessions_ended`, `sign_in_refused`,
-`access_removed`, `graph_published`, `graph_archived`, `graph_restored`, `item_moved`,
+`access_removed`, `graph_published`, `graph_archived`, `graph_restored`,
+`graph_owner_changed`, `item_moved`,
 `entry_hidden`, `graph_exported` and
 `graph_deleted`. A record names the person and the
 graph by id, and may include the login and the client's address; it stays when they are

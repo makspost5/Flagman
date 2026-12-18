@@ -35,6 +35,9 @@
       loading: "Загрузка…",
       failed: function (m) { return "Не удалось загрузить граф: " + m; },
       owner: "владелец",
+      handOver: "Передать граф…", handLogin: "Логин нового владельца", handSubmit: "Передать", handCancel: "Отмена",
+      handHint: "Новый владелец должен хотя бы раз войти на хаб. fm прежнего владельца перестанет отправлять этот граф.",
+      handDone: function (who) { return "Граф передан: " + who; },
       sessions: "Сессии", changes: "Последние изменения",
       allGraphs: "Все графы", tabGraph: "Граф", tabList: "Список",
       dirLr: "→ Слева направо", dirLrTip: "Зависимости слева направо",
@@ -115,6 +118,9 @@
       loading: "Loading…",
       failed: function (m) { return "Could not load the graph: " + m; },
       owner: "owner",
+      handOver: "Hand over…", handLogin: "Login of the new owner", handSubmit: "Hand over", handCancel: "Cancel",
+      handHint: "The new owner must have signed in to the hub once. The previous owner's fm stops sending this graph.",
+      handDone: function (who) { return "Handed over to " + who; },
       sessions: "Sessions", changes: "Recent changes",
       allGraphs: "All graphs", tabGraph: "Graph", tabList: "List",
       dirLr: "→ Left to right", dirLrTip: "Dependencies left to right",
@@ -264,7 +270,7 @@
     moved: false // the user panned or zoomed: a redraw keeps the viewBox
   };
   let tr = I18N.en;
-  let meta = null, snap = null, gone = false;
+  let meta = null, snap = null, gone = false, isAdmin = false;
   const entries = new Map(); // seq -> entry, hide records included
   let maxSeq = 0;
   let G = null, STAGES = [], LAST = -1, byId = dict(), sessById = dict(), groupIdx = dict(), dependents = dict(), counts = dict();
@@ -645,7 +651,53 @@
     const stale = $("stale");
     stale.hidden = (meta && meta.archived) || synced == null || synced < STALE_MIN;
     if (!stale.hidden) stale.textContent = tr.stale(tr.span(synced));
+    paintHandover();
     setTitle();
+  }
+
+  // An admin on the web hands the graph to another person (POST .../owner). The box sits
+  // apart from #sub, which paintHeader rebuilds, so an open form keeps what was typed.
+  function paintHandover() {
+    const box = $("handover");
+    box.hidden = !isAdmin || !meta || gone;
+    if (box.hidden || box.childElementCount) return;
+    closedHandover(box, null);
+  }
+  function closedHandover(box, notice) {
+    const open = action("open", tr.handOver, function () { openHandover(box); }, tr.handOver);
+    fill(box, [open, notice ? h("p", { role: "status" }, notice) : null]);
+  }
+  function openHandover(box) {
+    const input = h("input", { type: "text", name: "login", autocomplete: "off", spellcheck: "false", maxlength: "200",
+      required: "", placeholder: tr.handLogin, "aria-label": tr.handLogin });
+    const submit = h("button", { type: "submit" }, tr.handSubmit);
+    const msg = h("p", { role: "status" }, tr.handHint);
+    const form = h("form", null, input, submit,
+      action("cancel", tr.handCancel, function () { closedHandover(box, null); }, tr.handCancel));
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      const login = input.value.trim().replace(/^@/, "");
+      if (!login) return;
+      submit.disabled = true;
+      call("POST", "/api/v1/graphs/" + encodeURIComponent(graphId) + "/owner", { login: login }).then(function (r) {
+        submit.disabled = false;
+        if (r.status === 200 && r.data && r.data.owner) {
+          meta = r.data;
+          paintHeader();
+          closedHandover(box, tr.handDone(person(meta.owner)));
+          return;
+        }
+        if (r.status === 401) { signIn(); return; }
+        msg.className = "bad";
+        msg.textContent = (r.data && r.data.error && r.data.error.message) || "HTTP " + r.status;
+      }, function () {
+        submit.disabled = false;
+        msg.className = "bad";
+        msg.textContent = tr.conn;
+      });
+    });
+    fill(box, [form, msg]);
+    input.focus({ preventScroll: true });
   }
 
   function paintProgress() {
@@ -1993,6 +2045,7 @@
   call("GET", "/api/v1/me").then(function (r) {
     if (r.status === 401) { signIn(); return; }
     if (r.status === 200 && r.data && r.data.id) {
+      isAdmin = r.data.role === "admin";
       draftKey = "fm-draft-" + JSON.stringify([r.data.id, graphId]) + ":";
       window.setupProfile(r.data, changeLanguage);
     }

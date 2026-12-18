@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
@@ -792,7 +793,7 @@ type testHub struct {
 	front net.Listener
 }
 
-func startTestHub(t *testing.T) *testHub {
+func startTestHub(t *testing.T, tune ...func(*config.Config)) *testHub {
 	t.Helper()
 	front, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -801,6 +802,9 @@ func startTestHub(t *testing.T) *testHub {
 	base := "http://" + front.Addr().String()
 	cfg := config.Config{Addr: "127.0.0.1:0", DataDir: t.TempDir(), LogLevel: slog.LevelInfo, BaseURL: base,
 		TrustedProxies: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}}
+	for _, f := range tune {
+		f(&cfg)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	addrc := make(chan string, 1)
 	done := make(chan error, 1)
@@ -1141,3 +1145,122 @@ func TestSubgraphPageInBrowser(t *testing.T) {
 		}
 	}
 }
+
+// TestHandOverInBrowser: an admin hands a graph to another person from the graph's info
+// panel; a login the hub does not know is refused in place; a member sees no such control.
+func TestHandOverInBrowser(t *testing.T) {
+	browser := needBrowser(t)
+	th := startTestHub(t, func(c *config.Config) { c.Admins = []string{"alice"} })
+	for _, login := range []string{"alice", "maria"} { // signed in once, so the hub knows them
+		if code, out := th.as(login, "GET", "/api/v1/me", nil); code != http.StatusOK {
+			t.Fatalf("%s: %d %s", login, code, out)
+		}
+	}
+	code, out := th.as("ivan", "POST", "/api/v1/graphs", map[string]any{"snapshot": map[string]any{
+		"version": 1, "lang": "en", "task": map[string]any{"title": "Handed " + xss("title")},
+		"stages": []any{"plan", "done"}, "items": []any{map[string]any{"id": "A1", "title": "One", "stage": -1, "status": "todo"}},
+	}})
+	if code != http.StatusCreated {
+		t.Fatalf("publish: %d %s", code, out)
+	}
+	var g struct{ ID string }
+	if err := json.Unmarshal(out, &g); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	viewer := "alice"
+	target, _ := url.Parse(th.hub)
+	rp := httputil.NewSingleHostReverseProxy(target)
+	rp.FlushInterval = -1
+	rp.ErrorLog = log.New(io.Discard, "", 0)
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		login := viewer
+		mu.Unlock()
+		if r.URL.Path == "/drive.js" {
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			io.WriteString(w, handOverJS)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/stream") { // EventSource stops: the browser can dump the page
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		r.Header.Set("X-Forwarded-User", login)
+		r.Header.Set("X-Forwarded-Preferred-Username", login)
+		if strings.HasPrefix(r.URL.Path, "/g/") {
+			// the page as the hub serves it, CSP included, plus drive.js of the same origin
+			rec := httptest.NewRecorder()
+			rp.ServeHTTP(rec, r)
+			for k, v := range rec.Header() {
+				if k != "Content-Length" {
+					w.Header()[k] = v
+				}
+			}
+			w.WriteHeader(rec.Code)
+			w.Write(bytes.Replace(rec.Body.Bytes(), []byte("</head>"), []byte(`<script src="/drive.js" defer></script></head>`), 1))
+			return
+		}
+		rp.ServeHTTP(w, r)
+	})}
+	go srv.Serve(th.front)
+	t.Cleanup(func() { srv.Close() })
+
+	html, stderr := headless(t, browser, th.base+"/g/"+g.ID, "--dump-dom")
+	for _, want := range []string{`data-refused="login"`, `data-handed="maria"`} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("admin page: no %s\n%s\n%s", want, html, stderr)
+		}
+	}
+	code, out = th.as("maria", "GET", "/api/v1/graphs/"+g.ID, nil)
+	if code != http.StatusOK || !strings.Contains(string(out), `"login":"maria"`) {
+		t.Fatalf("owner after the page: %d %s", code, out)
+	}
+
+	mu.Lock()
+	viewer = "maria"
+	mu.Unlock()
+	html, stderr = headless(t, browser, th.base+"/g/"+g.ID, "--dump-dom")
+	if !strings.Contains(html, `data-handover="hidden"`) {
+		t.Fatalf("member page: the control shows\n%s\n%s", html, stderr)
+	}
+}
+
+// handOverJS opens the info panel and, if the hand-over control is there, tries a login the
+// hub does not know and then maria. Marks on <body> say what happened.
+var handOverJS = `(function () {
+  "use strict";
+  var tries = 0;
+  function step() {
+    var box = document.getElementById("handover");
+    var ready = document.body.dataset.rev || document.querySelector(".node");
+    if (!ready && tries++ < 100) { setTimeout(step, 50); return; }
+    if (box.hidden) {
+      // a member: the box stays hidden once /me has answered
+      if (tries++ < 40) { setTimeout(step, 50); return; }
+      document.body.dataset.handover = "hidden";
+      return;
+    }
+    box.querySelector(".open").click();
+    var input = box.querySelector("input[name=login]");
+    input.value = "nobody-here";
+    box.querySelector("form").requestSubmit();
+    function refused() {
+      var msg = box.querySelector("p.bad");
+      if (!msg) { setTimeout(refused, 50); return; }
+      document.body.dataset.refused = input.isConnected ? "login" : "closed";
+      input.value = "@maria";
+      box.querySelector("form").requestSubmit();
+      function handed() {
+        var sub = document.getElementById("sub").textContent;
+        if (box.querySelector("form") || sub.indexOf("maria") < 0) { setTimeout(handed, 50); return; }
+        document.body.dataset.handed = "maria";
+      }
+      handed();
+    }
+    refused();
+  }
+  step();
+})();
+`

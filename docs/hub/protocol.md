@@ -461,9 +461,22 @@ endpoint of the graph answers `404`. Open streams get a `deleted` event and are 
 
 ### `POST /api/v1/graphs/{id}/owner`
 
-An admin in a web request only. Body `{"login": "maria"}`. `200` with the graph metadata. The previous owner's
-next `PUT` of the snapshot gets `403 forbidden`; `fm` then stops syncing that graph and says
-who owns it now. Unknown login: `400 invalid`, field `login`.
+An admin in a web request only; anyone else, an admin's token too, gets `403 forbidden`.
+Body `{"login": "maria"}`. `200` with the graph metadata; `owner_synced_at` is `null` until
+the new owner's `fm` syncs. Handing a graph to its owner changes nothing and answers `200`
+too. An archived graph is handed over and stays archived. The change and the audit record
+(`graph_owner_changed`) are one transaction, and open streams then get the `graph` event.
+
+The previous owner keeps reading the graph like everyone else, and loses what only the owner
+may do: their next `PUT` of the snapshot gets `403 forbidden` (`fm` then stops syncing that
+graph and says who owns it now), and so do their agent entries, archive and delete. Those
+are the new owner's now. `fm` has no command yet that takes a graph from the hub into a task
+folder: until it has one, the new owner archives, deletes or moderates the handed graph from
+the web, and a task they go on with is published again from their own task folder, as a new
+graph.
+
+`400 invalid` with field `login`: no login, a login nobody signed in with, or the emergency
+admin, who cannot sign `fm` in.
 
 ### `GET /api/v1/graphs/{id}/export`
 

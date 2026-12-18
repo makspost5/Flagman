@@ -39,7 +39,7 @@ type User struct {
 // Where a person signed in, for users.issuer.
 const (
 	issuerProxy  = "proxy"
-	issuerLocal  = "local"
+	issuerLocal  = LocalIssuer
 	subjectAdmin = "admin"
 )
 

@@ -206,6 +206,12 @@ All notable changes to Flagman are listed here. The format follows
   sign-in with the device flow, publish, a snapshot conflict resolved with `--overwrite`, a note
   confirmed from a draft, a web answer that the prompt hook pulls and that moves the item out of
   `wait-me`, and sign-out. CI (`.github/workflows/e2e.yml`) runs it on Linux and on Windows.
+- Hand a graph to another person (#121): `POST /api/v1/graphs/{id}/owner`, which the protocol
+  already described, now exists. Only an admin on the web may; the graph's info panel has a
+  **Hand over** form for admins. The change is audited (`graph_owner_changed`) and reaches
+  open pages at once; the previous owner's `fm` stops syncing the graph and says who owns it.
+  A delete checks the owner again inside its transaction. A test now checks that every
+  endpoint in the protocol's table has a route.
 
 ### Changed
 
