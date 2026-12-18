@@ -9,6 +9,16 @@ All notable changes to Flagman are listed here. The format follows
 
 ### Added
 
+- `fm hub backup [PATH]` and `fm hub restore FILE [--from URL] [--yes]` for the local hub: a copy
+  of its database whether the hub runs or not (by default into `~/.flagman/hub/data/backups`),
+  and a copy put back in its place. `restore` asks first, stops the hub, runs
+  `flagman-hub restore` (which keeps the replaced database as `hub.db.before-restore-<time>`),
+  starts the hub again and signs `fm` in; if the restore fails, the hub starts again on the
+  database it had. The graphs of this machine in the copy, published on the local hub or on
+  the hub `--from` names (a Docker hub of yours), are handed to the local owner (`fm` signs in
+  to the hub's pages with the owner's key for that) and synced with the local hub from then on,
+  their sync state started over from the copy. `fm hub restore --from URL` without a file only
+  takes the graphs over, to try again.
 - `fm hub pull` (#100): `fm hub pull GRAPH FOLDER` takes a graph from the hub (its id or link)
   into a task folder and syncs it from that machine, so the owner can go on with it on a
   second machine and the person a graph was handed to can take it up; `fm hub pull TASK` takes

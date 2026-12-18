@@ -32,6 +32,7 @@ MAX_DOWNLOAD = 200 * 1024 * 1024
 PLUGIN_JSON = Path(__file__).resolve().parents[2] / ".claude-plugin" / "plugin.json"
 SUPPORTED = ("windows_amd64", "linux_amd64", "linux_arm64", "darwin_arm64")
 KEY_FILE = "local-owner.key"
+RUN_WAIT = 600  # seconds for flagman-hub backup or restore
 
 
 class Usage(Exception):
@@ -446,14 +447,268 @@ def status_line() -> list:
     return lines
 
 
+def _run_hub(p: Paths, args: list[str]) -> str:
+    """flagman-hub ARGS with the hub's settings (backup, restore): what it printed, or
+    HubFailure with its error."""
+    res = subprocess.run([str(p.bin), *args], env=_hub_env(p), cwd=str(p.root), stdin=subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=RUN_WAIT)
+    if res.returncode != 0:
+        why = hubclient.clean(res.stderr.decode("utf-8", "replace").strip())
+        raise HubFailure(why or "flagman-hub %s ended with code %d" % (args[0], res.returncode))
+    return res.stdout.decode("utf-8", "replace")
+
+
 def backup(p: Paths) -> None:
     """flagman-hub backup into data/backups, before the binary is replaced."""
-    env = _hub_env(p)
-    res = subprocess.run([str(p.bin), "backup"], env=env, cwd=str(p.root), stdin=subprocess.DEVNULL,
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
-    if res.returncode != 0:
-        raise HubFailure("the backup before the update failed, nothing was changed: %s"
-                         % hubclient.clean(res.stderr.decode("utf-8", "replace")))
+    try:
+        _run_hub(p, ["backup"])
+    except HubFailure as exc:
+        raise HubFailure("the backup before the update failed, nothing was changed: %s" % exc) from None
+
+
+# ---------------------------------------------------------------- backup and restore
+
+
+def _installed(p: Paths) -> str:
+    url = hub_url(p)
+    if not url or not p.bin.exists():
+        raise HubFailure("no local hub is installed; run: fm hub install --local")
+    return url
+
+
+def _print(out, text: str) -> None:
+    for line in text.splitlines():
+        if line.strip():
+            out.write(hubclient.clean(line) + "\n")
+
+
+def backup_cmd(args: list[str], out) -> int:
+    """fm hub backup [PATH]: a copy of the local hub's database, whether the hub runs or not."""
+    if len(args) > 1 or (args and args[0].startswith("-")):
+        raise Usage("backup takes one PATH: a file to write or an existing folder")
+    p = paths()
+    _installed(p)
+    target = [str(Path(args[0]).expanduser().resolve())] if args else []
+    _print(out, _run_hub(p, ["backup", *target]))
+    return 0
+
+
+def _restore_args(args: list[str]) -> tuple:
+    """(FILE or None, the --from hub URL or None, --yes)."""
+    file, source, yes = None, None, False
+    it = iter(args)
+    for a in it:
+        if a == "--yes":
+            yes = True
+        elif a == "--from":
+            value = next(it, None)
+            if value is None:
+                raise Usage("--from needs the URL of the hub the graphs were published on")
+            try:
+                source = hubclient.normalize_url(value)
+            except ValueError as exc:
+                raise Usage("--from: %s" % exc) from None
+        elif a.startswith("-") or file is not None:
+            raise Usage("restore takes one FILE, a backup of a hub's database, [--from URL] and --yes")
+        else:
+            file = a
+    if file is None and source is None:
+        raise Usage("restore takes one FILE, a backup of a hub's database, [--from URL] and --yes")
+    return file, source, yes
+
+
+def restore(args: list[str], out, err, user_agent: str) -> int:
+    """fm hub restore FILE [--from URL]: the local hub's database replaced by FILE, a backup of
+    this hub or of another hub of the same person (a Docker hub at URL). Then the graphs of this
+    machine that are in it, published here or on URL, are the owner's and fm syncs them with the
+    local hub. Without FILE only that last step, to try it again."""
+    file, source, yes = _restore_args(args)
+    config = hubhome.load_config()
+    if not is_local(config):
+        hub = (config or {}).get("hub")
+        raise HubFailure("fm hub restore puts a backup into the local hub, and fm uses %s; run "
+                         "fm hub install --local --switch first" % hubclient.clean(hub) if hub else
+                         "no local hub is set up; run: fm hub install --local")
+    p = paths()
+    url = hub_url(p)
+    if file is None:
+        _no_sandbox("fm hub restore")
+        start_hub(p)
+        try:
+            creds = hubhome.load_credentials()
+        except hubhome.HomeError:
+            creds = None
+        if not creds or creds.get("hub") != url:
+            login_by_key(url, user_agent)
+        return _report(*_take_graphs(url, source, user_agent), url, source, out, err)
+    src = Path(file).expanduser().resolve()
+    if not src.is_file():
+        raise HubFailure("no backup at %s" % src)
+    _no_sandbox("fm hub restore")
+    if not yes:
+        if not sys.stdin or not sys.stdin.isatty():
+            raise Usage("restore replaces the local hub's database with %s; confirm with --yes" % src)
+        if input("Replace the local hub's database with %s? [y/N] " % src).strip().lower() not in ("y", "yes"):
+            out.write("ok: nothing was changed\n")
+            return 0
+    stop_hub(p, err)
+    try:
+        text = _run_hub(p, ["restore", str(src)])
+    except HubFailure as exc:
+        try:
+            start_hub(p)
+        except HubFailure as again:
+            err.write("warning: the hub did not start again: %s\n" % again)
+        raise HubFailure("the restore failed, the hub keeps its database: %s" % exc) from None
+    _print(out, text)
+    try:
+        start_hub(p)
+    except HubFailure as exc:
+        kept = [line.rsplit(" kept as ", 1)[1].strip() for line in text.splitlines() if " kept as " in line]
+        raise HubFailure("%s. To go back to the database it had: fm hub restore %s"
+                         % (exc, hubclient.clean(kept[0]) if kept else
+                            str(p.data / "hub.db.before-restore-<time>"))) from None
+    login_by_key(url, user_agent)
+    return _report(*_take_graphs(url, source, user_agent), url, source, out, err)
+
+
+def _report(moved: list, gone: list, failed: list, url: str, source, out, err) -> int:
+    out.write("ok: %d graph%s of this machine sync%s with %s\n"
+              % (len(moved), "" if len(moved) == 1 else "s", "s" if len(moved) == 1 else "", url))
+    for entry in gone:
+        out.write("  not in the backup: %s (%s)\n" % (entry["folder"], hubclient.clean(entry.get("hub"))))
+    if gone:
+        out.write("  publish one again if you want it on this hub: fm hub publish TASK\n")
+    from . import hubstate
+    if source is None and any(e.get("hub") != url for e in hubstate.load_registry()):
+        out.write("  graphs this machine published on another hub of yours (a Docker hub) come over "
+                  "with: fm hub restore --from URL\n")
+    for entry, why in failed:
+        err.write("error: %s was not taken over: %s\n" % (entry["folder"], why))
+    if failed:
+        err.write("try again (the backup is in place already): fm hub restore --from %s\n"
+                  % hubclient.clean(source or url))
+        return 1
+    return 0
+
+
+class _WebSession:
+    """The owner signed in to the local hub's pages, as the browser is by the link of
+    fm hub open. Handing a graph over takes an admin on the web: fm's token acts for its person
+    but never as an admin, and the owner's key already gives fm that sign-in."""
+
+    def __init__(self, p: Paths, url: str, user_agent: str) -> None:
+        self.url, self.user_agent = url, user_agent
+        link = _local_request(p, "/api/v1/local/signin-link", user_agent).get("url")
+        if not isinstance(link, str) or not link.startswith(url + "/auth/local?"):
+            raise HubFailure("the hub gave no sign-in link")
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), hubclient._NoRedirect())
+        try:
+            with opener.open(urllib.request.Request(link, headers={"User-Agent": user_agent}), timeout=10):
+                headers = None  # no redirect: the link did not sign in
+        except urllib.error.HTTPError as exc:
+            headers = exc.headers if exc.code in (302, 303) else None
+            exc.close()
+        except (urllib.error.URLError, OSError) as exc:
+            raise HubFailure("cannot sign in to the hub's pages: %s" % exc) from None
+        except ValueError:  # its text could hold the link's code
+            raise HubFailure("cannot sign in to the hub's pages: the sign-in link is not a URL") from None
+        self.cookie = None
+        for value in (headers.get_all("Set-Cookie") or []) if headers is not None else []:
+            pair = value.split(";", 1)[0].strip()
+            name, _, cookie = pair.partition("=")
+            if (name == "flagman_session" or name.startswith(("flagman_session_", "__Host-flagman_session"))) and cookie:
+                self.cookie = pair
+        if self.cookie is None:
+            raise HubFailure("the hub's sign-in link did not sign fm in to its pages")
+        self.client = hubclient.Client(url, timeout=10, user_agent=user_agent, direct=True)
+
+    def post(self, path: str, body: dict | None = None):
+        # Origin: the hub takes a web write only from its own pages
+        return self.client.request("POST", path, body, headers={"Cookie": self.cookie, "Origin": self.url})
+
+    def close(self) -> None:
+        try:
+            self.post("/auth/signout")
+        except HubFailure:
+            pass  # it answers with a redirect to the sign-in page; the session is gone either way
+
+
+def _take_graphs(url: str, source, user_agent: str) -> tuple:
+    """After a restore: every graph of the registry published on this hub or on `source` that
+    the restored hub has becomes the owner's (an admin hands it over), points at this hub, and
+    its sync state starts over from the hub's. (moved, not found, [(entry, why)]) entries."""
+    from . import hubstate, hubsync
+    sess = hubsync._session(hubhome.load_config(), user_agent, 10)
+    me = ((hubhome.load_credentials() or {}).get("user") or {}).get("login")
+    if not isinstance(me, str) or not me:
+        raise HubFailure("the local hub did not say who its owner is; run: fm hub login")
+    entries = hubstate.load_registry()
+    moved, gone, failed, web = [], [], [], None
+    try:
+        for entry in entries:
+            gid = entry.get("id")
+            if entry.get("hub") not in (url, source) or not isinstance(gid, str) \
+                    or not hubsync.valid_id(gid):
+                continue
+            try:
+                body = sess.request("GET", "/api/v1/graphs/%s" % gid)[1] or {}
+                owner = body.get("owner") if isinstance(body.get("owner"), dict) else {}
+                if owner.get("login") != me:
+                    if web is None:
+                        web = _WebSession(paths(), url, user_agent)
+                    web.post("/api/v1/graphs/%s/owner" % gid, {"login": me})
+            except hubclient.HubError as exc:
+                if exc.status == 404:
+                    if entry.get("hub") != url:  # fm hub publish then publishes it here
+                        entry.update(hub=url, url="%s/g/%s" % (url, gid), problem=None)
+                        state = hubstate.load_state(gid)
+                        state.update(problem={"code": "gone"}, put=None)
+                        hubstate.save_state(gid, state)
+                    gone.append(entry)
+                else:
+                    failed.append((entry, str(exc)))
+                continue
+            except HubFailure as exc:
+                failed.append((entry, str(exc)))
+                continue
+            entry.update(hub=url, url="%s/g/%s" % (url, gid), problem=None)
+            _start_over(gid, body)
+            moved.append(entry)
+    finally:
+        if web is not None:
+            web.close()
+        hubstate.save_registry(entries)  # what was moved before a failure stays moved
+    for entry in moved:
+        hubstate.mark(entry["folder"])  # changes made since the backup go up
+    if moved:
+        hubstate.spawn()
+    return moved, gone, failed
+
+
+def _start_over(gid: str, meta: dict) -> None:
+    """The sync state of a graph the restored hub holds: its revision and journal are the
+    hub's now. The next sync sends the graph on that revision; the journal entries kept after
+    the hub's last one came from the hub before, and the next pull brings what this one has."""
+    from . import hubjournal, hubstate
+    state = hubstate.load_state(gid)
+    rev = meta.get("rev") if isinstance(meta.get("rev"), int) and meta["rev"] >= 0 else 0
+    last = meta.get("last_seq") if isinstance(meta.get("last_seq"), int) and meta["last_seq"] >= 0 else 0
+    state.update(rev=rev, sent=None, put=None, problem=None)
+    if not isinstance(state.get("seq"), int) or state["seq"] > last:
+        state["seq"] = last
+        kept = [e for e in hubjournal.load_inbox(gid) if e["seq"] <= last]
+        path = hubjournal.inbox_path(gid)
+        if path.exists():
+            hubhome._write_atomic(path, hubjournal._lines(kept), private=True)
+    hubstate.save_state(gid, state)
+    for path in hubstate.state_dir(gid).glob("reported-*.json"):  # what agent sessions were told
+        try:
+            seen = hubhome._read_json(path) or {}
+        except hubhome.HomeError:
+            continue
+        if not isinstance(seen.get("seq"), int) or seen["seq"] > last:
+            hubstate._write(path, {"seq": last})
 
 
 # ---------------------------------------------------------------- install
