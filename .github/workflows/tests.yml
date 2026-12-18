@@ -21,10 +21,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Which jobs run (tools/ci_matrix.py): everything on main and at night; in a pull request
-  # Ubuntu with both Pythons and Windows with the oldest, macOS only when code that differs
-  # there changes (macOS runners are scarce and a job can wait for one for 15 minutes), and
-  # one job when only docs change.
+  # Which jobs run (tools/ci_matrix.py): everything on main, at night and on a manual run; in
+  # a pull request Ubuntu with both Pythons and Windows with the oldest, never macOS (its
+  # runners are scarce and a job can wait for one for 15 minutes), and one job when only docs
+  # change.
   changes:
     name: pick the jobs
     runs-on: ubuntu-24.04

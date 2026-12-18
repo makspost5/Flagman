@@ -18,6 +18,7 @@ WINDOWS = "windows-latest"
 MACOS = "macos-latest"
 OLDEST, NEWEST = "3.9", "3.13"
 
+
 def _job(os_name: str, python: str) -> dict:
     return {"os": os_name, "python": python}
 
@@ -45,7 +46,7 @@ def _changed_files() -> list[str] | None:
         out = subprocess.run(["git", "diff", "--name-only", "--no-renames", "HEAD^1", "HEAD"],
                              check=True, capture_output=True, text=True).stdout
     except (OSError, subprocess.CalledProcessError) as e:
-        print(f"no list of changed files ({e}): running everything", file=sys.stderr)
+        print(f"no list of changed files ({e}): running the pull request matrix", file=sys.stderr)
         return None
     return [line for line in out.splitlines() if line]
 

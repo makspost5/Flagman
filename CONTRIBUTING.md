@@ -40,8 +40,8 @@ and Windows with Python 3.9 and 3.13. A pull request runs Ubuntu with both and W
 3.9, and never macOS: GitHub's macOS runners can keep a job waiting for a quarter of an hour.
 To check a branch on macOS, start the `tests` workflow on it by hand (Actions, Run workflow).
 A pull request that changes only Markdown, `docs/` or `LICENSE` runs one Ubuntu job
-(`tools/ci_matrix.py` picks the jobs). A pull request needs the `tests ok` check, which passes when every job that ran
-passed. Pushes to main that change only Markdown files, `docs/` and `LICENSE` do not start
+(`tools/ci_matrix.py` picks the jobs). A pull request needs the `tests ok` check, which
+passes when every job that ran passed. Pushes to main that change only Markdown files, `docs/` and `LICENSE` do not start
 CI.
 
 The team hub (`hub/`, Go 1.26 or newer) has its own tests:
