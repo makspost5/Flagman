@@ -90,7 +90,31 @@ path instead of `NAME`. Setting both is an error.
 | `FLAGMAN_HUB_ADMIN_GROUPS` | empty | Groups, comma-separated, whose members get the `admin` role. |
 | `FLAGMAN_HUB_ALLOWED_EMAILS` | empty | E-mails in ASCII, comma-separated (or one per line in a `_FILE`), of the people who may sign in. With this or the next setting set, nobody else gets in: [Sign-in](#sign-in), "Who may sign in". |
 | `FLAGMAN_HUB_ALLOWED_DOMAINS` | empty | E-mail domains, comma-separated, such as `example.com`, whose people may sign in. Matches the part after `@` exactly: `example.com` does not let in `dev.example.com`. When the hub signs in with Google itself, matches the account's Workspace domain instead (the `hd` claim); behind `oauth2-proxy` it matches the domain of `X-Forwarded-Email`. |
+| `FLAGMAN_HUB_LOCAL` | empty | `1`: the local mode, a hub for one person on their own machine; see [Local mode](#local-mode). Needs `FLAGMAN_HUB_ADDR` to be `127.0.0.1:PORT` or `[::1]:PORT`, and refuses every other sign-in, proxy and TLS setting. |
 | `FLAGMAN_HUB_EMERGENCY_PASSWORD` | empty | Password of the emergency admin, at least 16 characters. Empty: the emergency admin is off. Prefer `FLAGMAN_HUB_EMERGENCY_PASSWORD_FILE`. |
+
+## Local mode
+
+`FLAGMAN_HUB_LOCAL=1` runs the hub for one person on their own machine, without an identity
+provider. `fm hub install --local` sets it up and starts it ([Local hub](../docs/hub/local.md));
+this section is what the hub does.
+
+- It starts only when `FLAGMAN_HUB_ADDR` is a literal loopback address (`127.0.0.1:PORT` or
+  `[::1]:PORT`), and only without OIDC, proxies, the emergency admin, an allowlist, admins
+  by name or group, TLS or metrics on another machine's reach. The base URL is
+  `http://ADDR`; any other value is an error.
+- It answers `421` to every request whose `Host` is not that address, before anything else, so
+  a web page that makes its own name resolve to 127.0.0.1 gets nothing.
+- At its first start it makes the owner (login: the person's user name on the machine, role
+  `admin`) and the key file `local-owner.key` in the data directory, mode `0600`. The key stays
+  across restarts. Removing the file and starting the hub makes a new key and ends every
+  sign-in made with the old one.
+- `fm` reads the key and signs in with it (`/api/v1/local/token`), gets a one-time link that
+  signs the browser in (`fm hub open`), and stops the hub (`fm hub stop`); see
+  [protocol](../docs/hub/protocol.md#local-owner). `/signin` says to run `fm hub open`.
+
+The key protects the hub from other users of the machine and from web pages, not from programs
+that run as the same user: they can read the key, as they can read the person's files.
 
 ## Endpoints
 
@@ -110,6 +134,7 @@ path instead of `NAME`. Setting both is an error.
 | `/g/{id}` | The graph and list update live. Open an item to answer a question, change its status or see its history. The status menu sets completed stages automatically. An item linked to another graph shows that graph's progress and a link to it instead of the status menu, and the graph lists the graphs it is a subgraph of. Use the Notes button beside the zoom controls to read or write notes on the graph or an item. Someone not signed in goes to `/signin` first and comes back. |
 | `/api/v1/info` | Hub and protocol version, limits. No credentials. |
 | `/api/v1/device/code`, `/api/v1/token`, `/api/v1/token/revoke` | Sign-in of `fm` (`POST`), see [protocol](../docs/hub/protocol.md#authentication). |
+| `/api/v1/local/token`, `/api/v1/local/signin-link`, `/api/v1/local/shutdown`, `/auth/local` | Only in the [local mode](#local-mode): `fm` signs in with the owner's key, gets a one-time sign-in link for the browser, and stops the hub, see [protocol](../docs/hub/protocol.md#local-owner). `404` on other hubs. |
 | `/api/v1/me` | The signed-in person: id, login, name and role. |
 | `/api/v1/graphs`, `/api/v1/graphs/{id}`, `/api/v1/graphs/{id}/snapshot` | List the graphs, publish a graph, its metadata and delete, read and replace its snapshot, see [protocol](../docs/hub/protocol.md#snapshots). The hub keeps the last 200 snapshots of each graph. Links to graphs are built from `FLAGMAN_HUB_BASE_URL`; set it behind a proxy, or they use the address and scheme the request came with. |
 | `/api/v1/graphs/{id}/archive` | Owners and web admins can [archive or restore](../docs/hub/protocol.md#put-apiv1graphsidarchive) a graph for the whole team. |
@@ -138,7 +163,8 @@ the proxy.
 ## Sign-in
 
 People sign in to the web pages through the company's identity provider; the hub never
-stores passwords. There are three ways, and they can be combined. All of them need
+stores passwords. There are three ways, and they can be combined. A hub for one person on
+their own machine uses none of them: see [Local mode](#local-mode). All of them need
 `FLAGMAN_HUB_BASE_URL`.
 
 **OIDC (recommended).** Authorization Code with PKCE. Register a confidential client

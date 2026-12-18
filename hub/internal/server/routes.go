@@ -22,6 +22,12 @@ func addRoutes(mux *http.ServeMux, o Options) {
 	mux.HandleFunc("POST /auth/emergency", o.Auth.Emergency)
 	mux.HandleFunc("POST /auth/signout", o.Auth.SignOut)
 
+	// the local mode: the owner signs in with the key file (auth/local.go); 404 otherwise
+	mux.HandleFunc("GET /auth/local", o.Auth.LocalSignIn)
+	mux.HandleFunc("POST /api/v1/local/token", o.Auth.LocalToken)
+	mux.HandleFunc("POST /api/v1/local/signin-link", o.Auth.LocalLink)
+	mux.HandleFunc("POST /api/v1/local/shutdown", o.Auth.LocalShutdown)
+
 	// fm's sign-in: the device flow and its tokens (auth/device_api.go), no credentials
 	mux.HandleFunc("POST /api/v1/device/code", o.Auth.DeviceCode)
 	mux.HandleFunc("POST /api/v1/token", o.Auth.Token)

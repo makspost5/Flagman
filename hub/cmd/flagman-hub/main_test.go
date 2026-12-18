@@ -517,3 +517,92 @@ func TestMetricsOnTheirOwnAddress(t *testing.T) {
 		t.Fatalf("shutdown: %v", err)
 	}
 }
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+func TestServeLocal(t *testing.T) {
+	addr := "127.0.0.1:" + strconv.Itoa(freePort(t))
+	dir := t.TempDir()
+	cfg := config.Config{Addr: addr, DataDir: dir, LogLevel: slog.LevelInfo, Local: true, BaseURL: "http://" + addr}
+	var logs bytes.Buffer
+	log := slog.New(slog.NewJSONHandler(&logs, nil))
+	done := make(chan error, 1)
+	started := make(chan string, 1)
+	go func() { done <- serve(context.Background(), cfg, log, func(a string) { started <- a }) }()
+	select {
+	case <-started:
+	case err := <-done:
+		t.Fatalf("serve exited early: %v\n%s", err, logs.String())
+	case <-time.After(10 * time.Second):
+		t.Fatal("hub did not start")
+	}
+	if err := healthcheck(context.Background(), cfg); err != nil {
+		t.Errorf("healthcheck: %v", err)
+	}
+	key, err := os.ReadFile(filepath.Join(dir, "local-owner.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req, _ := http.NewRequest("GET", "http://"+addr+"/readyz", nil)
+	req.Host = "localhost:" + strings.Split(addr, ":")[1]
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusMisdirectedRequest {
+		t.Errorf("readyz with Host localhost: %d, want 421", resp.StatusCode)
+	}
+
+	req, _ = http.NewRequest("POST", "http://"+addr+"/api/v1/local/token", nil)
+	req.Header.Set("Authorization", "Local "+strings.TrimSpace(string(key)))
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("local token: %d", resp.StatusCode)
+	}
+
+	req, _ = http.NewRequest("POST", "http://"+addr+"/api/v1/local/shutdown", nil)
+	req.Header.Set("Authorization", "Local "+strings.TrimSpace(string(key)))
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("shutdown: %d", resp.StatusCode)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve after shutdown: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the hub did not stop after /api/v1/local/shutdown")
+	}
+	if !strings.Contains(logs.String(), "local mode") {
+		t.Errorf("the log does not say the hub is in the local mode:\n%s", logs.String())
+	}
+}
+
+func TestServeLocalRefusesNetworkAddr(t *testing.T) {
+	env := map[string]string{config.KeyAddr: ":" + strconv.Itoa(freePort(t)), config.KeyDataDir: t.TempDir(),
+		config.KeyLocal: "1"}
+	var out, errb bytes.Buffer
+	code := run(context.Background(), []string{"serve"}, func(k string) string { return env[k] }, nil, &out, &errb)
+	if code == 0 || !strings.Contains(errb.String(), config.KeyLocal) {
+		t.Fatalf("exit %d\n%s%s", code, out.String(), errb.String())
+	}
+}

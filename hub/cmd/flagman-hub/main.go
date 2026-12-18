@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -134,6 +135,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, environ
 // serve runs the hub until ctx is cancelled. onListen, if set, receives the bound address
 // (tests listen on port 0).
 func serve(ctx context.Context, cfg config.Config, log *slog.Logger, onListen func(addr string)) error {
+	// The local hub stops itself on POST /api/v1/local/shutdown the same way as on SIGTERM.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	var tlsConfig *tls.Config
 	if cfg.TLSCert != "" {
 		// Load the certificate before anything else, so a bad one stops the start with a
@@ -164,6 +168,14 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, onListen fu
 		AllowedDomains:    cfg.AllowedDomains,
 		EmergencyPassword: cfg.EmergencyPassword,
 		Log:               log,
+	}
+	if cfg.Local {
+		authCfg.Local = &auth.LocalConfig{
+			KeyFile:  filepath.Join(cfg.DataDir, "local-owner.key"),
+			Owner:    ownerName(),
+			Shutdown: cancel,
+		}
+		log.Info("local mode: the hub serves only this machine; sign in with fm hub open", "url", cfg.BaseURL)
 	}
 	if cfg.OIDC.Issuer != "" {
 		authCfg.OIDC = &auth.OIDCConfig{
@@ -341,7 +353,29 @@ func signInMethods(cfg config.Config) []string {
 	if cfg.EmergencyPassword != "" {
 		m = append(m, "emergency")
 	}
+	if cfg.Local {
+		m = append(m, "local")
+	}
 	return m
+}
+
+// ownerName is the person's user name on this machine, the login of the local hub's owner.
+func ownerName() string {
+	if u, err := user.Current(); err == nil && u.Username != "" {
+		name := u.Username
+		if i := strings.LastIndexAny(name, `\/`); i >= 0 {
+			name = name[i+1:] // Windows: DOMAIN\name
+		}
+		if name != "" {
+			return name
+		}
+	}
+	for _, k := range []string{"USER", "USERNAME"} {
+		if v := os.Getenv(k); v != "" {
+			return v
+		}
+	}
+	return "owner"
 }
 
 // backup runs "flagman-hub backup": to a file, into a directory under a dated name, to the

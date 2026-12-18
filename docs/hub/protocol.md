@@ -265,6 +265,27 @@ token ([RFC 7009](https://www.rfc-editor.org/rfc/rfc7009)). `fm hub logout` call
 deletes its credentials file. Revoking all tokens of a person, or one token of someone else,
 happens on the web and is not part of this protocol.
 
+### Local owner
+
+A hub started with `FLAGMAN_HUB_LOCAL=1` serves one person on their own machine
+([hub README](../../hub/README.md#local-mode)). It has no device flow (`/api/v1/device/code`
+answers `404`). The owner's key is in the file `local-owner.key` in the hub's data directory,
+which only the person's user of the operating system can read; the client sends it as
+`Authorization: Local KEY`. Every other hub answers these endpoints `404`.
+
+- `POST /api/v1/local/token`, no body. `200` with the same body as the device flow's token
+  answer (`access_token`, `token_type`, `expires_in`, `refresh_token`, `user`). The tokens then
+  refresh and revoke as above.
+- `POST /api/v1/local/signin-link`, no body. `200` with `{"url": "http://127.0.0.1:PORT/auth/local?code=...",
+  "expires_in": 120}`. Opening the URL in a browser signs it in as the owner once; a used or
+  expired code shows a page that says so (`403`).
+- `POST /api/v1/local/shutdown`, no body. `202`, then the hub stops cleanly, as on SIGTERM.
+
+A missing or wrong key gets `401 unauthorized`; after five wrong keys from one address within
+15 minutes, `429 too_many_requests` until the oldest of them is 15 minutes old. A request to
+the local hub whose `Host` is not the hub's own `127.0.0.1:PORT` gets `421` before anything
+else, whatever its path.
+
 ## Endpoints
 
 | Method and path | Who | What |
