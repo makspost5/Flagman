@@ -292,13 +292,16 @@ def _exe_of(pid: int) -> str | None:
         if os.path.exists("/proc/%d/exe" % pid):
             return os.readlink("/proc/%d/exe" % pid)
         if sys.platform == "darwin":
-            import ctypes
-            libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
-            buf = ctypes.create_string_buffer(4096)  # PROC_PIDPATHINFO_MAXSIZE
-            if libproc.proc_pidpath(ctypes.c_int(pid), buf, ctypes.c_uint32(len(buf))) > 0:
-                return os.fsdecode(buf.value)
+            try:
+                import ctypes
+                libsystem = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+                buf = ctypes.create_string_buffer(4096)  # PROC_PIDPATHINFO_MAXSIZE
+                if libsystem.proc_pidpath(ctypes.c_int(pid), buf, ctypes.c_uint32(len(buf))) > 0:
+                    return os.fsdecode(buf.value)
+            except (OSError, AttributeError):
+                pass  # fall back to ps
         out = subprocess.run(["ps", "-p", str(pid), "-o", "comm="], stdout=subprocess.PIPE,
-                             stderr=subprocess.DEVNULL, timeout=10).stdout  # macOS: the full path
+                             stderr=subprocess.DEVNULL, timeout=10).stdout  # fallback
         return out.decode("utf-8", "replace").strip() or None
     except (OSError, subprocess.SubprocessError, AttributeError):
         return None
