@@ -20,7 +20,7 @@ HISTORY_MSG_MAX = 200  # characters of one entry's message
 
 
 SUB_DEPTH = 8  # how deep a subgraph is followed; deeper (or a cycle) is taken as recorded
-VERSION = 1  # taskgraph.js format; 1.x releases read it, new fields stay optional
+VERSION = 1  # taskgraph.js format; 1.x and 2.x releases read it, new fields stay optional
 
 
 class GraphError(Exception):

@@ -406,8 +406,8 @@ change. Within 2.x:
 - **Commands:** the `fm` commands and `key=value` arguments listed under [Commands](#commands),
   and the settings under [Configuration](#configuration), keep working. New ones may be added.
 - **The hub:** a 2.x `fm` works with a 2.x hub, whichever of the two is newer; a graph that
-  uses something an older hub does not take is not sent to it, and `fm` says to update the
-  hub. The protocol between them changes only by the rules in
+  uses something an older hub does not take is refused by it, and `fm` then stops sending that
+  graph and says to update the hub. The protocol between them changes only by the rules in
   [its Versioning section](docs/hub/protocol.md#versioning).
 - **Breaking changes** come only in 3.0, with a migration path. `fm TASK check` names what to
   change; a graph in a newer format than your `fm` reads is reported and left untouched

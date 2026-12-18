@@ -347,7 +347,7 @@ that speaks this protocol.
 
 `api` is the protocol version (this document is 1). `base_url` is
 `FLAGMAN_HUB_BASE_URL`, or the URL the request came to when that is unset. `features` lists
-optional additions a 1.x hub supports (see [Versioning](#versioning)); a hub that follows
+optional additions within protocol version 1 that the hub supports (see [Versioning](#versioning)); a hub that follows
 this document sends `["item_moves"]`:
 
 - `item_moves`: the hub takes `move` entries with their request fields `status`, `stage` and

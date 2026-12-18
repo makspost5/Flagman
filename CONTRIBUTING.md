@@ -147,7 +147,7 @@ the test reads: graders as a list under `graders:`, one `pattern:` per line in s
    (`## [Unreleased]`, or `## [X.Y.Z] - Unreleased` once the version is known).
 3. Pick the version by [Semantic Versioning](https://semver.org/) and the promise under
    [Compatibility](README.md#compatibility): a fix is a patch, a new command or field a minor
-   version, a breaking change waits for 2.0.
+   version, a breaking change waits for 3.0.
 4. In one pull request: set `version` in `plugin/.claude-plugin/plugin.json`, give the
    entry its heading `[X.Y.Z] - YYYY-MM-DD`, and add the `[X.Y.Z]` link at the bottom.
 5. After it is merged, tag the merge commit and publish the release with that changelog entry

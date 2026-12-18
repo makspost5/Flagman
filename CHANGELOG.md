@@ -2,7 +2,7 @@
 
 All notable changes to Flagman are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
-[Semantic Versioning](https://semver.org/): what stays stable within 1.x is under
+[Semantic Versioning](https://semver.org/): what stays stable within a major version is under
 [Compatibility](README.md#compatibility) in the README.
 
 ## [2.0.0] - 2026-12-18
