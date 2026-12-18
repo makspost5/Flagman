@@ -96,9 +96,20 @@ can be moved, a digest cannot.
 
 - Every change to the hub, and main once a week: `govulncheck` on the hub's Go code, with the
   same Go toolchain the release is built with.
-- Every release and every dry run: `grype` on the SBOMs. A known high or critical
-  vulnerability with a fix available stops the release before the image gets a tag or the
-  files are published.
+- Every release and every dry run:
+  - The Go version in each binary must be the one the build stage of `hub/Dockerfile` names,
+    or the build stops. Which standard library is in a binary is decided by the compiler,
+    not by `go.mod`, and the log of the build step prints each binary's version (`go
+    version FILE` prints the same).
+  - `govulncheck -mode=binary` on the binary of each platform, in that Go image. Any finding
+    stops the release.
+  - `grype` on the SBOMs. A known high or critical vulnerability with a fix available stops
+    the release before the image gets a tag or the files are published.
+
+The Go image's tag names the patch release (`golang:1.27.5-trixie@sha256:...`), and the
+`toolchain` line of `hub/go.mod` names the same version, so the CI tests run on the same
+compiler. When Dependabot proposes a new Go image, update the `toolchain` line in the same
+change; a test fails until the two match.
 
 The SBOMs in the release let you rescan later with your own tools.
 

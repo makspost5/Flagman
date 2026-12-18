@@ -108,7 +108,7 @@ Every error response, except `304` and the stream, has this body:
 | 400 | `authorization_pending`, `slow_down`, `access_denied`, `expired_token`, `invalid_grant`, `unsupported_grant_type` | Token endpoint, see [Authentication](#authentication). | |
 | 401 | `unauthorized` | No credentials, or an expired or revoked access token. Sent with `WWW-Authenticate: Bearer`. | |
 | 403 | `forbidden` | Signed in, but not allowed (not the owner, not an admin, wrong channel). | |
-| 403 | `bad_origin` | A web request that changes something, without `Origin` or from another origin. | |
+| 403 | `bad_origin` | A web request that changes something from another origin, or with neither the hub's `Origin` nor `Sec-Fetch-Site: same-origin`. | |
 | 404 | `not_found` | No such graph, entry or endpoint, or the graph was deleted. | |
 | 405 | `method_not_allowed` | | |
 | 409 | `rev_conflict` | The snapshot, or a move whose item changed since, was based on another revision. | `{"rev": N}`, the current one |
@@ -144,7 +144,8 @@ Two kinds of callers:
 
 - **Web pages** sign in through SSO and then hold a session cookie, or sit behind a trusted
   proxy that signs people in (`oauth2-proxy`); both are issue #57. The cookie is
-  `HttpOnly`, `Secure` when the base URL is `https`, `SameSite=Lax`.
+  `HttpOnly`, `SameSite=Lax`, and `Secure` with the `__Host-` prefix when the base URL is
+  `https`.
 - **`fm`** uses a bearer token: `Authorization: Bearer <access token>`. It gets tokens with
   the device flow below.
 
@@ -160,7 +161,10 @@ Three kinds of requests follow from this:
 
 **Cross-site requests.** A web request with a method other than `GET` and `HEAD` must carry
 an `Origin` header equal to the hub's origin: the scheme, host and port of
-`FLAGMAN_HUB_BASE_URL`. A missing or different `Origin` gets `403 bad_origin`. Bearer and
+`FLAGMAN_HUB_BASE_URL`. When the browser sends `Origin: null` or no `Origin` (an extension
+can make it), `Sec-Fetch-Site: same-origin` stands in for it, which pages cannot set;
+browsers send that header only to HTTPS and `localhost`. Any other `Origin` gets `403
+bad_origin` whatever `Sec-Fetch-Site` says, and so does a request with neither. Bearer and
 anonymous requests are not checked for `Origin`; `fm` sends none. Web sign-in, by cookie or
 by proxy, needs `FLAGMAN_HUB_BASE_URL` to be set, so that the origin never comes from request
 headers a proxy may rewrite; without it the hub serves only bearer and anonymous requests.
@@ -171,9 +175,13 @@ a graph to someone else, deleting someone else's graph, hiding someone else's en
 only in web requests and answer bearer requests with `403 forbidden`.
 
 When a web session or a token is revoked, or its person removed, the hub closes the streams
-opened with it within a minute. A stream of a person signed in by the trusted proxy ends
-after 10 minutes, so that the browser reconnects through the proxy and the proxy checks
-the sign-in again.
+opened with it within a minute. The hub checks the credentials of a stream again every
+minute, and it sends no event on a check older than that: the next event checks first. A
+check that fails (the hub cannot read its database) or takes longer than 10 seconds counts
+as a revoked sign-in, and the stream ends; the client's reconnect goes through the full
+sign-in and gets `503` while the hub cannot check. A stream of a person signed in by the
+trusted proxy ends after 10 minutes, and sends nothing after that, so that the browser
+reconnects through the proxy and the proxy checks the sign-in again.
 
 Tokens and device codes are opaque strings that start with `fmh_` (access tokens `fmh_at_`,
 refresh tokens `fmh_rt_`, device codes `fmh_dc_`), so that secret scanners, `fm`'s own included, recognise them. The hub stores
@@ -208,8 +216,11 @@ which address and client (`User-Agent`), says to confirm only a sign-in the pers
 started in their own terminal, and asks for an explicit confirmation even when the code came
 in the link. A user code is 8 letters from `BCDFGHJKLMNPQRSTVWXZ`, shown as `XXXX-XXXX`,
 accepted in any case and with or without the dash; it works once and expires with its device
-code. The hub limits, per address, how often codes may be requested and entered; too many
-requests for codes get `429 rate_limited` with `Retry-After`. A hub where nobody can confirm a
+code. The hub limits how often codes may be requested: 10 in 10 minutes per address (for
+IPv6, per /64; behind a reverse proxy listed in `FLAGMAN_HUB_REVERSE_PROXIES`, the address
+of the client), and at most 1000 codes wait at once; more get `429 rate_limited` with
+`Retry-After`. Entering codes on `/device` is limited per signed-in person, 20 in 15
+minutes, so people behind one proxy do not share the limit. A hub where nobody can confirm a
 code (no `FLAGMAN_HUB_BASE_URL` or no sign-in through SSO) answers `POST /device/code` with
 `404 not_found`.
 
@@ -479,9 +490,23 @@ endpoint of the graph answers `404`. Open streams get a `deleted` event and are 
 
 ### `POST /api/v1/graphs/{id}/owner`
 
-An admin in a web request only. Body `{"login": "maria"}`. `200` with the graph metadata. The previous owner's
-next `PUT` of the snapshot gets `403 forbidden`; `fm` then stops syncing that graph and says
-who owns it now. Unknown login: `400 invalid`, field `login`.
+An admin in a web request only; anyone else, an admin's token too, gets `403 forbidden`.
+Body `{"login": "maria"}`. `200` with the graph metadata; `owner_synced_at` is `null` until
+the new owner's `fm` syncs. Handing a graph to its owner changes nothing and answers `200`
+too. An archived graph is handed over and stays archived. The change and the audit record
+(`graph_owner_changed`) are one transaction, and open streams then get the `graph` event.
+
+The previous owner keeps reading the graph like everyone else, and loses what only the owner
+may do: their next `PUT` of the snapshot gets `403 forbidden` (`fm` then stops syncing that
+graph and says who owns it now), and so do their agent entries, archive and delete. Those
+are the new owner's now. `fm` has no command yet that takes a graph from the hub into a task
+folder: until it has one, the new owner archives, deletes or moderates the handed graph from
+the web, and a task they go on with is published again from their own task folder, as a new
+graph.
+
+`400 invalid` with field `login`: no login, a login nobody signed in with, or the emergency
+admin, who cannot sign `fm` in. The hub does not check whether the person can still sign in
+(the allowlist or the IdP may keep them out now): hand the graph to someone who can.
 
 ### `GET /api/v1/graphs/{id}/export`
 
@@ -806,7 +831,9 @@ or an admin (in a web request). Body `{}` or `{"reason": "..."}` (at most 500 ch
 The hub replaces the entry's `body` with `null` and sets `hidden` to `true`. It keeps the
 hidden text and the reason in the audit table of its database only, never in logs or in the
 audit stream on stdout, because people hide entries that hold something that must not
-spread, such as a pasted password; an admin can erase the hidden text for good. Then it
+spread, such as a pasted password. Erasing the hidden text from the web comes later; until
+then the admin of the hub's host can remove it from the audit table, and it stays in backups
+made before (see `hub/README.md`, Audit). Then it
 appends a record to the journal so that clients
 that read past this entry learn about it:
 

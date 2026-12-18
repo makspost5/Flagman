@@ -65,9 +65,31 @@ func setRev(ctx context.Context, q store.Queryer, id string, rev int64, at strin
 	return err
 }
 
-func setOwnerSynced(ctx context.Context, q store.Queryer, id, at string) error {
-	_, err := q.ExecContext(ctx, "UPDATE graphs SET owner_synced_at = ? WHERE id = ? AND archived=0", at, id)
+// setOwnerSynced records a call of the owner's fm. ownerID is checked again here, so a call
+// that started before a hand-over does not mark the graph synced for the new owner. stored
+// is false when nothing changed (the graph was handed over or archived meanwhile).
+func setOwnerSynced(ctx context.Context, q store.Queryer, id, ownerID, at string) (stored bool, err error) {
+	res, err := q.ExecContext(ctx, "UPDATE graphs SET owner_synced_at = ? WHERE id = ? AND owner_id = ? AND archived=0", at, id, ownerID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// setOwner hands graph id to person ownerID. Their fm has not synced it yet.
+func setOwner(ctx context.Context, q store.Queryer, id, ownerID string) error {
+	_, err := q.ExecContext(ctx, "UPDATE graphs SET owner_id = ?, owner_synced_at = NULL WHERE id = ?", ownerID, id)
 	return err
+}
+
+// userByLogin finds a person the hub knows by login: their id and who signed them in.
+func userByLogin(ctx context.Context, q store.Queryer, login string) (id, issuer string, found bool, err error) {
+	err = q.QueryRowContext(ctx, "SELECT id, issuer FROM users WHERE login = ?", login).Scan(&id, &issuer)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", false, nil
+	}
+	return id, issuer, err == nil, err
 }
 
 // deleteGraph removes the graph; its snapshots and its journal go with it (ON DELETE CASCADE).

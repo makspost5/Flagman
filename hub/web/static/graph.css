@@ -82,6 +82,11 @@ body.focus .parents { display: none; }
   overflow: auto; scrollbar-width: thin; scrollbar-gutter: stable; overscroll-behavior: contain; overflow-wrap: anywhere; }
 .panel .close, .detail .close { position: sticky; top: 0; float: right; background: var(--bg); font-size: 19px; line-height: 1; padding: 6px 9px; }
 .panel h3, .detail h3 { margin: 0 0 10px; font-size: 18px; letter-spacing: -.025em; }
+.handover { margin-top: 8px; font-size: 13px; }
+.handover form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.handover input { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 4px 8px; min-width: 0; flex: 1 1 140px; }
+.handover .open, .handover button[type=submit] { border: 1px solid var(--line); }
+.handover p { margin: 6px 0 0; }
 .panel details { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 10px; }
 .panel summary { cursor: pointer; font-weight: 600; }
 .panel .tools { width: fit-content; flex-wrap: wrap; }

@@ -30,9 +30,9 @@ func (s *Service) find(ctx context.Context, who auth.Identity, id string) (graph
 	}
 	if now := s.now(); !g.meta.Archived && who.Kind == auth.Bearer && who.User.ID == g.meta.Owner.ID && syncedDue(g.meta.OwnerSyncedAt, now) {
 		at := store.Stamp(now)
-		if err := setOwnerSynced(ctx, s.db, g.meta.ID, at); err != nil {
+		if stored, err := setOwnerSynced(ctx, s.db, g.meta.ID, who.User.ID, at); err != nil {
 			s.log.Error("owner synced", "err", err) // the request itself still works
-		} else {
+		} else if stored {
 			g.meta.OwnerSyncedAt = &at
 			s.streams.notify(g.meta.ID)
 		}
@@ -155,14 +155,23 @@ func (s *Service) setArchive(ctx context.Context, who auth.Identity, g graph, ar
 	}
 }
 
-// remove deletes a graph: its owner may, and an admin on the web.
+// remove deletes a graph: its owner may, and an admin on the web. The owner is read again
+// under the write lock: a graph handed over meanwhile is no longer the previous owner's.
 func (s *Service) remove(ctx context.Context, who auth.Identity, g graph) error {
 	if who.User.ID != g.meta.Owner.ID && !who.Admin() {
 		return ErrNoDelete
 	}
-	record := store.AuditRecord{Event: "graph_deleted", Attrs: []any{"graph", g.meta.ID, "user", who.User.ID,
-		"owner", g.meta.Owner.ID, "admin", who.Admin()}}
+	var record store.AuditRecord
 	err := store.InTx(ctx, s.db, func(tx *sql.Tx) error {
+		cur, err := loadGraph(ctx, tx, g.meta.ID)
+		if err != nil {
+			return err
+		}
+		if who.User.ID != cur.meta.Owner.ID && !who.Admin() {
+			return ErrNoDelete
+		}
+		record = store.AuditRecord{Event: "graph_deleted", Attrs: []any{"graph", g.meta.ID, "user", who.User.ID,
+			"owner", cur.meta.Owner.ID, "admin", who.Admin()}}
 		if err := deleteGraph(ctx, tx, g.meta.ID); err != nil {
 			return err
 		}
@@ -174,6 +183,55 @@ func (s *Service) remove(ctx context.Context, who auth.Identity, g graph) error 
 		s.wakeParents(ctx, g.meta.ID) // their summaries show the subgraph unavailable
 	}
 	return err
+}
+
+// handOver gives graph id to the person with login, for an admin on the web. The new owner's
+// fm has not synced the graph yet, so owner_synced_at starts again; the previous owner's next
+// snapshot or agent entry gets 403. Handing a graph to its owner changes nothing.
+func (s *Service) handOver(ctx context.Context, who auth.Identity, id, login string) (metadata, error) {
+	if !who.Admin() {
+		return metadata{}, ErrNoHandOver
+	}
+	var record *store.AuditRecord
+	var meta metadata
+	err := store.InTx(ctx, s.db, func(tx *sql.Tx) error {
+		cur, err := loadGraph(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		to, issuer, found, err := userByLogin(ctx, tx, login)
+		if err != nil {
+			return err
+		}
+		switch {
+		case !found:
+			return ErrUnknownLogin
+		case issuer == auth.LocalIssuer:
+			return ErrLocalOwner
+		case to == cur.meta.Owner.ID:
+			meta = cur.meta
+			return nil
+		}
+		from := cur.meta.Owner.ID
+		if err := setOwner(ctx, tx, id, to); err != nil {
+			return err
+		}
+		if cur, err = loadGraph(ctx, tx, id); err != nil {
+			return err
+		}
+		meta = cur.meta
+		record = &store.AuditRecord{Event: "graph_owner_changed", Attrs: []any{"graph", id, "user", who.User.ID,
+			"from", from, "to", to}}
+		return s.audit.Add(ctx, tx, *record)
+	})
+	if err != nil {
+		return metadata{}, err
+	}
+	if record != nil {
+		s.audit.Emit(*record)
+		s.streams.notify(id) // open streams send the graph event with the new owner
+	}
+	return meta, nil
 }
 
 func (s *Service) snapshot(ctx context.Context, g graph) (string, error) {

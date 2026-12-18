@@ -469,6 +469,109 @@ func TestStreamEndsWhenCredentialsAreRevoked(t *testing.T) {
 	kept.quiet(200 * time.Millisecond)
 }
 
+// A web session that ends (sign-out, the allowlist, expiry) ends its open stream within
+// recheckEvery, as a revoked token does.
+func TestStreamEndsWithTheWebSession(t *testing.T) {
+	h := newHub(t)
+	ivan := h.person("ivan")
+	g := h.publish(ivan, minimal)
+	srv := h.serve(func(s *Service) { s.recheckEvery = 30 * time.Millisecond })
+	c := h.session()
+	gone := open(t, srv, g.ID, "", http.StatusOK, withCookie(c))
+	kept := open(t, srv, g.ID, "", http.StatusOK, bearer(ivan))
+	gone.start(g.ID, 1)
+	kept.start(g.ID, 1)
+	h.signOut(c)
+	gone.ends(2 * time.Second)
+	kept.quiet(200 * time.Millisecond)
+}
+
+// A check of the credentials that fails, or that takes longer than checkTimeout, ends the
+// stream as a revoked sign-in does; a stream with good credentials goes on.
+func TestStreamEndsWhenTheCheckFails(t *testing.T) {
+	for _, how := range []string{"fails", "hangs"} {
+		t.Run(how, func(t *testing.T) {
+			h := newHub(t)
+			ivan := h.person("ivan")
+			maria := h.person("maria")
+			g := h.publish(ivan, minimal)
+			srv := h.serve(func(s *Service) {
+				s.recheckEvery = 30 * time.Millisecond
+				s.checkTimeout = 100 * time.Millisecond
+			})
+			gone := open(t, srv, g.ID, "", http.StatusOK, bearer(maria))
+			kept := open(t, srv, g.ID, "", http.StatusOK, bearer(ivan))
+			gone.start(g.ID, 1)
+			kept.start(g.ID, 1)
+			h.mu.Lock()
+			h.broken[maria] = how
+			h.mu.Unlock()
+			gone.ends(2 * time.Second)
+			waitFor(t, func() bool { return h.svc.streams.open() == 1 }) // its place is free
+			h.comment(g.ID, "still here", web("alice"))
+			if e := kept.expect("entry"); !strings.Contains(e.data, "still here") {
+				t.Fatalf("entry: %s", e.data)
+			}
+		})
+	}
+}
+
+// Nothing goes out on a check of the credentials older than recheckEvery: the next event
+// checks first, and a revoked or unchecked sign-in ends the stream without the event. The
+// hub's clock moves, the timers do not fire.
+func TestStreamSendsNothingOnAStaleCheck(t *testing.T) {
+	for _, how := range []string{"revoked", "fails", "proxy", "cookie"} {
+		t.Run(how, func(t *testing.T) {
+			h := newHub(t)
+			ivan := h.person("ivan")
+			maria := h.person("maria")
+			g := h.publish(ivan, minimal)
+			srv := h.serve(func(s *Service) {
+				s.recheckEvery = time.Hour
+				s.proxyStreamLife = time.Hour
+				s.pingEvery = time.Hour
+			})
+			who := bearer(maria)
+			var cookie *http.Cookie
+			switch how {
+			case "proxy":
+				who = web("maria")
+			case "cookie":
+				cookie = h.session()
+				who = withCookie(cookie)
+			}
+			gone := open(t, srv, g.ID, "", http.StatusOK, who)
+			kept := open(t, srv, g.ID, "", http.StatusOK, bearer(ivan))
+			gone.start(g.ID, 1)
+			kept.start(g.ID, 1)
+
+			h.comment(g.ID, "before", web("alice")) // a fresh check: both get it
+			gone.expect("entry")
+			kept.expect("entry")
+
+			h.mu.Lock()
+			h.clock = h.clock.Add(time.Hour + time.Second)
+			switch how {
+			case "revoked":
+				delete(h.tokens, maria)
+			case "fails":
+				h.broken[maria] = "fails"
+			}
+			h.mu.Unlock()
+			if cookie != nil {
+				h.signOut(cookie)
+			}
+			h.comment(g.ID, "after", web("alice"))
+			if e := kept.expect("entry"); !strings.Contains(e.data, "after") {
+				t.Fatalf("kept: %s", e.data)
+			}
+			if got := gone.ends(2 * time.Second); len(got) != 0 {
+				t.Fatalf("sent on a stale check: %v", got)
+			}
+		})
+	}
+}
+
 func TestStreamStopsWithTheHub(t *testing.T) {
 	h := newHub(t)
 	ivan := h.person("ivan")

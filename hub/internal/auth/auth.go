@@ -77,6 +77,10 @@ func (i Identity) SignedIn() bool { return i.Kind != Anonymous }
 
 // Admin reports whether the request may use admin powers: an admin, from the web. A bearer
 // token acts for its person but never as an admin (protocol "Authentication").
+// LocalIssuer is the issuer of people the hub signs in itself (the emergency admin): they
+// have no SSO account and cannot sign fm in.
+const LocalIssuer = "local"
+
 func (i Identity) Admin() bool { return i.Kind == Web && i.User.Role == Admin }
 
 type ctxKey struct{}
@@ -107,7 +111,7 @@ type Service struct {
 	tokens *tokens
 
 	codeRequests *limiter // device codes asked for, by address
-	codeEntries  *limiter // codes entered on /device, by person and by address
+	codeEntries  *limiter // codes entered on /device, by person (people behind one proxy do not share it)
 	refusals     *limiter // sign_in_refused records stored in the audit table
 
 	failMu   sync.Mutex

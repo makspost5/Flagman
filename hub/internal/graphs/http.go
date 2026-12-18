@@ -90,6 +90,37 @@ func (s *Service) SetArchive(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// SetOwner is POST /api/v1/graphs/{id}/owner: an admin on the web hands the graph to
+// another person.
+func (s *Service) SetOwner(w http.ResponseWriter, r *http.Request) {
+	who, g, ok := s.graphOf(w, r)
+	if !ok {
+		return
+	}
+	if !who.Admin() {
+		s.fail(w, "hand over", ErrNoHandOver)
+		return
+	}
+	var req struct {
+		Login *string `json:"login"`
+	}
+	if !api.ReadJSON(w, r, api.SmallBody, &req) {
+		return
+	}
+	if req.Login == nil || strings.TrimSpace(*req.Login) == "" {
+		api.Invalid(w, "login", "login must be the login of a person")
+		return
+	}
+	meta, err := s.handOver(r.Context(), who, g.meta.ID, strings.TrimSpace(*req.Login))
+	if err != nil {
+		s.fail(w, "hand over", err)
+		return
+	}
+	meta.URL = s.base(r) + "/g/" + meta.ID
+	w.Header().Set("Cache-Control", "no-store")
+	api.JSON(w, http.StatusOK, meta)
+}
+
 // Delete is DELETE /api/v1/graphs/{id}.
 func (s *Service) Delete(w http.ResponseWriter, r *http.Request) {
 	who, g, ok := s.graphOf(w, r)
@@ -217,8 +248,11 @@ func (s *Service) fail(w http.ResponseWriter, op string, err error) {
 	case errors.Is(err, ErrNotFound), errors.Is(err, ErrNoEntry):
 		api.Error(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, ErrNoArchive), errors.Is(err, ErrNotOwner), errors.Is(err, ErrNoDelete), errors.Is(err, ErrAgentNotOwner),
-		errors.Is(err, ErrWrongChannel), errors.Is(err, ErrNoHide):
+		errors.Is(err, ErrWrongChannel), errors.Is(err, ErrNoHide), errors.Is(err, ErrNoHandOver):
 		api.Error(w, http.StatusForbidden, "forbidden", err.Error())
+	case errors.Is(err, ErrUnknownLogin), errors.Is(err, ErrLocalOwner):
+		field := "login"
+		api.ErrorField(w, http.StatusBadRequest, "invalid", err.Error(), &field, nil)
 	case errors.Is(err, ErrTooManyStreams):
 		w.Header().Set("Retry-After", strconv.Itoa(streamRetryAfter))
 		api.Error(w, http.StatusTooManyRequests, "too_many_streams", err.Error())

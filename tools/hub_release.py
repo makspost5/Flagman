@@ -7,7 +7,8 @@ Steps, in order (the release workflow runs each one):
   build    binaries for every platform, the multi-arch image pushed to --image by digest
            (no tag yet), one docker archive of the image per platform, CycloneDX SBOMs of the
            binaries and the image
-  scan     fail on a known high or critical vulnerability that has a fix (grype, on the SBOMs)
+  scan     govulncheck on each binary, in the Go image the binaries were built with; then
+           fail on a known high or critical vulnerability that has a fix (grype, on the SBOMs)
   sign     sign the image and attest its SBOMs; write SHA256SUMS and sign it; pack the
            offline bundle and sign it
   tag      give the signed image its tags (X.Y.Z, and X.Y unless it is a prerelease)
@@ -46,6 +47,12 @@ NAME = "flagman-hub"
 BINARY_PLATFORMS = ["linux/amd64", "linux/arm64", "darwin/arm64", "windows/amd64"]
 IMAGE_PLATFORMS = ["linux/amd64", "linux/arm64"]
 VERSION_RE = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$")
+# govulncheck, the same version the hub CI runs (.github/workflows/hub.yml).
+GOVULNCHECK = "golang.org/x/vuln/cmd/govulncheck@v1.10.0"
+# The build stage of hub/Dockerfile: a Go image whose tag names the patch, pinned by digest.
+BUILD_STAGE_RE = re.compile(
+    r"^FROM --platform=\$BUILDPLATFORM (golang:(\d+\.\d+\.\d+)-[0-9a-z.]+@sha256:[0-9a-f]{64}) AS build$", re.M)
+BUILDINFO_MAGIC = b"\xff Go buildinf:"
 # Files every archive and the bundle carry next to the binaries.
 DOCS = ["LICENSE", "hub/README.md"]
 SUMS = "SHA256SUMS"
@@ -92,6 +99,43 @@ def image_sbom(version: str, platform: str) -> str:
 
 def binaries_sbom(version: str) -> str:
     return f"{prefix(version)}_binaries.cdx.json"
+
+
+def build_toolchain(dockerfile: str) -> tuple[str, str]:
+    """The Go image of the Dockerfile's build stage and the Go version it names:
+    ("golang:1.27.5-trixie@sha256:...", "go1.27.5")."""
+    m = BUILD_STAGE_RE.search(dockerfile)
+    if not m:
+        raise ReleaseError("hub/Dockerfile: the build stage must be FROM --platform=$BUILDPLATFORM "
+                           "golang:X.Y.Z-<variant>@sha256:<digest> AS build")
+    return m.group(1), "go" + m.group(2)
+
+
+def binary_go_version(data: bytes) -> str:
+    """The Go version a binary was built with, from the build info the linker writes (what
+    `go version FILE` prints). Go 1.18 and later keep the version inline after a 32-byte
+    header that starts on a 16-byte boundary; -s -w does not remove it."""
+    i = data.find(BUILDINFO_MAGIC)
+    while i >= 0 and i % 16:
+        i = data.find(BUILDINFO_MAGIC, i + 1)
+    if i < 0 or len(data) < i + 33:
+        raise ReleaseError("the binary has no Go build info")
+    if not data[i + 15] & 2:
+        raise ReleaseError("the binary's Go build info is in the format before Go 1.18")
+    pos, n, shift = i + 32, 0, 0
+    while True:
+        if pos >= len(data) or shift > 28:
+            raise ReleaseError("the binary's Go build info is cut short")
+        b = data[pos]
+        pos += 1
+        n |= (b & 0x7F) << shift
+        if b < 0x80:
+            break
+        shift += 7
+    version = data[pos:pos + n].decode("ascii", "replace")
+    if len(version) != n or not re.fullmatch(r"go\d+\.\d+(\.\d+)?\S*", version):
+        raise ReleaseError(f"the binary's Go build info names no version: {version!r}")
+    return version
 
 
 def deploy_files() -> list:
@@ -345,12 +389,18 @@ class Release:
             "--platform", ",".join(BINARY_PLATFORMS), "--build-arg", f"VERSION={self.version}",
             "--output", f"type=local,dest={bin_dir}", "hub", env=env)
         sbom_src = self.work / "sbom-binaries"
+        go_image, go = build_toolchain((ROOT / "hub" / "Dockerfile").read_text(encoding="utf-8"))
         for platform in BINARY_PLATFORMS:
             os_, arch = platform.split("/")
             exe = "flagman-hub.exe" if os_ == "windows" else "flagman-hub"
             built = bin_dir / f"{os_}_{arch}" / exe
             if not built.is_file():
                 raise ReleaseError(f"buildx did not produce {built}")
+            # The compiler, not go.mod, decides which standard library is in the binary.
+            got = binary_go_version(built.read_bytes())
+            if got != go:
+                raise ReleaseError(f"{platform}: the binary was built with {got}, hub/Dockerfile names {go}")
+            print(f"{platform}: built with {got}", file=sys.stderr)
             files = [(exe, built, 0o755)] + [(Path(d).name, ROOT / d, 0o644) for d in DOCS]
             name = binary_archive(self.version, platform)
             top = name.rsplit(".tar.gz", 1)[0].rsplit(".zip", 1)[0]
@@ -386,7 +436,8 @@ class Release:
 
         self.state_file.write_text(json.dumps(
             {"version": self.version, "image": self.image, "digest": digest, "platforms": platforms,
-             "revision": revision, "epoch": epoch}, indent=2) + "\n", encoding="utf-8")
+             "revision": revision, "epoch": epoch, "go": go, "go_image": go_image}, indent=2) + "\n",
+            encoding="utf-8")
 
         if self.skip_sbom:
             print("warning: no SBOMs (--skip-sbom); a release never skips them", file=sys.stderr)
@@ -402,13 +453,30 @@ class Release:
     # -- scan
 
     def scan(self) -> None:
-        self.state()
+        st = self.state()
+        self.govulncheck(st)
         if self.skip_sbom:
             print("warning: no scan without SBOMs (--skip-sbom)", file=sys.stderr)
             return
         sboms = [binaries_sbom(self.version)] + [image_sbom(self.version, p) for p in IMAGE_PLATFORMS]
         for s in sboms:
             run(tool("grype"), f"sbom:{self.rel / s}", "--only-fixed", "--fail-on", "high")
+
+    def govulncheck(self, st: dict) -> None:
+        """govulncheck on each built binary: the standard library the compiler put in and the
+        modules, with what the binary calls. Runs in the build stage's Go image, so the
+        result is about the toolchain the release was built with; fails on any finding."""
+        bin_dir = self.work / "bin"
+        files = []
+        for platform in BINARY_PLATFORMS:
+            os_, arch = platform.split("/")
+            exe = "flagman-hub.exe" if os_ == "windows" else "flagman-hub"
+            files.append(f"/bin-in/{os_}_{arch}/{exe}")
+        script = (f"go install {GOVULNCHECK} && for f in {' '.join(files)}; do "
+                  f'echo "== $f"; govulncheck -mode=binary "$f" || exit 1; done')
+        if not st.get("go_image"):
+            raise ReleaseError("the build step of this release predates the Go check: run build again")
+        run("docker", "run", "--rm", "-v", f"{bin_dir}:/bin-in:ro", st["go_image"], "sh", "-c", script)
 
     # -- sign
 

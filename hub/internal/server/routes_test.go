@@ -65,6 +65,34 @@ func TestRouteTableIsComplete(t *testing.T) {
 	}
 }
 
+// TestProtocolEndpointsAreServed checks routes.go against the protocol, not against itself:
+// every endpoint of the table in docs/hub/protocol.md ("Endpoints") has its route, so an
+// operation the protocol promises and the hub lacks fails here. The table holds the /api/v1
+// endpoints only; the web pages of sign-in are checked by routeTable.
+func TestProtocolEndpointsAreServed(t *testing.T) {
+	doc, err := os.ReadFile("../../../docs/hub/protocol.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := os.ReadFile("routes.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := map[string]bool{}
+	for _, m := range regexp.MustCompile(`mux\.HandleFunc\("([^"]+)"`).FindAllStringSubmatch(string(src), -1) {
+		served[m[1]] = true
+	}
+	promised := regexp.MustCompile("(?m)^\\| `((?:GET|POST|PUT|DELETE) /api/v1/[^`]*)` \\|").FindAllStringSubmatch(string(doc), -1)
+	if len(promised) < 20 {
+		t.Fatalf("found only %d endpoints in the protocol; has its table changed?", len(promised))
+	}
+	for _, m := range promised {
+		if !served[m[1]] {
+			t.Errorf("the protocol promises %q; routes.go does not serve it", m[1])
+		}
+	}
+}
+
 type route struct{ method, path, pattern, handler string }
 
 // routeTable is every route of routes.go: a request that reaches it, its pattern and the
@@ -99,6 +127,7 @@ var routeTable = []route{
 	{"DELETE", "/api/v1/graphs/abc", "DELETE /api/v1/graphs/{id}", "/internal/graphs.(*Service).Delete-fm"},
 	{"GET", "/api/v1/graphs/abc/snapshot", "GET /api/v1/graphs/{id}/snapshot", "/internal/graphs.(*Service).GetSnapshot-fm"},
 	{"PUT", "/api/v1/graphs/abc/archive", "PUT /api/v1/graphs/{id}/archive", "/internal/graphs.(*Service).SetArchive-fm"},
+	{"POST", "/api/v1/graphs/abc/owner", "POST /api/v1/graphs/{id}/owner", "/internal/graphs.(*Service).SetOwner-fm"},
 	{"PUT", "/api/v1/graphs/abc/snapshot", "PUT /api/v1/graphs/{id}/snapshot", "/internal/graphs.(*Service).PutSnapshot-fm"},
 	{"GET", "/api/v1/graphs/abc/export", "GET /api/v1/graphs/{id}/export", "/internal/graphs.(*Service).Export-fm"},
 	{"GET", "/api/v1/graphs/abc/entries?since=4", "GET /api/v1/graphs/{id}/entries", "/internal/graphs.(*Service).Entries-fm"},

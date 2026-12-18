@@ -17,6 +17,7 @@ const (
 	retryMillis       = 3000
 	pingEvery         = 20 * time.Second // a comment line after this long without events
 	recheckEvery      = time.Minute      // revoked credentials end the stream within this
+	checkTimeout      = 10 * time.Second // the longest a check of the credentials may take
 	graphEvery        = time.Minute      // owner_synced_at alone sends the graph event at most this often
 	streamRetryAfter  = 30               // seconds, with 429 too_many_streams
 	writeTimeout      = 30 * time.Second // a write to a client that does not read ends the stream
