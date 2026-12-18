@@ -1,0 +1,211 @@
+"""Tests for `fm hub pull` (issue #100): a graph published from one machine taken into a task
+folder on another, and a published graph taking the hub's version back, with the conflict
+rules of publish."""
+from __future__ import annotations
+
+import copy
+
+from tests.test_hub_client import run
+from tests.test_hub_journal import JournalTestCase
+from taskgraph import hubjournal, hubprep, hubstate, store
+
+
+def sent_hash(folder) -> str:
+    return hubprep.content_hash(hubprep.prepare(store.load(folder), hubprep.local_context()))
+
+
+class PullCase(JournalTestCase):
+    def hub_graph(self) -> dict:
+        return self.graph_hub.graphs[self.gid]
+
+    def change_on_hub(self, summary: str) -> None:
+        """What the other machine sends: item 3 with a new summary."""
+        g = self.hub_graph()
+        snap = copy.deepcopy(g["snapshot"])
+        next(i for i in snap["items"] if i["id"] == "3")["summary"] = summary
+        g["snapshot"], g["rev"] = snap, g["rev"] + 1
+
+    def pull(self, *args):
+        return run(["hub", "pull", *[str(a) for a in args]])
+
+
+class PullIntoFolderTests(PullCase):
+    """The graph is on the hub; this machine does not sync it (as on a second machine)."""
+
+    def setUp(self):
+        super().setUp()
+        code, _, err = run(["hub", "unpublish", str(self.folder)])
+        self.assertEqual((code, err), (0, ""))
+        (self.tmp / "m2").mkdir()
+        self.other = self.tmp / "m2" / "K-1"
+
+    def test_a_new_folder_gets_the_hubs_graph_and_its_writes_go_to_that_graph(self):
+        rev = self.hub_graph()["rev"]
+        code, out, err = self.pull(self.gid, self.other)
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("ok: K-1 holds the hub's version (rev %d)" % rev, out)
+        self.assertIn("/g/%s" % self.gid, out)
+        self.assertEqual(sent_hash(self.other), hubprep.content_hash(self.hub_graph()["snapshot"]))
+        entry = hubstate.find(hubstate.load_registry(), self.other)
+        self.assertEqual((entry["id"], entry["create"]), (self.gid, None))
+        state = hubstate.load_state(self.gid)
+        self.assertEqual((state["rev"], state["problem"], state["put"]), (rev, None, None))
+        local = store.load(self.other)
+        self.assertTrue(all(it["files"] == [] for it in local["items"]))
+        self.assertTrue(all("dir" not in s for s in local["sessions"]))
+        self.assertFalse((self.other / "taskgraph.js.bak").exists())
+        before = len(self.puts())
+        code, _, err = run([str(self.other), "done", "3"])
+        self.assertEqual((code, err), (0, ""))
+        self.sync()
+        put = self.puts()[before]
+        self.assertEqual(put["path"], "/api/v1/graphs/%s/snapshot" % self.gid)
+        self.assertEqual(put["body"]["base_rev"], rev)
+        self.assertEqual(self.hub_graph()["rev"], rev + 1)
+        self.assertIsNone(hubstate.load_state(self.gid)["problem"])
+
+    def test_the_graph_link_works_and_a_link_into_another_hub_does_not(self):
+        code, _, err = self.pull("https://hub.example.org/g/%s" % self.gid, self.other)
+        self.assertEqual(code, 1)
+        self.assertIn("the link is not on %s" % self.fake.url, err)
+        self.assertFalse(self.other.exists())
+        code, _, err = self.pull("%s/g/%s" % (self.fake.url, self.gid), self.other)
+        self.assertEqual((code, err), (0, ""))
+
+    def test_what_is_not_a_graph_id_and_a_graph_the_hub_does_not_have(self):
+        code, _, err = self.pull("Not-An-Id", self.other)
+        self.assertEqual(code, 2)
+        self.assertIn("is not a graph id or link", err)
+        code, _, err = self.pull("zzz", self.other)
+        self.assertEqual(code, 1)
+        self.assertIn("the hub has no graph zzz", err)
+        self.assertFalse(self.other.exists())
+        code, _, err = self.pull(self.gid, self.tmp / "nowhere" / "K-1")
+        self.assertEqual(code, 2)
+        self.assertIn("no folder", err)
+
+    def test_a_graph_of_someone_else_is_refused(self):
+        self.hub_graph().update(owner="maria", owner_id="u_2")
+        code, _, err = self.pull(self.gid, self.other)
+        self.assertEqual(code, 1)
+        self.assertIn("the graph belongs to @maria", err)
+        self.assertFalse(self.other.exists())
+        self.assertEqual(hubstate.load_registry(), [])
+
+    def test_a_folder_with_other_changes_is_replaced_only_with_overwrite(self):
+        code, _, _ = run([str(self.folder), "set", "3", "summary=written here"])
+        self.assertEqual(code, 0)
+        code, _, err = self.pull(self.gid, self.folder)
+        self.assertEqual(code, 1)
+        self.assertIn("K-1 has changes the hub does not have", err)
+        self.assertIn("fm hub pull %s %s --overwrite" % (self.gid, self.folder), err)
+        self.assertNotIn("publish", err)  # not published: nothing of ours to send instead
+        self.assertIn("written here", (self.folder / "taskgraph.js").read_text(encoding="utf-8"))
+        self.assertEqual(hubstate.load_registry(), [])
+        code, out, err = self.pull(self.gid, self.folder, "--overwrite")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("the graph it replaced is in", out)
+        self.assertIn("written here",
+                      (self.folder / "taskgraph.js.bak").read_text(encoding="utf-8"))
+        self.assertEqual(next(i for i in store.load(self.folder)["items"]
+                              if i["id"] == "3")["summary"], "")
+
+    def test_what_never_goes_to_the_hub_stays_from_the_graph_replaced(self):
+        g = store.load(self.folder)
+        g["items"][0]["files"] = ["src/a.py"]
+        store.replace(self.folder, g)  # no new rev: files are not sent, the hub has the same
+        code, _, err = self.pull(self.gid, self.folder)
+        self.assertEqual((code, err), (0, ""))
+        local = store.load(self.folder)
+        self.assertEqual(local["items"][0]["files"], ["src/a.py"])
+        self.assertEqual([s.get("dir") for s in local["sessions"]],
+                         ["sessions/01-a", "sessions/02-x"])
+        self.assertFalse((self.folder / "taskgraph.js.bak").exists())
+
+    def test_one_graph_is_synced_from_one_folder(self):
+        self.assertEqual(self.pull(self.gid, self.other)[0], 0)
+        code, _, err = self.pull(self.gid, self.folder)
+        self.assertEqual(code, 1)
+        self.assertIn("this machine already syncs that graph from %s" % self.other.resolve(), err)
+
+    def test_a_folder_published_as_another_graph_is_refused(self):
+        self.publish()  # a new graph for the same folder
+        other_id = hubstate.find(hubstate.load_registry(), self.folder)["id"]
+        self.assertNotEqual(other_id, self.gid)
+        code, _, err = self.pull(self.gid, self.folder)
+        self.assertEqual(code, 1)
+        self.assertIn("K-1 is published as another graph", err)
+        self.assertIn("fm hub unpublish K-1", err)
+
+    def test_only_the_moves_the_hub_calls_open_are_applied(self):
+        snap = self.hub_graph()["snapshot"]
+        self.graph_hub.move(self.gid, "3", ("todo", -1), ("doing", 0))  # seq 1, taken back
+        self.graph_hub.move(self.gid, "4", ("todo", -1), ("doing", 0))  # seq 2, still open
+        self.fake.answer("GET /api/v1/graphs/%s/snapshot" % self.gid, (200, {
+            "rev": self.hub_graph()["rev"], "updated_at": "2026-12-09T10:20:11.512Z",
+            "wait_since": {}, "snapshot": snap,
+            "moves": {"3": {"seq": 1, "open": False, "taken_rev": None},
+                      "4": {"seq": 2, "open": True, "taken_rev": None}}}))
+        code, _, err = self.pull(self.gid, self.other)
+        self.assertEqual((code, err), (0, ""))
+        items = {it["id"]: it for it in store.load(self.other)["items"]}
+        self.assertEqual((items["3"]["status"], items["3"]["stage"]), ("todo", -1))
+        self.assertEqual((items["4"]["status"], items["4"]["stage"]), ("doing", 0))
+        self.assertEqual([e["seq"] for e in hubjournal.load_inbox(self.gid)], [1, 2])
+        self.assertEqual(hubstate.load_state(self.gid)["seq"], 2)
+
+
+class PullPublishedTests(PullCase):
+    """This machine syncs the graph; the other machine sent changes."""
+
+    def test_the_hubs_newer_version_comes_when_nothing_changed_here(self):
+        self.change_on_hub("from the other machine")
+        rev = self.hub_graph()["rev"]
+        code, out, err = self.pull(self.folder)
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("holds the hub's version (rev %d)" % rev, out)
+        self.assertEqual(next(i for i in store.load(self.folder)["items"]
+                              if i["id"] == "3")["summary"], "from the other machine")
+        self.assertFalse((self.folder / "taskgraph.js.bak").exists())
+        self.assertEqual(self.state()["rev"], rev)
+        before = len(self.puts())
+        run([str(self.folder), "done", "3"])
+        self.sync()
+        self.assertEqual(self.puts()[before]["body"]["base_rev"], rev)
+        self.assertIsNone(self.state()["problem"])
+
+    def test_nothing_new_on_the_hub(self):
+        code, out, err = self.pull(self.folder)
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("ok: K-1 is up to date with the hub (rev %d)" % self.hub_graph()["rev"],
+                      out)
+
+    def test_a_conflict_is_settled_by_taking_the_hubs_version(self):
+        self.change_on_hub("from the other machine")
+        run([str(self.folder), "set", "4", "summary=written here"])
+        self.sync()
+        self.assertEqual(self.state()["problem"]["code"], "conflict")
+        code, out, _ = run([str(self.folder), "show"])
+        self.assertIn("or take the hub's: fm hub pull K-1 --overwrite", out)
+        code, _, err = self.pull(self.folder)
+        self.assertEqual(code, 1)
+        self.assertIn("fm hub pull %s --overwrite" % self.folder, err)
+        self.assertIn("or replace the hub's with yours: fm hub publish K-1 --overwrite", err)
+        code, out, err = self.pull(self.folder, "--overwrite")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("written here",
+                      (self.folder / "taskgraph.js.bak").read_text(encoding="utf-8"))
+        self.assertIsNone(self.state()["problem"])
+        rev = self.hub_graph()["rev"]
+        before = len(self.puts())
+        run([str(self.folder), "done", "4"])
+        self.sync()
+        self.assertEqual(self.puts()[before]["body"]["base_rev"], rev)
+        self.assertIsNone(self.state()["problem"])
+
+    def test_a_folder_that_is_not_published(self):
+        run(["hub", "unpublish", str(self.folder)])
+        code, _, err = self.pull(self.folder)
+        self.assertEqual(code, 1)
+        self.assertIn("K-1 is not published; to take a graph from the hub into a folder: "
+                      "fm hub pull GRAPH FOLDER", err)

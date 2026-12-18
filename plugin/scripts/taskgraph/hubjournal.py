@@ -170,9 +170,11 @@ class _NoChange(Exception):
 
 
 def absorb(graph_id: str, state: dict, raw_entries: list, folder, context: dict,
-           me: str | None, now: float | None = None) -> list:
+           me: str | None, now: float | None = None, open_moves: set | None = None) -> list:
     """Store entries pulled after state["seq"], move the items their answers answer and apply
-    their moves. Saves `state` with the new cursor. Returns the ids of the items changed."""
+    their moves. Saves `state` with the new cursor. Returns the ids of the items changed.
+    `open_moves`: the seqs of the moves the hub still calls open (`moves` of GET snapshot);
+    given, no other move is applied (`fm hub pull` reads the whole journal at once)."""
     now = time.time() if now is None else now
     entries = [e for e in (normalize(r) for r in raw_entries) if e is not None]
     if not entries:
@@ -190,7 +192,7 @@ def absorb(graph_id: str, state: dict, raw_entries: list, folder, context: dict,
         e["received"] = now
         e["mine"] = bool(me) and e["author"].get("id") == me
         fresh.append(e)
-    moved = _apply(state, fresh, folder, context)
+    moved = _apply(state, fresh, folder, context, open_moves)
     if hides & {e["seq"] for e in stored if not e.get("hidden")}:
         for e in stored:  # a hidden text must not stay on this machine
             if e["seq"] in hides:
@@ -215,16 +217,18 @@ def answers_current(entry: dict, wait_since: dict) -> bool:
             and not entry.get("hidden") and _is_int(since) and entry["seq"] > since)
 
 
-def _web_moves(fresh: list) -> list:
+def _web_moves(fresh: list, open_moves: set | None = None) -> list:
     """The moves of fresh to apply: from the web, not hidden, and the latest of their item in
-    this pull; the earlier ones are marked superseded."""
+    this pull; the earlier ones are marked superseded. With `open_moves`, only those among
+    them: a move the hub calls over was taken or overtaken on the hub already."""
     moves = [e for e in fresh if e["kind"] == "move" and e.get("via") == "web" and e.get("move")
              and not e.get("hidden") and isinstance(e.get("item"), str)]
     latest = {e["item"]: e["seq"] for e in moves}  # fresh is in seq order
     for e in moves:
         if latest[e["item"]] != e["seq"]:
             e["move_result"] = "superseded"
-    return [e for e in moves if "move_result" not in e]
+    return [e for e in moves if "move_result" not in e
+            and (open_moves is None or e["seq"] in open_moves)]
 
 
 def _not_applied(entry: dict, item, why: str) -> None:
@@ -247,14 +251,15 @@ def _stage_name(graph: dict, n) -> str:
     return stages[n] if _is_int(n) and 0 <= n < len(stages) else "-"
 
 
-def _apply(state: dict, fresh: list, folder, context: dict) -> list:
+def _apply(state: dict, fresh: list, folder, context: dict,
+           open_moves: set | None = None) -> list:
     """Apply what fresh entries ask of the local graph, in seq order and in one change: a web
     answer moves its item from wait-me to doing while it is still wait-me with the question
     the hub's wait_since was received for; a web move sets the status and stage it asks for
     while the local item is exactly its `from`. Otherwise the local graph wins."""
     if folder is None:
         return []
-    moves = _web_moves(fresh)
+    moves = _web_moves(fresh, open_moves)
     if (state.get("problem") or {}).get("code") in hubstate.BLOCKING:
         # the hub holds another version: neither its wait_since nor a move's `from` says
         # anything about ours

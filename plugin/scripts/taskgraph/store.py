@@ -181,6 +181,35 @@ def update(folder: Path, change: Callable[[dict], str],
     return graph, msg
 
 
+def replace(folder: Path, graph: dict, backup: bool = False) -> bool:
+    """Write `graph` as it is, without a new rev or history line (`fm hub pull`: the hub's
+    version replaces the local one). With `backup`, a different file that was there is kept as
+    taskgraph.js.bak first. True when such a copy was written. No sync is started."""
+    folder = Path(folder)
+    problems = model.validate(graph)
+    if problems:
+        raise GraphError("; ".join(problems))
+    path = folder / FILE
+    text = model.dump(graph)
+    lock = folder / (FILE + LOCK_SUFFIX)
+    _acquire(lock)
+    try:
+        try:
+            with open(path, "r", encoding="utf-8", newline="") as fh:
+                old = fh.read()
+        except FileNotFoundError:
+            old = None
+        except OSError as exc:
+            raise GraphError("cannot read %s: %s" % (path, exc)) from None
+        kept = backup and old is not None and old != text
+        if kept:
+            _write(folder / (FILE + ".bak"), old)
+        _write(path, text)
+    finally:
+        _release(lock)
+    return kept
+
+
 def hub_on() -> bool:
     """hubhome.hub_enabled() without importing the hub modules: graph commands load none of
     them while the hub is off."""

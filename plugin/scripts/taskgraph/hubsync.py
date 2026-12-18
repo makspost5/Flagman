@@ -359,8 +359,10 @@ def _send_outbox(sess: hubclient.Session, gid: str) -> None:
         hubnotes.sent(gid, key)
 
 
-def _pull(sess: hubclient.Session, entry: dict, context: dict) -> None:
-    """Pull journal entries after the cursor into the inbox (hubjournal.absorb)."""
+def _pull(sess: hubclient.Session, entry: dict, context: dict,
+          open_moves: set | None = None) -> None:
+    """Pull journal entries after the cursor into the inbox (hubjournal.absorb; open_moves
+    as there)."""
     gid = entry["id"]
     state = hubstate.load_state(gid)
     if (state.get("problem") or {}).get("code") == "gone":
@@ -392,7 +394,8 @@ def _pull(sess: hubclient.Session, entry: dict, context: dict) -> None:
     user = sess.creds.get("user") if isinstance(sess.creds.get("user"), dict) else {}
     if not failure:
         state["pulled_at"] = time.time()
-    hubjournal.absorb(gid, state, got, entry["folder"], context, user.get("id"))
+    hubjournal.absorb(gid, state, got, entry["folder"], context, user.get("id"),
+                      open_moves=open_moves)
     hubstate.save_state(gid, state)
     if failure:
         raise failure

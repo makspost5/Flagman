@@ -309,8 +309,8 @@ def describe_problem(problem: dict, task: str) -> str:
     code = problem.get("code")
     if code == "conflict":
         return ("the hub holds another version of this graph (rev %s); changes are not sent. "
-                "Replace it with yours: fm hub publish %s --overwrite"
-                % (problem.get("rev"), task))
+                "Replace it with yours: fm hub publish %s --overwrite; or take the hub's: "
+                "fm hub pull %s --overwrite" % (problem.get("rev"), task, task))
     if code == "local":
         return "not sent: %s" % problem.get("message")
     if code == "gone":

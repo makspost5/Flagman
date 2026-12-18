@@ -166,7 +166,8 @@ A restore takes the hub back to the moment of the backup, for everyone:
   (the id is the last part of the graph's link, `/g/<graph id>`; leave the other files, they
   hold notes not sent yet and what sessions were already told). On the machine that
   publishes, then run `fm hub publish TASK`, which reports the conflict, and
-  `fm hub publish TASK --overwrite`.
+  `fm hub publish TASK --overwrite` (or `fm hub pull TASK --overwrite` to keep what the hub
+  has now).
 
 ### Moving the hub to another server
 

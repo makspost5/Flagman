@@ -47,7 +47,7 @@ class GraphHub:
     def meta(self, gid: str) -> dict:
         g = self.graphs[gid]
         return {"id": gid, "url": "%s/g/%s" % (self.fake.url, gid),
-                "owner": {"id": "u_1", "login": g["owner"], "name": None},
+                "owner": {"id": g.get("owner_id", "u_1"), "login": g["owner"], "name": None},
                 "created_at": "2026-12-08T07:59:26.123Z", "rev": g["rev"],
                 "updated_at": "2026-12-08T07:59:26.123Z",
                 "owner_synced_at": "2026-12-08T07:59:26.123Z", "last_seq": 0}
