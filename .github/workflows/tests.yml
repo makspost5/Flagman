@@ -4,8 +4,11 @@ on:
   push:
     branches: [main]
     paths-ignore: ["docs/**", "**/*.md", "LICENSE"]
-  # every PR runs the tests: main requires them to pass, so a docs-only PR must report them too
+  # every PR runs the tests: main requires "tests ok", so a docs-only PR must report it too
   pull_request:
+  # the whole matrix, macOS included, once a day
+  schedule:
+    - cron: "23 3 * * *"
   workflow_dispatch:
 
 permissions:
@@ -17,16 +20,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Which jobs run (tools/ci_matrix.py): everything on main and at night; in a pull request
+  # Ubuntu with both Pythons and Windows with the oldest, macOS only when code that differs
+  # there changes (macOS runners are scarce and a job can wait for one for 15 minutes), and
+  # one job when only docs change.
+  changes:
+    name: pick the jobs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - id: pick
+        run: python3 tools/ci_matrix.py
+
   test:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
+    needs: changes
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
-      matrix:
-        # ubuntu-24.04: ubuntu-latest (26.04) has no Python 3.9 builds
-        os: [ubuntu-24.04, macos-latest, windows-latest]
-        python: ["3.9", "3.13"]
+      matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
     env:
       # page tests fail instead of being skipped when no browser is found
       TASKGRAPH_REQUIRE_BROWSER: "1"
@@ -87,3 +107,18 @@ jobs:
           fm examples/demo set nope status=doing
           if ($LASTEXITCODE -ne 1) { "an error must exit 1"; exit 1 }
           exit 0
+
+  # The one check main requires: the jobs above, whichever ran, all passed.
+  tests-ok:
+    name: tests ok
+    needs: [changes, test]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          PICKED: ${{ needs.changes.result }}
+          TESTED: ${{ needs.test.result }}
+        run: |
+          echo "pick the jobs: $PICKED, tests: $TESTED"
+          test "$PICKED" = success && test "$TESTED" = success
