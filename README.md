@@ -117,7 +117,7 @@ Install the plugin at user level to have it in every session.
 
 ## Team hub
 
-Coming in 2.0.0 and not released yet. A team hub is a small server your team runs
+New in 2.0. A team hub is a small server your team runs
 ([`hub/`](hub/README.md)). You publish a graph to it, and people who do not run an agent
 follow the task in the browser, answer its questions and leave comments. Without a hub,
 nothing changes: `fm` works only with local files as in 1.0, and nothing leaves your machine.
@@ -245,7 +245,14 @@ Teams without access to GitHub install the plugin from
 /reload-plugins
 ```
 
-What changed: [CHANGELOG.md](CHANGELOG.md).
+What changed: [CHANGELOG.md](CHANGELOG.md). Graphs made with 1.x open in 2.0 unchanged, and
+the hub is optional. To stay on 1.0 anyway, pin the marketplace to its tag:
+
+```
+/plugin marketplace remove flagman
+/plugin marketplace add makspost5/Flagman#v1.0.0
+/plugin install flagman@flagman
+```
 
 ```
 /plugin uninstall flagman@flagman
@@ -390,13 +397,19 @@ with the next change.
 
 ## Compatibility
 
-Graphs outlive plugin updates. Within 1.x:
+Graphs outlive plugin updates. 2.0 keeps what 1.x promised: a graph made with 1.x needs no
+change. Within 2.x:
 
-- **Data:** `taskgraph.js` with `"version": 1` stays readable and writable by every 1.x
-  release. New fields may appear, and they are optional: an older graph needs no change.
+- **Data:** `taskgraph.js` with `"version": 1` stays readable and writable by every 2.x
+  release, as it was by every 1.x one. New fields may appear, and they are optional: an older
+  graph needs no change.
 - **Commands:** the `fm` commands and `key=value` arguments listed under [Commands](#commands),
   and the settings under [Configuration](#configuration), keep working. New ones may be added.
-- **Breaking changes** come only in 2.0, with a migration path. `fm TASK check` names what to
+- **The hub:** a 2.x `fm` works with a 2.x hub, whichever of the two is newer; a graph that
+  uses something an older hub does not take is not sent to it, and `fm` says to update the
+  hub. The protocol between them changes only by the rules in
+  [its Versioning section](docs/hub/protocol.md#versioning).
+- **Breaking changes** come only in 3.0, with a migration path. `fm TASK check` names what to
   change; a graph in a newer format than your `fm` reads is reported and left untouched
   (`format version 2 is newer than this fm reads (1); update the plugin`).
 

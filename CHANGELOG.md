@@ -5,7 +5,15 @@ All notable changes to Flagman are listed here. The format follows
 [Semantic Versioning](https://semver.org/): what stays stable within 1.x is under
 [Compatibility](README.md#compatibility) in the README.
 
-## [Unreleased]
+## [2.0.0] - 2026-12-18
+
+The team hub: publish a graph and follow it in the browser, answer its questions and leave
+notes there, without running an agent. The hub is optional: without it `fm` works with local
+files only, as in 1.0, and nothing leaves the machine. Graphs made with 1.x open in 2.0.0
+without changes (`taskgraph.js` format version 1 stays). A hub for yourself runs on your own
+computer without Docker (`fm hub install --local`); a hub for a team is a server you run
+([Install the hub](docs/hub/install.md)). Also new: subgraphs, Codex and other agents, and
+moving 1.x graphs to a hub in one go.
 
 ### Added
 
@@ -344,4 +352,5 @@ The baseline before 1.0.0, not tagged.
 - The `/flagman:graph` skill and the hook that reminds a session to update the graph when it
   edits `plan.md` or `status.md`.
 
+[2.0.0]: https://github.com/makspost5/Flagman/releases/tag/v2.0.0
 [1.0.0]: https://github.com/makspost5/Flagman/releases/tag/v1.0.0
