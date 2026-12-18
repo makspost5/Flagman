@@ -5,8 +5,7 @@ the hub's own web pages. Both sides build against this document and test against
 fixtures in [`fixtures/`](fixtures/). Part of the 2.0.0 work, see
 [#54](https://github.com/makspost5/Flagman/issues/54).
 
-**Status: draft.** Nothing here is released yet. Until 2.0.0 ships, this document may change
-in any way; after that, the rules in [Versioning](#versioning) apply.
+**Status: released with 2.0.0.** Changes follow the rules in [Versioning](#versioning).
 
 Key words: **must** and **must not** are requirements that a test can check; **should** is a
 recommendation.
@@ -348,7 +347,7 @@ that speaks this protocol.
 
 `api` is the protocol version (this document is 1). `base_url` is
 `FLAGMAN_HUB_BASE_URL`, or the URL the request came to when that is unset. `features` lists
-optional additions a 1.x hub supports (see [Versioning](#versioning)); a hub that follows
+optional additions within protocol version 1 that the hub supports (see [Versioning](#versioning)); a hub that follows
 this document sends `["item_moves"]`:
 
 - `item_moves`: the hub takes `move` entries with their request fields `status`, `stage` and
@@ -1153,7 +1152,7 @@ Also:
 
 - The protocol version is the number in the path (`/api/v1`) and in `GET /api/v1/info`
   (`api`). This document is version 1.
-- Within version 1, after 2.0.0 is released, the hub may add endpoints, response fields,
+- Within version 1 the hub may add endpoints, response fields,
   error codes, entry kinds and stream events. Clients ignore what they do not know.
 - The hub does not accept new request fields within version 1 unless a client knows it may
   send them: each such addition gets a name in `features` of `/info`, and the client sends

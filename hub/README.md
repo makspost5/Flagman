@@ -1,6 +1,6 @@
 # flagman-hub
 
-The Flagman team hub (planned for 2.0.0, see [#54](https://github.com/makspost5/Flagman/issues/54)): a server your team runs inside its own
+The Flagman team hub (from 2.0.0): a server your team runs inside its own
 network so that everyone can open a task graph by link and see its progress. One static Go
 binary holds the API, the web pages and the SQLite database.
 
