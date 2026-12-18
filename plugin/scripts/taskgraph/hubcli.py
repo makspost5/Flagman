@@ -73,16 +73,24 @@ def run(args: list[str], out, err, user_agent: str, cwd: str = ".",
 
 def _client(url: str, config: dict | None, user_agent: str, timeout: float = LOGIN_TIMEOUT):
     return hubclient.Client(url, ca_file=(config or {}).get("ca_file"), timeout=timeout,
-                            revive=_reviver(config, url), direct=_is_local(config, url),
+                            revive=_reviver(config, url), direct=_direct(url),
                             user_agent=user_agent)
 
 
-def _is_local(config: dict | None, url: str | None = None) -> bool:
-    """fm is set up for the local hub (hublocal) and url, if given, is its address."""
-    if not (config and config.get("local")) or (url and url != config.get("hub")):
+def _direct(url: str) -> bool:
+    """Send to url without a proxy: an address on this machine while a local hub is installed
+    here. Decided by the address, not the settings, so that the old local hub's token is still
+    revoked directly after fm moved to another hub or port."""
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    try:
+        loopback = host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        loopback = False
+    if not loopback:
         return False
     from . import hublocal
-    return hublocal.is_local(config)
+    p = hublocal.paths()
+    return p.env.exists() or p.bin.exists()
 
 
 def _reviver(config: dict | None, url: str | None = None):

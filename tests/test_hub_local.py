@@ -602,7 +602,11 @@ class FixTests(ProcessTestCase):
     def test_codex_install_refused_before_anything_changes(self):
         p = hublocal.paths()
         p.bin.write_bytes(b"old")
-        with mock.patch("taskgraph.sandbox.in_codex_command", lambda: True):
+
+        def no_release(*a):
+            raise AssertionError("downloaded in a Codex command")
+        with mock.patch("taskgraph.sandbox.in_codex_command", lambda: True), \
+                mock.patch.object(hublocal, "_release", no_release):
             code, out, err = run(["hub", "install", "--local", "--release", "2.0.0"])
         self.assertEqual(code, 1)
         self.assertIn("own terminal", err)
@@ -635,3 +639,26 @@ class ProcessIdentityTests(HubTestCase):
 
 ORIG_SPAWN = hublocal._spawn
 ORIG_KILL = hublocal._kill
+
+
+class RevokeDirectTests(ProcessTestCase):
+    def dead_proxy(self):
+        env = {k: v for k, v in __import__("os").environ.items() if k.lower() != "no_proxy"}
+        env.update(HTTP_PROXY="http://127.0.0.1:9", http_proxy="http://127.0.0.1:9")
+        return mock.patch.dict("os.environ", env, clear=True)
+
+    def test_logout_after_team_switch_revokes_directly(self):
+        self.local_config()
+        self.up = True
+        hublocal.login_by_key(self.url, "ua")
+        run(["hub", "install", "--team", "https://hub.example.com"])
+        with self.dead_proxy():
+            code, out, err = run(["hub", "logout"])
+        self.assertIn("POST /api/v1/token/revoke", self.fake.routes())
+
+    def test_team_hub_on_loopback_still_uses_the_proxy_without_a_local_hub(self):
+        from taskgraph import hubcli
+        hublocal.paths().env.unlink()
+        hublocal.paths().bin.unlink()
+        client = hubcli._client(self.url, {"hub": self.url}, "ua")
+        self.assertFalse(client.direct)

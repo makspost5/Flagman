@@ -115,6 +115,7 @@ class Client:
         # revive: called once when the hub cannot be reached at all (nothing was sent), then
         # the request goes again; fm starts a stopped local hub this way (hublocal.reviver)
         self.revive = revive
+        self.direct = direct
         self.timeout = timeout
         self.user_agent = user_agent
         handlers: list = [_NoRedirect()]

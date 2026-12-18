@@ -347,7 +347,7 @@ def stop_hub(p: Paths, err=None) -> bool:
         pass  # the wait below decides
     deadline = _now() + STOP_WAIT
     while _now() <= deadline:
-        if not is_running(p) and not (pid and _pid_alive(pid)):
+        if not is_running(p) and not (pid and _pid_alive(pid) and _is_hub_process(pid, p)):
             _forget_pid(p)
             return True
         _sleep(0.2)
