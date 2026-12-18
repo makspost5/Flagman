@@ -48,6 +48,23 @@ def signed_sums(entries: dict) -> tuple:
     return sums, base64.b64encode(ecdsa_testkey.sign(sums))
 
 
+def free_port_pair() -> int:
+    """A port on 127.0.0.1 that is free, with the one after it free too."""
+    for _ in range(50):
+        with socket.socket() as a:
+            a.bind(("127.0.0.1", 0))
+            port = a.getsockname()[1]
+            if port >= 65535:
+                continue
+            with socket.socket() as b:
+                try:
+                    b.bind(("127.0.0.1", port + 1))
+                except OSError:
+                    continue
+        return port
+    raise RuntimeError("no two free ports in a row on 127.0.0.1")
+
+
 class LocalTestCase(HubTestCase):
     """A temporary home; releases signed by the test key; the hub process not started."""
 
@@ -61,6 +78,9 @@ class LocalTestCase(HubTestCase):
         self.patch(hublocal, "login_by_key", self._login)
         self.patch(hublocal, "fetch", self._fetch)
         self.started, self.logins, self.fetched = [], [], []
+        # not 8780: a real local hub of the person running the tests may be on it
+        self.port = free_port_pair()  # the next one too: a busy port moves the hub to it
+        self.patch(hublocal, "DEFAULT_PORT", self.port)
         self.release()
 
     def patch(self, obj, name, value):
@@ -106,11 +126,11 @@ class InstallTests(LocalTestCase):
         p = self.paths
         self.assertEqual(p.bin.read_bytes(), b"#!hub binary")
         self.assertEqual(hublocal.read_env(p), {
-            "FLAGMAN_HUB_LOCAL": "1", "FLAGMAN_HUB_ADDR": "127.0.0.1:8780",
+            "FLAGMAN_HUB_LOCAL": "1", "FLAGMAN_HUB_ADDR": "127.0.0.1:%d" % self.port,
             "FLAGMAN_HUB_DATA_DIR": str(p.data)})
         self.assertEqual(len(self.started), 1)
-        self.assertEqual(self.logins, ["http://127.0.0.1:8780"])
-        self.assertEqual(hubhome.load_config(), {"hub": "http://127.0.0.1:8780", "local": True})
+        self.assertEqual(self.logins, ["http://127.0.0.1:%d" % self.port])
+        self.assertEqual(hubhome.load_config(), {"hub": "http://127.0.0.1:%d" % self.port, "local": True})
         self.assertIn("ok: ", out)
         self.assertIn("fm hub open", out)
 
@@ -190,14 +210,14 @@ class InstallTests(LocalTestCase):
 
     def test_port_busy(self):
         with socket.socket() as s:
-            s.bind(("127.0.0.1", 8780))
+            s.bind(("127.0.0.1", self.port))
             s.listen()
             code, out, err = self.install("--local", "--release", VERSION)
             self.assertEqual((code, err), (0, ""))
-            self.assertNotEqual(hublocal.read_env(self.paths)["FLAGMAN_HUB_ADDR"], "127.0.0.1:8780")
-            code, out, err = self.install("--local", "--release", VERSION, "--port", "8780")
+            self.assertNotEqual(hublocal.read_env(self.paths)["FLAGMAN_HUB_ADDR"], "127.0.0.1:%d" % self.port)
+            code, out, err = self.install("--local", "--release", VERSION, "--port", str(self.port))
             self.assertEqual(code, 1)
-            self.assertIn("8780", err)
+            self.assertIn(str(self.port), err)
 
     def test_port_option(self):
         code, out, err = self.install("--local", "--release", VERSION, "--port", "9871")
@@ -212,7 +232,7 @@ class InstallTests(LocalTestCase):
         self.assertEqual(self.started, [])
         code, out, err = self.install("--local", "--release", VERSION, "--switch")
         self.assertEqual((code, err), (0, ""))
-        self.assertEqual(hubhome.load_config()["hub"], "http://127.0.0.1:8780")
+        self.assertEqual(hubhome.load_config()["hub"], "http://127.0.0.1:%d" % self.port)
 
     def test_unsupported_platform(self):
         def nope():
@@ -268,7 +288,7 @@ class InstallTests(LocalTestCase):
         self.assertEqual(calls, ["backup", "stop"])
         self.assertEqual(self.paths.bin.read_bytes(), b"new binary")
         self.assertEqual(len(self.started), 2)
-        self.assertEqual(hublocal.read_env(self.paths)["FLAGMAN_HUB_ADDR"], "127.0.0.1:8780")
+        self.assertEqual(hublocal.read_env(self.paths)["FLAGMAN_HUB_ADDR"], "127.0.0.1:%d" % self.port)
 
 
 KEY = "k" * 43
@@ -364,6 +384,11 @@ class ProcessTests(ProcessTestCase):
             code, out, err = run(["hub", "start"])
         self.assertEqual(code, 1)
         self.assertIn("15", err)
+
+    def test_not_running_when_something_else_answers(self):
+        with mock.patch("urllib.request.OpenerDirector.open",
+                        side_effect=__import__("http.client").client.BadStatusLine("GET /readyz HTTP/1.1")):
+            self.assertFalse(hublocal.is_running(hublocal.paths()))
 
     def test_start_without_install(self):
         hublocal.paths().bin.unlink()

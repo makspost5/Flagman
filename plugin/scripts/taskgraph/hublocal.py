@@ -8,6 +8,7 @@ the hub and finds it stopped.
 """
 from __future__ import annotations
 
+import http.client
 import io
 import json
 import os
@@ -167,8 +168,8 @@ def is_running(p: Paths) -> bool:
     try:
         with opener.open(url + "/readyz", timeout=2) as resp:
             return resp.status == 200
-    except (urllib.error.URLError, OSError, ValueError):
-        return False
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
+        return False  # HTTPException: not a hub, e.g. a connection to itself on a free port
 
 
 _sleep = time.sleep  # tests replace these two
