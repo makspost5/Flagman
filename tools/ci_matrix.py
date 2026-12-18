@@ -19,10 +19,14 @@ WINDOWS = "windows-latest"
 MACOS = "macos-latest"
 OLDEST, NEWEST = "3.9", "3.13"
 
-# Code with a branch per operating system (process control, paths, the shell wrappers),
-# its tests, and what decides the matrix.
+# Code with a branch per operating system (process control, paths, the shell wrappers and
+# hooks, where the browser is found), its tests, and what decides the matrix.
 PLATFORM = (
     "plugin/bin/*",
+    "plugin/hooks/*",
+    "plugin/scripts/hook",
+    "plugin/scripts/hook.cmd",
+    "plugin/scripts/*.sh",
     "plugin/scripts/taskgraph/hook.py",
     "plugin/scripts/taskgraph/hubhome.py",
     "plugin/scripts/taskgraph/hublocal.py",
@@ -30,11 +34,14 @@ PLATFORM = (
     "plugin/scripts/taskgraph/hubprep.py",
     "plugin/scripts/taskgraph/hubstate.py",
     "plugin/scripts/taskgraph/sandbox.py",
+    "tests/browser.py",
     "tests/helpers.py",
     "tests/test_agents.py",
     "tests/test_hook.py",
     "tests/test_hub_client.py",
     "tests/test_hub_local.py",
+    "tests/test_hub_migrate.py",
+    "tests/test_page.py",
     ".github/workflows/tests.yml",
     "tools/ci_matrix.py",
 )
@@ -69,8 +76,9 @@ def pick(event: str, files: list[str] | None) -> list[dict]:
 
 def _changed_files() -> list[str] | None:
     # A pull request is checked out as its merge commit: the first parent is the base.
+    # --no-renames: a renamed file counts under its old path too.
     try:
-        out = subprocess.run(["git", "diff", "--name-only", "HEAD^1", "HEAD"],
+        out = subprocess.run(["git", "diff", "--name-only", "--no-renames", "HEAD^1", "HEAD"],
                              check=True, capture_output=True, text=True).stdout
     except (OSError, subprocess.CalledProcessError) as e:
         print(f"no list of changed files ({e}): running everything", file=sys.stderr)

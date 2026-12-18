@@ -40,7 +40,8 @@ and Windows with Python 3.9 and 3.13. A pull request runs Ubuntu with both, Wind
 3.9, and macOS with 3.9 only when it changes code that behaves differently there
 (`tools/ci_matrix.py` lists it); one Ubuntu job when it changes only Markdown, `docs/` or
 `LICENSE`. A pull request needs the `tests ok` check, which passes when every job that ran
-passed. Pushes to main that change only Markdown files and `docs/` do not start CI.
+passed. Pushes to main that change only Markdown files, `docs/` and `LICENSE` do not start
+CI.
 
 The team hub (`hub/`, Go 1.26 or newer) has its own tests:
 

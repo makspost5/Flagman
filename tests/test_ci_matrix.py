@@ -34,6 +34,9 @@ class PickTests(unittest.TestCase):
     def test_platform_code_in_a_pull_request_adds_macos(self):
         for path in ("plugin/bin/fm", "plugin/scripts/taskgraph/hublocal.py",
                      "plugin/scripts/taskgraph/hook.py", "tests/test_hub_local.py",
+                     "plugin/scripts/hook", "plugin/scripts/hook.cmd",
+                     "plugin/scripts/pick-python.sh", "plugin/hooks/hooks.json",
+                     "tests/browser.py", "tests/test_page.py", "tests/test_hub_migrate.py",
                      ".github/workflows/tests.yml", "tools/ci_matrix.py"):
             with self.subTest(path=path):
                 self.assertEqual(pick("pull_request", ["README.md", path]),
