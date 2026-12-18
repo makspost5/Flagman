@@ -82,8 +82,10 @@ def _session(config: dict, user_agent: str, timeout: float) -> hubclient.Session
     if creds.get("hub") and creds["hub"] != config["hub"]:
         raise NotSignedIn("signed in to %s, not to %s; run: fm hub login"
                           % (creds["hub"], config["hub"]))
+    from .hubcli import _direct, _reviver
     client = hubclient.Client(config["hub"], ca_file=config.get("ca_file"), timeout=timeout,
-                              user_agent=user_agent)
+                              user_agent=user_agent, revive=_reviver(config),
+                              direct=_direct(config["hub"]))
     return hubclient.Session(client, creds)
 
 
@@ -754,6 +756,10 @@ def status(args: list, cwd: str, root: str | None, out, err) -> int:
     except hubhome.HomeError as exc:
         who = "credentials unreadable: %s" % exc
     _say(out, "hub: %s, %s" % (config["hub"], who))
+    if config.get("local"):
+        from . import hublocal
+        for line in hublocal.status_line():
+            _say(out, line)
     back = hubstate.load_backoff()
     if back.get("error"):
         when = time.strftime("%H:%M", time.localtime(back.get("next_try") or 0))

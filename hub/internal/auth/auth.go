@@ -42,6 +42,7 @@ type Config struct {
 	AllowedEmails     []string       // verified e-mails that may sign in; with AllowedDomains empty, anyone
 	AllowedDomains    []string       // e-mail domains whose verified addresses may sign in
 	EmergencyPassword string         // empty = no emergency admin
+	Local             *LocalConfig   // nil = not the local mode (local.go)
 	SessionTTL        time.Duration
 	Log               *slog.Logger
 	HTTPClient        *http.Client     // for the identity provider; nil = a default with timeouts
@@ -112,6 +113,8 @@ type Service struct {
 	failMu   sync.Mutex
 	failures map[string][]time.Time // failed emergency passwords by client address
 	allFails []time.Time            // and all of them
+
+	local localState // the local mode (local.go); zero when it is off
 
 	proxyMu      sync.Mutex
 	proxyCache   map[string]proxyEntry
@@ -195,7 +198,7 @@ func New(ctx context.Context, db *sql.DB, cfg Config) (*Service, error) {
 		s.origin = origin(u)
 		s.secure = u.Scheme == "https"
 		s.redirectURI = strings.TrimRight(cfg.BaseURL, "/") + "/auth/callback"
-	} else if cfg.OIDC != nil || len(cfg.TrustedProxies) > 0 || cfg.EmergencyPassword != "" {
+	} else if cfg.OIDC != nil || len(cfg.TrustedProxies) > 0 || cfg.EmergencyPassword != "" || cfg.Local != nil {
 		return nil, errors.New("auth: web sign-in needs the base URL")
 	}
 	if cfg.OIDC != nil {
@@ -228,6 +231,11 @@ func New(ctx context.Context, db *sql.DB, cfg Config) (*Service, error) {
 	if res.Admins == 0 && (len(cfg.Admins) > 0 || len(cfg.AdminGroups) > 0) {
 		s.log.Warn("nobody known to the hub has the admin role by FLAGMAN_HUB_ADMINS or FLAGMAN_HUB_ADMIN_GROUPS; " +
 			"an admin gets it at their next sign-in if they match, otherwise check these settings")
+	}
+	if cfg.Local != nil {
+		if err := s.startLocal(ctx); err != nil {
+			return nil, err
+		}
 	}
 	return s, nil
 }
@@ -277,6 +285,13 @@ func (s *Service) cookieName(base string) string {
 	if s.secure {
 		return "__Host-" + base
 	}
+	if s.cfg.Local != nil {
+		// Cookies are not kept apart by port: on http://127.0.0.1 the local hub's session
+		// would meet those of other hubs and dev servers on the same machine.
+		if _, port, err := net.SplitHostPort(s.local.host); err == nil {
+			return base + "_" + port
+		}
+	}
 	return base
 }
 
@@ -320,6 +335,13 @@ func (s *Service) refuse(r *http.Request, method, issuer, subject, email string,
 // change something unless they come from the hub's own pages (Origin check).
 func (s *Service) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The local hub answers only requests addressed to itself by its own address: a page
+		// on another site that makes its name resolve to 127.0.0.1 (DNS rebinding) sends its
+		// own name as Host and gets nothing, not even the health checks.
+		if s.cfg.Local != nil && r.Host != s.local.host {
+			http.Error(w, "misdirected request: this hub answers only at "+s.cfg.BaseURL, http.StatusMisdirectedRequest)
+			return
+		}
 		// Health checks never touch the database, whatever cookies or headers they carry.
 		if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" {
 			next.ServeHTTP(w, r)
@@ -525,6 +547,12 @@ func (s *Service) proxyUser(r *http.Request) (user User, ok, refused bool, err e
 // client guessing does not lock the admin out for everyone else; maxAllFailures from all
 // addresses together lock the form for everyone, which bounds guessing from many addresses.
 func (s *Service) checkEmergency(remote, password string) (ok, locked bool) {
+	return s.checkSecret(remote, s.cfg.EmergencyPassword, password)
+}
+
+// checkSecret is checkEmergency for any secret: the emergency password or the local owner's
+// key. Both count failures in the same place, so the limits hold across them.
+func (s *Service) checkSecret(remote, secret, given string) (ok, locked bool) {
 	s.failMu.Lock()
 	defer s.failMu.Unlock()
 	now := s.now()
@@ -547,8 +575,8 @@ func (s *Service) checkEmergency(remote, password string) (ok, locked bool) {
 	if len(mine) >= maxFailures || len(s.allFails) >= maxAllFailures {
 		return false, true
 	}
-	want := sha256.Sum256([]byte(s.cfg.EmergencyPassword))
-	got := sha256.Sum256([]byte(password))
+	want := sha256.Sum256([]byte(secret))
+	got := sha256.Sum256([]byte(given))
 	if subtle.ConstantTimeCompare(want[:], got[:]) == 1 {
 		return true, false
 	}

@@ -1,3 +1,5 @@
 * text=auto eol=lf
 # fm.cmd is committed with CRLF and installed byte for byte
 *.cmd -text
+# signed bytes: checked byte for byte
+tests/fixtures/hubverify/** -text

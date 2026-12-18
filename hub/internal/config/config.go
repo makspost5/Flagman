@@ -46,6 +46,9 @@ const (
 	KeyAllowedEmails    = Prefix + "ALLOWED_EMAILS"
 	KeyAllowedDomains   = Prefix + "ALLOWED_DOMAINS"
 	KeyEmergencyPass    = Prefix + "EMERGENCY_PASSWORD"
+
+	// The local mode: one person on their own machine (see hub/README.md, "Local mode").
+	KeyLocal = Prefix + "LOCAL"
 )
 
 // MinEmergencyPassword is the shortest emergency admin password the hub accepts.
@@ -73,6 +76,8 @@ var known = map[string]string{
 	KeyAllowedEmails:    "",
 	KeyAllowedDomains:   "",
 	KeyEmergencyPass:    "",
+
+	KeyLocal: "",
 }
 
 // Config is the resolved hub configuration.
@@ -93,6 +98,10 @@ type Config struct {
 	AllowedEmails     []string       // verified e-mails that may sign in, lower case; see Allowlist
 	AllowedDomains    []string       // e-mail domains whose verified addresses may sign in, lower case
 	EmergencyPassword string         // password of the local emergency admin; empty = off
+
+	// Local: the hub serves one person on this machine. It listens on a loopback address
+	// only, signs its owner in with a key file and has no other way to sign in.
+	Local bool
 }
 
 // OIDC is the OpenID Connect client of the hub.
@@ -106,7 +115,7 @@ type OIDC struct {
 
 // WebSignIn reports whether people can sign in to the web pages in any way.
 func (c Config) WebSignIn() bool {
-	return c.OIDC.Issuer != "" || len(c.TrustedProxies) > 0 || c.EmergencyPassword != ""
+	return c.Local || c.OIDC.Issuer != "" || len(c.TrustedProxies) > 0 || c.EmergencyPassword != ""
 }
 
 // Allowlist reports whether the list of people who may sign in is on: then only they and the
@@ -174,10 +183,51 @@ func Load(getenv func(string) string, environ []string) (Config, []string, error
 			return Config{}, nil, err
 		}
 	}
+	if err := localMode(&c, values); err != nil {
+		return Config{}, nil, err
+	}
 	if err := signIn(&c, values); err != nil {
 		return Config{}, nil, err
 	}
 	return c, warnings, nil
+}
+
+// localMode reads FLAGMAN_HUB_LOCAL. The local mode must never be reachable from the
+// network: the hub listens on a literal loopback address, the base URL is that address over
+// http, and every setting that lets anyone else in (another way to sign in, proxies, TLS for
+// other machines, metrics on another address) is refused rather than ignored.
+func localMode(c *Config, v map[string]string) error {
+	switch strings.ToLower(strings.TrimSpace(v[KeyLocal])) {
+	case "", "0", "false":
+		return nil
+	case "1", "true":
+	default:
+		return fmt.Errorf("%s must be 1 or 0", KeyLocal)
+	}
+	ap, err := netip.ParseAddrPort(c.Addr)
+	if err != nil || !ap.Addr().IsLoopback() || ap.Port() == 0 {
+		return fmt.Errorf("%s needs %s to be 127.0.0.1:PORT or [::1]:PORT, not %q", KeyLocal, KeyAddr, c.Addr)
+	}
+	for _, k := range []string{KeyOIDCIssuer, KeyOIDCClientID, KeyOIDCClientSecret, KeyTrustedProxies,
+		KeyReverseProxies, KeyAdmins, KeyAdminGroups, KeyAllowedEmails, KeyAllowedDomains, KeyEmergencyPass,
+		KeyTLSCert, KeyTLSKey} {
+		if v[k] != "" {
+			return fmt.Errorf("%s cannot be used with %s: the local hub has one owner and serves only this machine", k, KeyLocal)
+		}
+	}
+	if c.Metrics != "" {
+		m, err := netip.ParseAddrPort(c.Metrics)
+		if err != nil || !m.Addr().IsLoopback() {
+			return fmt.Errorf("%s with %s must be a loopback address such as 127.0.0.1:9090", KeyMetrics, KeyLocal)
+		}
+	}
+	want := "http://" + ap.String()
+	if c.BaseURL != "" && c.BaseURL != want {
+		return fmt.Errorf("%s with %s must be %s or unset", KeyBaseURL, KeyLocal, want)
+	}
+	c.BaseURL = want
+	c.Local = true
+	return nil
 }
 
 // checkBaseURL accepts an http or https URL with a host and nothing after the path.

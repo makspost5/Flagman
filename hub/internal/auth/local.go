@@ -1,0 +1,242 @@
+package auth
+
+// The local mode: a hub for one person on their own machine (hub/README.md, "Local mode").
+//
+// The hub has one owner and no identity provider. The owner proves who they are with a key
+// that the hub keeps in a file in its data directory, readable only by the person's user of
+// the operating system; fm reads it there. With the key fm gets its tokens, a one-time link
+// that signs the browser in, and a clean stop of the hub. The settings make sure the hub
+// listens on a loopback address only (config.localMode), and Middleware refuses requests
+// addressed to any other host.
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/makspost5/Flagman/hub/internal/api"
+)
+
+// LocalConfig turns the local mode on.
+type LocalConfig struct {
+	KeyFile  string // the owner's key; made at the first start
+	Owner    string // the person's user name on this machine: the owner's login and name
+	Shutdown func() // stops the hub as SIGTERM does; nil = POST /api/v1/local/shutdown answers 501
+}
+
+const (
+	issuerOwner  = "flagman-local"
+	subjectOwner = "owner"
+
+	// LocalLinkTTL is how long a sign-in link of fm hub open works.
+	LocalLinkTTL = 2 * time.Minute
+
+	keyBytes     = 32
+	keyChars     = 43 // keyBytes in base64url without padding
+	maxLinks     = 20
+	localBodyMax = 1024
+)
+
+// localState is what the local mode keeps while the hub runs.
+type localState struct {
+	host    string // host:port of the base URL, the only Host the hub answers
+	key     string
+	ownerID string
+
+	mu    sync.Mutex
+	links map[string]time.Time // one-time sign-in codes and when they expire
+}
+
+// startLocal reads or makes the owner's key and adds the owner. It runs after startCheck,
+// which sets roles from FLAGMAN_HUB_ADMINS: the owner is always an admin. A key made now
+// (the first start, or the person removed the file to replace the key) ends every sign-in
+// the owner had with the old one.
+func (s *Service) startLocal(ctx context.Context) error {
+	u, _ := url.Parse(s.cfg.BaseURL) // checked in New
+	s.local.host = u.Host
+	s.local.links = map[string]time.Time{}
+	key, made, err := ownerKey(s.cfg.Local.KeyFile)
+	if err != nil {
+		return err
+	}
+	s.local.key = key
+	name := strings.TrimSpace(s.cfg.Local.Owner)
+	if name == "" {
+		name = "owner"
+	}
+	owner, err := s.users.upsert(ctx, identity{
+		Issuer: issuerOwner, Subject: subjectOwner, Login: makeLogin(name, ""), Name: name, Role: Admin,
+	})
+	if err != nil {
+		return err
+	}
+	s.local.ownerID = owner.ID
+	if made {
+		e, err := endSignIns(ctx, s.users.db, owner.ID)
+		if err != nil {
+			return err
+		}
+		if e.any() {
+			s.audit("access_removed", "user", owner.ID, "login", owner.Login, "reason", "new_key",
+				"sessions", e.Sessions, "tokens", e.Tokens)
+		}
+	}
+	return nil
+}
+
+// ownerKey reads the key file, or makes it (mode 0600) when there is none. made: it is new.
+func ownerKey(path string) (key string, made bool, err error) {
+	b, err := os.ReadFile(path)
+	if err == nil {
+		key = strings.TrimSpace(string(b))
+		if len(key) < keyChars {
+			return "", false, fmt.Errorf("%s is too short to be a key; remove it and start the hub again to make a new one", path)
+		}
+		return key, false, nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return "", false, fmt.Errorf("read the owner key: %w", err)
+	}
+	raw := make([]byte, keyBytes)
+	if _, err := rand.Read(raw); err != nil {
+		return "", false, err
+	}
+	key = base64.RawURLEncoding.EncodeToString(raw)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", false, fmt.Errorf("make the owner key: %w", err)
+	}
+	if _, err := f.WriteString(key + "\n"); err != nil {
+		f.Close()
+		os.Remove(path)
+		return "", false, fmt.Errorf("write the owner key: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(path)
+		return "", false, fmt.Errorf("write the owner key: %w", err)
+	}
+	return key, true, nil
+}
+
+// localKeyOK answers the request itself unless it is in the local mode and carries the owner's
+// key in "Authorization: Local KEY".
+func (s *Service) localKeyOK(w http.ResponseWriter, r *http.Request) bool {
+	if s.cfg.Local == nil {
+		http.NotFound(w, r)
+		return false
+	}
+	remote := s.clientAddr(r)
+	given, found := strings.CutPrefix(r.Header.Get("Authorization"), "Local ")
+	if !found { // no guess to count
+		api.Error(w, http.StatusUnauthorized, "unauthorized", "this needs the local owner's key")
+		return false
+	}
+	ok, locked := s.checkSecret(rateKey(remote), s.local.key, strings.TrimSpace(given))
+	switch {
+	case locked:
+		s.audit("sign_in_failed", "method", "local", "reason", "locked", "remote", remote)
+		api.Error(w, http.StatusTooManyRequests, "too_many_requests", "too many wrong keys; wait 15 minutes")
+		return false
+	case !ok:
+		s.audit("sign_in_failed", "method", "local", "reason", "key", "remote", remote)
+		api.Error(w, http.StatusUnauthorized, "unauthorized", "this needs the local owner's key")
+		return false
+	}
+	// These requests have no body; read what came anyway, so that closing the connection
+	// with unread bytes does not reset it before the client reads the answer (Windows).
+	_, _ = io.Copy(io.Discard, http.MaxBytesReader(w, r.Body, localBodyMax))
+	return true
+}
+
+// LocalToken serves POST /api/v1/local/token: signs fm in as the owner.
+func (s *Service) LocalToken(w http.ResponseWriter, r *http.Request) {
+	if !s.localKeyOK(w, r) {
+		return
+	}
+	g, err := s.tokens.issue(r.Context(), s.local.ownerID, cleanClient(r.UserAgent()), s.clientAddr(r))
+	if err != nil {
+		s.log.Error("local sign-in: issue tokens", "err", err)
+		api.Error(w, http.StatusServiceUnavailable, "unavailable", "the hub could not save the sign-in")
+		return
+	}
+	s.audit("sign_in", "method", "local", "via", "token", "user", g.User.ID, "login", g.User.Login,
+		"remote", s.clientAddr(r))
+	s.writeGrant(w, g)
+}
+
+// LocalLink serves POST /api/v1/local/signin-link: a link that signs a browser in as the owner
+// once, within LocalLinkTTL.
+func (s *Service) LocalLink(w http.ResponseWriter, r *http.Request) {
+	if !s.localKeyOK(w, r) {
+		return
+	}
+	now := s.now()
+	s.local.mu.Lock()
+	for c, exp := range s.local.links {
+		if !now.Before(exp) {
+			delete(s.local.links, c)
+		}
+	}
+	if len(s.local.links) >= maxLinks {
+		s.local.mu.Unlock()
+		api.Error(w, http.StatusTooManyRequests, "too_many_requests", "too many sign-in links waiting; use one or wait")
+		return
+	}
+	code := randomToken()
+	s.local.links[code] = now.Add(LocalLinkTTL)
+	s.local.mu.Unlock()
+	w.Header().Set("Cache-Control", "no-store")
+	api.JSON(w, http.StatusOK, map[string]any{
+		"url":        s.cfg.BaseURL + "/auth/local?" + url.Values{"code": {code}}.Encode(),
+		"expires_in": int(LocalLinkTTL / time.Second),
+	})
+}
+
+// LocalSignIn serves GET /auth/local?code=: the link of LocalLink. The code works once.
+func (s *Service) LocalSignIn(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Local == nil {
+		http.NotFound(w, r)
+		return
+	}
+	code := r.URL.Query().Get("code")
+	s.local.mu.Lock()
+	exp, found := s.local.links[code]
+	delete(s.local.links, code)
+	s.local.mu.Unlock()
+	if !found || !s.now().Before(exp) {
+		s.render(w, r, http.StatusForbidden, "This sign-in link is used or expired. Run fm hub open again.")
+		return
+	}
+	owner, ok, err := userByID(r.Context(), s.users.db, s.local.ownerID)
+	if err != nil || !ok {
+		s.log.Error("local sign-in: read the owner", "err", err)
+		s.render(w, r, http.StatusInternalServerError, "The hub could not read its owner. Try again.")
+		return
+	}
+	s.startSession(w, r, owner, "local", "/")
+}
+
+// LocalShutdown serves POST /api/v1/local/shutdown: stops the hub cleanly. fm uses it because
+// on Windows it cannot send a running hub a signal that lets it finish.
+func (s *Service) LocalShutdown(w http.ResponseWriter, r *http.Request) {
+	if !s.localKeyOK(w, r) {
+		return
+	}
+	if s.cfg.Local.Shutdown == nil {
+		api.Error(w, http.StatusNotImplemented, "not_implemented", "this hub cannot stop itself")
+		return
+	}
+	s.audit("local_shutdown", "remote", s.clientAddr(r))
+	api.JSON(w, http.StatusAccepted, map[string]bool{"stopping": true})
+	go s.cfg.Local.Shutdown()
+}

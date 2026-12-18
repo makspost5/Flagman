@@ -261,6 +261,8 @@ func newHubOn(t *testing.T, st *store.Store, idp *fakeIdP, mod func(*Config)) *h
 		"POST /api/v1/device/code": svc.DeviceCode, "POST /api/v1/token": svc.Token, "POST /api/v1/token/revoke": svc.Revoke,
 		"GET /device": svc.DevicePage, "POST /device": svc.DeviceForm, "GET /tokens": svc.TokensPage,
 		"POST /tokens/revoke": svc.TokensRevoke, "POST /tokens/revoke-user": svc.TokensRevokeUser,
+		"POST /api/v1/local/token": svc.LocalToken, "POST /api/v1/local/signin-link": svc.LocalLink,
+		"POST /api/v1/local/shutdown": svc.LocalShutdown, "GET /auth/local": svc.LocalSignIn,
 	} {
 		mux.HandleFunc(pattern, h)
 	}

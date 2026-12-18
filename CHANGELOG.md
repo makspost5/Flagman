@@ -9,6 +9,14 @@ All notable changes to Flagman are listed here. The format follows
 
 ### Added
 
+- A local hub without Docker (#119): `fm hub install --local` downloads the hub of the plugin's
+  version, checks the release's signature with the key shipped in the plugin, and runs it on
+  127.0.0.1 in the hub's new local mode (`FLAGMAN_HUB_LOCAL=1`: one owner who signs in with a key
+  file, no identity provider, refused with any network or other sign-in setting, `421` to any
+  other `Host`). `fm hub start | stop | open | uninstall` manage it, `fm hub install --team URL`
+  sets `fm` up for a team's hub, and `fm` starts a stopped local hub when it needs it. The
+  `/flagman:setup` skill walks through the choice. The hub adds `/api/v1/local/token`,
+  `/api/v1/local/signin-link`, `/api/v1/local/shutdown` and `/auth/local`.
 - `fm hub migrate [DIR...] [--dry-run]` and the `/flagman:migrate` skill (#117): publish every
   local graph found under the folders (by default the tasks folder from the settings and the
   current folder, unless that is the home folder or a drive root; nested graphs too; `.git`,

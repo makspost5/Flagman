@@ -477,3 +477,96 @@ class HubEndToEndTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HUB_BINARY or REQUIRED, "FLAGMAN_E2E_HUB is not set")
+class LocalHubE2E(unittest.TestCase):
+    """fm hub install --local with a real hub binary, packed and signed as a release (by the
+    test key, swapped in this process only), then publish, the web sign-in link, stop, and fm
+    starting the stopped hub for a sync. No identity provider."""
+
+    def setUp(self) -> None:
+        if not HUB_BINARY:
+            self.fail("FLAGMAN_E2E_REQUIRE=1 but FLAGMAN_E2E_HUB is not set")
+        from unittest import mock
+
+        from tests import helpers
+        from tests.test_hub_client import HubTestCase
+        from tests.test_hub_local import make_archive, signed_sums
+        from taskgraph import hublocal, hubstate, hubverify
+        self.hublocal = hublocal
+        base = HubTestCase("run")
+        base.setUp()  # a temporary home
+        self.addCleanup(base.doCleanups)
+        self.tmp = base.tmp
+        for target, name, value in (
+                (hubverify, "KEY_FILE", helpers.ROOT / "tests" / "fixtures" / "hubverify" / "test.pub"),
+                (hubstate, "spawn", lambda: None)):
+            p = mock.patch.object(target, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        tag = hublocal.platform_tag()
+        name, data = make_archive(tag, payload=Path(HUB_BINARY).read_bytes())
+        sums, sig = signed_sums({name: data})
+        self.release = self.tmp / "release"
+        self.release.mkdir()
+        (self.release / name).write_bytes(data)
+        (self.release / "SHA256SUMS").write_bytes(sums)
+        (self.release / "SHA256SUMS.sig").write_bytes(sig)
+        self.archive = self.release / name
+        self.addCleanup(self._stop)
+
+    def _stop(self) -> None:
+        p = self.hublocal.paths()
+        if p.env.exists() and self.hublocal.is_running(p):
+            try:
+                self.hublocal.stop_hub(p)
+            except Exception as exc:  # the temporary folder cannot go while the hub runs
+                print("could not stop the local hub: %s" % exc)
+        if p.log.exists() and self._outcome_failed():
+            print("--- local hub log ---\n" + p.log.read_text(encoding="utf-8", errors="replace"))
+
+    def _outcome_failed(self) -> bool:
+        result = getattr(self, "_outcome", None)
+        return bool(result and not getattr(result, "success", True))
+
+    def fm(self, *args) -> str:
+        from tests.test_hub_client import run
+        code, out, err = run(list(args))
+        self.assertEqual(code, 0, "fm %s\n%s%s" % (" ".join(args), out, err))
+        return out
+
+    def test_install_publish_open_stop_revive(self) -> None:
+        import socket
+        from tests import helpers
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        out = self.fm("hub", "install", "--local", "--from", str(self.archive), "--port", str(port))
+        url = "http://127.0.0.1:%d" % port
+        self.assertIn(url, out)
+
+        folder = helpers.make_task(self.tmp / "work", helpers.make_graph())
+        self.fm("hub", "publish", str(folder))
+        self.assertIn("local hub: running at " + url, self.fm("hub", "status"))
+
+        link = self.fm("hub", "open", "--print").splitlines()[0]
+        self.assertTrue(link.startswith(url + "/auth/local?code="), link)
+
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *a, **kw):
+                return None
+        opener = urllib.request.build_opener(NoRedirect, urllib.request.ProxyHandler({}))
+        try:
+            resp = opener.open(link, timeout=10)
+            status = resp.status
+        except urllib.error.HTTPError as exc:
+            status = exc.code
+        self.assertEqual(status, 303)
+
+        self.fm("hub", "stop")
+        self.assertFalse(self.hublocal.is_running(self.hublocal.paths()))
+        self.fm(str(folder), "set", "3", "status=doing")
+        self.fm("hub", "sync")
+        self.assertTrue(self.hublocal.is_running(self.hublocal.paths()))
+        self.fm("hub", "stop")

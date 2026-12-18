@@ -59,6 +59,11 @@ network. What this means for Flagman:
   cannot read `~/.flagman` there. Codex asks you to approve running them outside the sandbox, or
   run them in your own terminal.
 
+- **`fm hub install` and `fm hub start`** start the local hub, a program that must outlive the
+  command, and Codex ends what its commands start, even outside the sandbox: run them in your own
+  terminal. `fm hub open` and the rest work in Codex once the hub runs (approve them outside the
+  sandbox); inside a command `fm` does not start a stopped local hub, the hooks do.
+
 You need not open the network or `~/.flagman` to the sandbox: that folder holds your hub token.
 
 ## OpenCode, Gemini CLI and others

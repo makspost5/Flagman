@@ -19,10 +19,11 @@ type pageData struct {
 	OIDC      bool
 	Proxy     bool
 	Emergency bool
+	Local     bool
 	Next      string
 }
 
-func (d pageData) None() bool { return !d.OIDC && !d.Proxy && !d.Emergency }
+func (d pageData) None() bool { return !d.OIDC && !d.Proxy && !d.Emergency && !d.Local }
 
 // Refused: the page turns away someone the allowlist keeps out. They did come through the
 // proxy, so the page does not send them there again.
@@ -73,6 +74,9 @@ var page = template.Must(template.New("signin").Parse(`<!DOCTYPE html>
   {{- if and .Proxy (not .Refused)}}
   <p class="hint" data-ru="Для входа откройте хаб по обычному адресу вашей компании.">This hub signs people in through the company's sign-in proxy. Open it by the hub's usual address.</p>
   {{- end}}
+  {{- if .Local}}
+  <p data-ru="Это локальный хаб. Чтобы войти, выполните в терминале fm hub open.">This is a local hub. To sign in, run <code>fm hub open</code> in a terminal.</p>
+  {{- end}}
   {{- if .Emergency}}
   <form method="post" action="/auth/emergency" class="emergency">
     <input type="hidden" name="next" value="{{.Next}}">
@@ -97,6 +101,7 @@ func (s *Service) render(w http.ResponseWriter, r *http.Request, status int, err
 		OIDC:      s.oidc != nil,
 		Proxy:     len(s.cfg.TrustedProxies) > 0,
 		Emergency: s.cfg.EmergencyPassword != "",
+		Local:     s.cfg.Local != nil,
 		Next:      safeNext(r.URL.Query().Get("next")),
 	}
 	if id := FromContext(r.Context()); id.Kind == Web {
