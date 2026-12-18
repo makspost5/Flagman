@@ -483,7 +483,8 @@ the web, and a task they go on with is published again from their own task folde
 graph.
 
 `400 invalid` with field `login`: no login, a login nobody signed in with, or the emergency
-admin, who cannot sign `fm` in.
+admin, who cannot sign `fm` in. The hub does not check whether the person can still sign in
+(the allowlist or the IdP may keep them out now): hand the graph to someone who can.
 
 ### `GET /api/v1/graphs/{id}/export`
 

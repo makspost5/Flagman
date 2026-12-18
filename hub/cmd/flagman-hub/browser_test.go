@@ -1231,14 +1231,17 @@ func TestHandOverInBrowser(t *testing.T) {
 // hub does not know and then maria. Marks on <body> say what happened.
 var handOverJS = `(function () {
   "use strict";
-  var tries = 0;
+  var loading = 0, waiting = 0;
   function step() {
     var box = document.getElementById("handover");
     var ready = document.body.dataset.rev || document.querySelector(".node");
-    if (!ready && tries++ < 100) { setTimeout(step, 50); return; }
+    if (!ready) {
+      if (loading++ < 200) setTimeout(step, 50); else document.body.dataset.handover = "not-loaded";
+      return;
+    }
     if (box.hidden) {
       // a member: the box stays hidden once /me has answered
-      if (tries++ < 40) { setTimeout(step, 50); return; }
+      if (waiting++ < 40) { setTimeout(step, 50); return; }
       document.body.dataset.handover = "hidden";
       return;
     }

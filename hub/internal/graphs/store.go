@@ -65,8 +65,10 @@ func setRev(ctx context.Context, q store.Queryer, id string, rev int64, at strin
 	return err
 }
 
-func setOwnerSynced(ctx context.Context, q store.Queryer, id, at string) error {
-	_, err := q.ExecContext(ctx, "UPDATE graphs SET owner_synced_at = ? WHERE id = ? AND archived=0", at, id)
+// setOwnerSynced records a call of the owner's fm. ownerID is checked again here, so a call
+// that started before a hand-over does not mark the graph synced for the new owner.
+func setOwnerSynced(ctx context.Context, q store.Queryer, id, ownerID, at string) error {
+	_, err := q.ExecContext(ctx, "UPDATE graphs SET owner_synced_at = ? WHERE id = ? AND owner_id = ? AND archived=0", at, id, ownerID)
 	return err
 }
 

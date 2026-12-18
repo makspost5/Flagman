@@ -474,6 +474,8 @@ class Release:
             files.append(f"/bin-in/{os_}_{arch}/{exe}")
         script = (f"go install {GOVULNCHECK} && for f in {' '.join(files)}; do "
                   f'echo "== $f"; govulncheck -mode=binary "$f" || exit 1; done')
+        if not st.get("go_image"):
+            raise ReleaseError("the build step of this release predates the Go check: run build again")
         run("docker", "run", "--rm", "-v", f"{bin_dir}:/bin-in:ro", st["go_image"], "sh", "-c", script)
 
     # -- sign

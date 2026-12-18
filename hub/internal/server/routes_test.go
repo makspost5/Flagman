@@ -67,7 +67,8 @@ func TestRouteTableIsComplete(t *testing.T) {
 
 // TestProtocolEndpointsAreServed checks routes.go against the protocol, not against itself:
 // every endpoint of the table in docs/hub/protocol.md ("Endpoints") has its route, so an
-// operation the protocol promises and the hub lacks fails here.
+// operation the protocol promises and the hub lacks fails here. The table holds the /api/v1
+// endpoints only; the web pages of sign-in are checked by routeTable.
 func TestProtocolEndpointsAreServed(t *testing.T) {
 	doc, err := os.ReadFile("../../../docs/hub/protocol.md")
 	if err != nil {

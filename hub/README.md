@@ -27,7 +27,7 @@ the database file stays the same size.
 
 ## Run
 
-Binary (Go 1.26 or newer; it fetches the Go release `go.mod` names, 1.27.5, which the releases are built with):
+Binary (Go 1.26 or newer; it fetches the Go release `go.mod` names, 1.27.5, which the releases are built with. Without network access, `GOTOOLCHAIN=local` builds with the Go you have):
 
 ```
 cd hub

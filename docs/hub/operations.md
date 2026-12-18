@@ -201,7 +201,8 @@ refused needs `fm hub publish` again after the update.
   to 90 days. So an admin also opens `/tokens` and presses **Revoke all** next to that
   person: it ends their web sessions, `fm`'s sign-ins and device codes `fm` has not
   collected, at once. A graph page they already have open stops its live updates within a
-  minute.
+  minute. A sign-in through the trusted proxy has no session on the hub: end it at the proxy
+  or the IdP, and its live updates stop within 10 minutes.
 
   What ends what, by sign-in method:
 

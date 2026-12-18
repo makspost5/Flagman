@@ -109,7 +109,7 @@ var tokenPages = template.Must(template.New("pages").Funcs(template.FuncMap{
 {{- end}}
 {{- if .Admin}}
   <h2 data-ru="Все пользователи">Everyone</h2>
-  <p class="hint" data-ru="«Отозвать все» завершает все входы человека: подключения fm, веб-сессии и ещё не забранные коды устройств. Уже открытая страница графа закрывает поток обновлений в течение минуты. Чтобы человек не вошёл снова, уберите его в IdP или из списка допуска.">Revoke all ends every sign-in of the person: fm's, web sessions and device codes fm has not collected yet. A graph page already open stops its live updates within a minute. To keep them from signing in again, remove them in the IdP or from the allowlist.</p>
+  <p class="hint" data-ru="«Отозвать все» завершает все входы человека: подключения fm, веб-сессии и ещё не забранные коды устройств. Уже открытая страница графа закрывает поток обновлений в течение минуты (при входе через прокси — до 10 минут, такой вход завершается на прокси). Чтобы человек не вошёл снова, уберите его в IdP или из списка допуска.">Revoke all ends every sign-in of the person: fm's, web sessions and device codes fm has not collected yet. A graph page already open stops its live updates within a minute (within 10 minutes for a sign-in through the trusted proxy, which ends at the proxy). To keep them from signing in again, remove them in the IdP or from the allowlist.</p>
   {{- if .Holders}}
   <div class="tableWrap"><table class="tokens">
     <thead><tr><th data-ru="Пользователь">Person</th><th data-ru="Подключения fm">Sign-ins of fm</th><th data-ru="Веб-сессии">Web sessions</th><th></th></tr></thead>
