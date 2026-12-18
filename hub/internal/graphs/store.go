@@ -66,10 +66,15 @@ func setRev(ctx context.Context, q store.Queryer, id string, rev int64, at strin
 }
 
 // setOwnerSynced records a call of the owner's fm. ownerID is checked again here, so a call
-// that started before a hand-over does not mark the graph synced for the new owner.
-func setOwnerSynced(ctx context.Context, q store.Queryer, id, ownerID, at string) error {
-	_, err := q.ExecContext(ctx, "UPDATE graphs SET owner_synced_at = ? WHERE id = ? AND owner_id = ? AND archived=0", at, id, ownerID)
-	return err
+// that started before a hand-over does not mark the graph synced for the new owner. stored
+// is false when nothing changed (the graph was handed over or archived meanwhile).
+func setOwnerSynced(ctx context.Context, q store.Queryer, id, ownerID, at string) (stored bool, err error) {
+	res, err := q.ExecContext(ctx, "UPDATE graphs SET owner_synced_at = ? WHERE id = ? AND owner_id = ? AND archived=0", at, id, ownerID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 // setOwner hands graph id to person ownerID. Their fm has not synced it yet.

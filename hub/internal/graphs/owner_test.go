@@ -131,6 +131,28 @@ func TestHandOver(t *testing.T) {
 	}
 }
 
+// A call of the previous owner's fm that started before the hand-over does not mark the
+// graph synced for the new owner.
+func TestOwnerSyncedAfterHandOver(t *testing.T) {
+	h := newHub(t)
+	ivan := h.person("ivan")
+	h.person("maria")
+	h.person("alice")
+	g := h.publish(ivan, minimal)
+	if r := h.call("POST", "/api/v1/graphs/"+g.ID+"/owner", `{"login":"maria"}`, web("alice")); r.Code != http.StatusOK {
+		t.Fatalf("hand over: %d %s", r.Code, r.Body)
+	}
+	stored, err := setOwnerSynced(context.Background(), h.st.DB, g.ID, g.Owner.ID, "2026-12-18T10:00:00.000Z")
+	if err != nil || stored {
+		t.Fatalf("the previous owner's sync was stored: %v %v", stored, err)
+	}
+	var m metadata
+	mustJSON(t, h.call("GET", "/api/v1/graphs/"+g.ID, "", web("maria")), &m)
+	if m.OwnerSyncedAt != nil {
+		t.Fatalf("owner_synced_at %s after the hand-over", *m.OwnerSyncedAt)
+	}
+}
+
 // A delete checks the owner again under the write lock: the previous owner, holding the graph
 // as it was before the hand-over, cannot delete it.
 func TestDeleteAfterHandOver(t *testing.T) {

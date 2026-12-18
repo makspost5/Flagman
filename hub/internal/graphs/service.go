@@ -30,9 +30,9 @@ func (s *Service) find(ctx context.Context, who auth.Identity, id string) (graph
 	}
 	if now := s.now(); !g.meta.Archived && who.Kind == auth.Bearer && who.User.ID == g.meta.Owner.ID && syncedDue(g.meta.OwnerSyncedAt, now) {
 		at := store.Stamp(now)
-		if err := setOwnerSynced(ctx, s.db, g.meta.ID, who.User.ID, at); err != nil {
+		if stored, err := setOwnerSynced(ctx, s.db, g.meta.ID, who.User.ID, at); err != nil {
 			s.log.Error("owner synced", "err", err) // the request itself still works
-		} else {
+		} else if stored {
 			g.meta.OwnerSyncedAt = &at
 			s.streams.notify(g.meta.ID)
 		}
