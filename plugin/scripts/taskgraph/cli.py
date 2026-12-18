@@ -23,7 +23,7 @@ usage: fm [--root DIR] TASK COMMAND [ARGS]   (arguments are key=value)
        fm hub install --local [--port N] [--from ARCHIVE] [--release X.Y.Z] [--switch] [--new-key]
        fm hub install --team URL   a hub for yourself on this machine, or your team's hub
        fm hub start | hub stop | hub open [--print] | hub uninstall [--purge] [--yes]   the local hub
-       fm hub backup [PATH] | hub restore FILE [--yes]   copies of the local hub's database
+       fm hub backup [PATH] | hub restore FILE [--from URL] [--yes]   copies of the local hub's database
        fm config [KEY=VALUE]...   settings outside Claude Code; KEY= goes back to the default
        fm skill DIR               install the skill for another agent, e.g. ~/.agents/skills
   init TITLE [lang=en|ru] [due=YYYY-MM-DD] [link=LABEL|HREF]...
