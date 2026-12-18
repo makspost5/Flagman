@@ -4,10 +4,13 @@ package auth
 // revoke sign-ins.
 
 import (
+	"database/sql"
 	"html/template"
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/makspost5/Flagman/hub/internal/store"
 )
 
 var tokenPages = template.Must(template.New("pages").Funcs(template.FuncMap{
@@ -106,14 +109,16 @@ var tokenPages = template.Must(template.New("pages").Funcs(template.FuncMap{
 {{- end}}
 {{- if .Admin}}
   <h2 data-ru="Все пользователи">Everyone</h2>
+  <p class="hint" data-ru="«Отозвать все» завершает все входы человека: подключения fm, веб-сессии и ещё не забранные коды устройств. Уже открытая страница графа закрывает поток обновлений в течение минуты (при входе через прокси — до 10 минут, такой вход завершается на прокси). Чтобы человек не вошёл снова, уберите его в IdP или из списка допуска.">Revoke all ends every sign-in of the person: fm's, web sessions and device codes fm has not collected yet. A graph page already open stops its live updates within a minute (within 10 minutes for a sign-in through the trusted proxy, which ends at the proxy). To keep them from signing in again, remove them in the IdP or from the allowlist.</p>
   {{- if .Holders}}
   <div class="tableWrap"><table class="tokens">
-    <thead><tr><th data-ru="Пользователь">Person</th><th data-ru="Подключения">Sign-ins</th><th></th></tr></thead>
+    <thead><tr><th data-ru="Пользователь">Person</th><th data-ru="Подключения fm">Sign-ins of fm</th><th data-ru="Веб-сессии">Web sessions</th><th></th></tr></thead>
     <tbody>
     {{- range .Holders}}
     <tr>
       <td>@{{.User.Login}}{{if .User.Name}} ({{.User.Name}}){{end}}</td>
       <td>{{.Tokens}}</td>
+      <td>{{.Sessions}}</td>
       <td><form method="post" action="/tokens/revoke-user"><input type="hidden" name="user" value="{{.User.ID}}"><button type="submit" data-ru="Отозвать все">Revoke all</button></form></td>
     </tr>
     {{- end}}
@@ -368,15 +373,21 @@ func (s *Service) TokensRevokeUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := r.PostForm.Get("user")
-	n, err := s.tokens.revokeAll(r.Context(), target)
+	var e ended
+	err := store.InTx(r.Context(), s.users.db, func(tx *sql.Tx) error {
+		var err error
+		e, err = endSignIns(r.Context(), tx, target)
+		return err
+	})
 	if err != nil {
 		s.log.Error("revoke user", "err", err)
 		http.Error(w, "the hub could not revoke the sign-ins", http.StatusInternalServerError)
 		return
 	}
 	done := "none"
-	if n > 0 {
-		s.audit("token_revoked", "user", target, "by", admin.ID, "by_login", admin.Login, "count", n)
+	if e.any() {
+		s.audit("token_revoked", "user", target, "by", admin.ID, "by_login", admin.Login,
+			"count", e.Tokens, "sessions", e.Sessions)
 		done = "user"
 	}
 	w.Header().Set("Cache-Control", "no-store")

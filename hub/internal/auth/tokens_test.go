@@ -481,10 +481,17 @@ func TestTokensPage(t *testing.T) {
 		t.Fatalf("member revoke-user: %d", rec.Code)
 	}
 
-	// the admin sees everyone and revokes all of ivan's
+	// the admin sees everyone, also a person with a web session and no fm, and revokes all of ivan's
+	webOnly := h.mustSignIn(map[string]any{"sub": "sub-3", "preferred_username": "maria"})
 	rec = h.do("GET", "/tokens", "", withCookies(alice))
-	if !strings.Contains(rec.Body.String(), "Everyone") || !strings.Contains(rec.Body.String(), "@ivan") {
+	if !strings.Contains(rec.Body.String(), "Everyone") || !strings.Contains(rec.Body.String(), "@ivan") ||
+		!strings.Contains(rec.Body.String(), "@maria") {
 		t.Fatalf("admin list: %s", rec.Body)
+	}
+	ma := h.whoami(withCookies(webOnly))
+	if rec := h.do("POST", "/tokens/revoke-user", "user="+ma.ID, withCookies(alice), origin); rec.Code != http.StatusSeeOther ||
+		rec.Header().Get("Location") != "/tokens?done=user" || h.whoami(withCookies(webOnly)).Kind != Anonymous {
+		t.Fatalf("admin revoke-user of a web session: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 	iv := h.whoami(withCookies(ivan))
 	if rec := h.do("POST", "/tokens/revoke-user", "user="+iv.ID, withCookies(alice), origin); rec.Code != http.StatusSeeOther {
@@ -494,6 +501,12 @@ func TestTokensPage(t *testing.T) {
 		if h.whoami(bearer(g.AccessToken)).Kind != Anonymous {
 			t.Fatal("ivan's token survived the admin's revoke")
 		}
+	}
+	if h.whoami(withCookies(ivan)).Kind != Anonymous {
+		t.Fatal("ivan's web session survived the admin's revoke")
+	}
+	if h.whoami(withCookies(alice)).Kind == Anonymous {
+		t.Fatal("alice's own web session went too")
 	}
 	if h.whoami(bearer(ga.AccessToken)).Kind != Bearer {
 		t.Fatal("alice's own token went too")
@@ -612,6 +625,12 @@ func TestDeviceRateLimits(t *testing.T) {
 	}
 	if rec := h.do("POST", "/device", form, withCookies(session), withHeader("Origin", base)); rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("too many guesses: %d", rec.Code)
+	}
+	// the limit is per person: someone else from the same address (one proxy for a whole
+	// office) still enters their code
+	other := h.mustSignIn(map[string]any{"sub": "sub-2", "preferred_username": "olga"})
+	if rec := h.do("POST", "/device", form, withCookies(other), withHeader("Origin", base)); rec.Code != http.StatusNotFound {
+		t.Fatalf("another person from the same address: %d", rec.Code)
 	}
 }
 

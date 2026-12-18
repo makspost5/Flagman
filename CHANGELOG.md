@@ -214,6 +214,12 @@ All notable changes to Flagman are listed here. The format follows
   sign-in with the device flow, publish, a snapshot conflict resolved with `--overwrite`, a note
   confirmed from a draft, a web answer that the prompt hook pulls and that moves the item out of
   `wait-me`, and sign-out. CI (`.github/workflows/e2e.yml`) runs it on Linux and on Windows.
+- Hand a graph to another person (#121): `POST /api/v1/graphs/{id}/owner`, which the protocol
+  already described, now exists. Only an admin on the web may; the graph's info panel has a
+  **Hand over** form for admins. The change is audited (`graph_owner_changed`) and reaches
+  open pages at once; the previous owner's `fm` stops syncing the graph and says who owns it.
+  A delete checks the owner again inside its transaction. A test now checks that every
+  endpoint in the protocol's table has a route.
 
 ### Changed
 
@@ -231,9 +237,20 @@ All notable changes to Flagman are listed here. The format follows
   - Transactions go through one helper.
 - CI actions and the hub's base images are pinned by digest, with Dependabot proposing
   updates (#71); the hub CI runs `govulncheck` on every change and weekly.
+- The hub's Go toolchain is named to the patch (#121): `hub/Dockerfile` builds with
+  `golang:1.27.5-trixie` by digest and `hub/go.mod` has `toolchain go1.27.5`, so CI tests run
+  on the same compiler. A release stops if a binary was built with another Go version, and runs
+  `govulncheck` on the binary of each platform.
 
 ### Fixed
 
+- A live stream of the hub stayed open when the hub could not check its credentials again
+  (#121): a failed or slow check (over 10 seconds) now ends the stream as a revoked sign-in
+  does, and the hub sends no event on a check older than a minute, nor on a trusted-proxy
+  stream older than 10 minutes. The client reconnects through the full sign-in.
+- An admin's **Revoke all** on `/tokens` ended only a person's sign-ins of `fm` (#121): it now
+  ends their web sessions and the device codes `fm` has not collected too, and the list shows
+  people with only a web session. `docs/hub/operations.md` says what ends each kind of sign-in.
 - `fm.cmd` looked for Python in the current folder before PATH, so a repository could bring its own
   `py.exe` (#114). A task folder `fm` may not write in is named as such within a second, not
   reported as locked after five.

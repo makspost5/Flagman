@@ -387,6 +387,21 @@ class RobustnessTests(NotesTestCase):
         self.assertEqual(self.posts(), [])
         self.assertEqual(len(self.drafts()), 1)
 
+    def test_changing_the_policy_is_local_and_sends_nothing(self):
+        # #121: the setting stays in fm's own config; the hub audits the notes that arrive,
+        # not the setting, and a sync after the change sends nothing about it
+        self.fm("note", "2", "decision", "x")
+        before = len(self.fake.requests)
+        for value in ("agent", "agent", "manual", "agent-confirm"):
+            code, _, err = run(["hub", "config", "notes=" + value])
+            self.assertEqual(code, 0, err)
+        self.assertEqual(len(self.fake.requests), before, "hub config made a request")
+        hubstate.mark(self.folder)
+        self.sync()
+        self.assertEqual(self.posts(), [])
+        self.assertEqual(len(self.drafts()), 1)
+        self.assertEqual(hubhome.load_config()["notes"], "agent-confirm")
+
     def test_a_halfway_confirm_of_a_refused_draft_sends_once(self):
         self.policy("agent")
         self.fake.answer("POST /api/v1/graphs/%s/entries" % self.gid, error(400, "invalid"))

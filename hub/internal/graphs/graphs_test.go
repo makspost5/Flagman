@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -45,6 +46,7 @@ type hub struct {
 	svc    *Service
 	mu     sync.Mutex           // guards tokens and clock: streams use them from their own goroutines
 	tokens map[string]auth.User // bearer token -> person
+	broken map[string]string    // bearer token -> how checking it goes wrong: "fails" or "hangs"
 	clock  time.Time
 	logs   *bytes.Buffer // what the hub wrote to stdout
 }
@@ -58,7 +60,7 @@ func newHub(t *testing.T) *hub {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	h := &hub{t: t, st: st, tokens: map[string]auth.User{}, clock: time.Now(), logs: &bytes.Buffer{}}
+	h := &hub{t: t, st: st, tokens: map[string]auth.User{}, broken: map[string]string{}, clock: time.Now(), logs: &bytes.Buffer{}}
 	now := func() time.Time {
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -67,18 +69,28 @@ func newHub(t *testing.T) *hub {
 	log := slog.New(slog.NewJSONHandler(h.logs, nil))
 	authn, err := auth.New(context.Background(), st.DB, auth.Config{
 		BaseURL: base, TrustedProxies: []netip.Prefix{netip.MustParsePrefix("192.0.2.1/32")},
-		Admins: []string{"alice"}, Now: now, Log: log,
+		Admins: []string{"alice"}, Now: now, Log: log, EmergencyPassword: emergencyPassword,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	authn.Bearer = func(_ context.Context, tok string) (auth.User, bool, error) {
+	authn.Bearer = func(ctx context.Context, tok string) (auth.User, bool, error) {
 		h.mu.Lock()
-		defer h.mu.Unlock()
 		u, ok := h.tokens[tok]
+		broken := h.broken[tok]
+		h.mu.Unlock()
+		switch broken {
+		case "fails":
+			return auth.User{}, false, errors.New("database is locked")
+		case "hangs":
+			<-ctx.Done()
+			return auth.User{}, false, ctx.Err()
+		}
 		return u, ok, nil
 	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /auth/emergency", authn.Emergency) // a web session with a cookie
+	mux.HandleFunc("POST /auth/signout", authn.SignOut)
 	// The same routes as internal/server/routes.go; the server's tests check that they are there.
 	svc := New(st.DB, Config{BaseURL: base, Now: now, Log: log, Identify: authn.Identify})
 	h.svc = svc
@@ -90,6 +102,7 @@ func newHub(t *testing.T) *hub {
 	mux.HandleFunc("GET /api/v1/graphs/{id}/snapshot", svc.GetSnapshot)
 	mux.HandleFunc("PUT /api/v1/graphs/{id}/snapshot", svc.PutSnapshot)
 	mux.HandleFunc("PUT /api/v1/graphs/{id}/archive", svc.SetArchive)
+	mux.HandleFunc("POST /api/v1/graphs/{id}/owner", svc.SetOwner)
 	mux.HandleFunc("GET /api/v1/graphs/{id}/export", svc.Export)
 	mux.HandleFunc("GET /api/v1/graphs/{id}/entries", svc.Entries)
 	mux.HandleFunc("POST /api/v1/graphs/{id}/entries", svc.AddEntry)
@@ -180,6 +193,39 @@ func errOf(t *testing.T, rec *httptest.ResponseRecorder) apiError {
 func body(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+const emergencyPassword = "emergency-password-for-tests"
+
+// session signs the emergency admin in and returns the session cookie the hub set.
+func (h *hub) session() *http.Cookie {
+	h.t.Helper()
+	r := httptest.NewRequest("POST", "/auth/emergency", strings.NewReader("password="+emergencyPassword))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("Origin", base)
+	r.RemoteAddr = "198.51.100.5:1"
+	rec := httptest.NewRecorder()
+	h.h.ServeHTTP(rec, r)
+	for _, c := range rec.Result().Cookies() {
+		if strings.HasSuffix(c.Name, "flagman_session") && c.Value != "" {
+			return c
+		}
+	}
+	h.t.Fatalf("emergency sign-in: %d %s", rec.Code, rec.Body)
+	return nil
+}
+
+// signOut ends the web session of cookie c.
+func (h *hub) signOut(c *http.Cookie) {
+	h.t.Helper()
+	rec := h.call("POST", "/auth/signout", "", withCookie(c), func(r *http.Request) { r.Header.Set("Origin", base) })
+	if rec.Code != http.StatusSeeOther {
+		h.t.Fatalf("sign out: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func withCookie(c *http.Cookie) opt {
+	return func(r *http.Request) { r.AddCookie(c) }
 }
 
 const minimal = `{"version":1,"lang":"en","stages":["plan","done"]}`

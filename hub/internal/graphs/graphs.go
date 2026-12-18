@@ -64,6 +64,7 @@ type Service struct {
 	identify        func(*http.Request) (auth.Identity, error)
 	pingEvery       time.Duration // the stream's pace; tests shorten it
 	recheckEvery    time.Duration
+	checkTimeout    time.Duration
 	graphEvery      time.Duration
 	writeTimeout    time.Duration
 	proxyStreamLife time.Duration
@@ -72,7 +73,7 @@ type Service struct {
 // New prepares the graph endpoints.
 func New(db *sql.DB, cfg Config) *Service {
 	s := &Service{db: db, log: cfg.Log, now: cfg.Now, baseURL: strings.TrimRight(cfg.BaseURL, "/"),
-		identify: cfg.Identify, metrics: cfg.Metrics, pingEvery: pingEvery, recheckEvery: recheckEvery, graphEvery: graphEvery,
+		identify: cfg.Identify, metrics: cfg.Metrics, pingEvery: pingEvery, recheckEvery: recheckEvery, checkTimeout: checkTimeout, graphEvery: graphEvery,
 		writeTimeout: writeTimeout, proxyStreamLife: proxyStreamLife}
 	if cfg.MaxStreams <= 0 {
 		cfg.MaxStreams = DefaultMaxStreams
@@ -99,6 +100,9 @@ var (
 	ErrNotOwner      = errors.New("only the owner writes the snapshot")
 	ErrNoArchive     = errors.New("only the owner, or an admin on the web, may archive or restore the graph")
 	ErrNoDelete      = errors.New("only the owner, or an admin on the web, may delete the graph")
+	ErrNoHandOver    = errors.New("only an admin on the web may hand a graph to someone else")
+	ErrUnknownLogin  = errors.New("nobody with this login has signed in to the hub")
+	ErrLocalOwner    = errors.New("the emergency admin cannot own a graph: it cannot sign fm in")
 	ErrKeyReused     = errors.New("this Idempotency-Key came with another request")
 	ErrNoEntry       = errors.New("no such entry")
 	ErrAgentNotOwner = errors.New("only the owner of the graph writes entries with fm")
