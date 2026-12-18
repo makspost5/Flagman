@@ -110,7 +110,7 @@ type Service struct {
 	tokens *tokens
 
 	codeRequests *limiter // device codes asked for, by address
-	codeEntries  *limiter // codes entered on /device, by person and by address
+	codeEntries  *limiter // codes entered on /device, by person (people behind one proxy do not share it)
 	refusals     *limiter // sign_in_refused records stored in the audit table
 
 	failMu   sync.Mutex

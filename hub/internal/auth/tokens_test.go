@@ -626,6 +626,12 @@ func TestDeviceRateLimits(t *testing.T) {
 	if rec := h.do("POST", "/device", form, withCookies(session), withHeader("Origin", base)); rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("too many guesses: %d", rec.Code)
 	}
+	// the limit is per person: someone else from the same address (one proxy for a whole
+	// office) still enters their code
+	other := h.mustSignIn(map[string]any{"sub": "sub-2", "preferred_username": "olga"})
+	if rec := h.do("POST", "/device", form, withCookies(other), withHeader("Origin", base)); rec.Code != http.StatusNotFound {
+		t.Fatalf("another person from the same address: %d", rec.Code)
+	}
 }
 
 func TestDeviceAddressBehindProxy(t *testing.T) {

@@ -132,8 +132,10 @@ nothing changes: `fm` works only with local files as in 1.0, and nothing leaves 
 - the list of recent changes.
 
 `files`, session folders and anything else outside the
-[allow-list](docs/hub/fixtures/snapshot-fields.json) stay local. In what is sent, `fm`
-replaces your home folder with `~` and your machine's name with `<host>`. Before sending a
+[allow-list](docs/hub/fixtures/snapshot-fields.json) stay local. In the text fields it sends,
+`fm` replaces your home folder with `~` and your machine's name with `<host>`; links, ids,
+stage names and your user name on its own stay as they are, so read what you write in them
+([the exact rules](docs/hub/protocol.md#what-the-client-must-do-before-sending)). Before sending a
 snapshot or a note, `fm` checks every text for things that look like secrets (tokens, private
 keys, passwords in URLs) and refuses with the field's name if it finds one. Transcripts,
 prompts, command output, diffs and file contents are never sent.
@@ -195,6 +197,16 @@ handoffs and blockers (`fm TASK note`). The `notes` setting decides what happens
 
 Change it with `fm hub config notes=agent`. Under `agent-confirm` the agent could still run
 `confirm` on its own: the skill forbids that, and it would show in the transcript.
+
+What needs you, and what the hub keeps a record of:
+
+- **You, in this session:** saying yes to a draft note (or `! fm TASK note confirm N`);
+  `fm hub login`, which you confirm in the browser; anything that replaces or removes what the
+  hub holds (`--overwrite`, `unpublish`, `--delete`), which the skill runs only when you ask.
+- **The hub:** every note that arrives, with its author and the channel it came by (`agent`
+  for `fm`, `web` for the page); publishing, archiving, hand-over, deletion and hiding go to
+  its audit log. The `notes` setting is local to your `fm`: changing it sends nothing to the
+  hub, and drafts written before the change stay drafts.
 
 | Command | Meaning |
 |---|---|

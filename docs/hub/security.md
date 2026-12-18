@@ -26,8 +26,10 @@ All of it in one database file (`hub.db`) in its data directory, and in your bac
 | `audit` | Who did what and when: sign-ins, roles, tokens, publishing, moves, hiding, export, deletion | Never removed by the hub. Keeps the text and reason of hidden entries (column `private`). |
 | `idempotency_keys` | For 7 days, a hash of each write request, so a retried write is not done twice | A SHA-256, not the text. |
 
-`fm` removes the home directory path and the host name from what it sends and refuses text
-that looks like a secret, before anything leaves the developer's machine. The hub does not
+`fm` replaces the home directory path and the host name in the text fields it sends (not in
+links, ids or stage names, and not the user name on its own) and refuses text that looks
+like a secret, before anything leaves the developer's machine. Other free text is the
+author's to check. The hub does not
 rely on that: it applies the allow-list and the limits itself.
 
 ## Network

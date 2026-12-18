@@ -36,7 +36,8 @@ they are skipped, and with `TASKGRAPH_REQUIRE_OPENSSL=1` that is a failure.
 
 CI (`.github/workflows/tests.yml`) runs the same command on Ubuntu 24.04, macOS and Windows
 with Python 3.9 and 3.13, with `TASKGRAPH_REQUIRE_BROWSER=1` and `TASKGRAPH_REQUIRE_OPENSSL=1`. A pull request needs a green
-matrix. Changes to Markdown files and `docs/` alone do not start CI.
+matrix. A push to `main` that changes only Markdown files, `docs/` or `LICENSE` does not start
+these tests; a pull request always runs them, because `main` requires them to pass.
 
 The team hub (`hub/`, Go 1.26 or newer) has its own tests:
 
