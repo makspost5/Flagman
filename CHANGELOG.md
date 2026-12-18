@@ -226,6 +226,13 @@ All notable changes to Flagman are listed here. The format follows
 
 ### Fixed
 
+- A live stream of the hub stayed open when the hub could not check its credentials again
+  (#121): a failed or slow check (over 10 seconds) now ends the stream as a revoked sign-in
+  does, and the hub sends no event on a check older than a minute, nor on a trusted-proxy
+  stream older than 10 minutes. The client reconnects through the full sign-in.
+- An admin's **Revoke all** on `/tokens` ended only a person's sign-ins of `fm` (#121): it now
+  ends their web sessions and the device codes `fm` has not collected too, and the list shows
+  people with only a web session. `docs/hub/operations.md` says what ends each kind of sign-in.
 - `fm.cmd` looked for Python in the current folder before PATH, so a repository could bring its own
   `py.exe` (#114). A task folder `fm` may not write in is named as such within a second, not
   reported as locked after five.

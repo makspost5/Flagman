@@ -424,18 +424,20 @@ func (t *tokens) list(ctx context.Context, userID string) ([]tokenInfo, error) {
 	return out, rows.Err()
 }
 
-// holder is a person with live sign-ins of fm, for the admin's list.
+// holder is a person with live sign-ins, for the admin's list: fm's and the web's.
 type holder struct {
-	User   User
-	Tokens int
+	User     User
+	Tokens   int
+	Sessions int
 }
 
 func (t *tokens) holders(ctx context.Context) ([]holder, error) {
 	now := t.now()
-	rows, err := t.db.QueryContext(ctx, `SELECT u.id, u.login, u.name, u.role, count(*)
-		FROM refresh_tokens r JOIN users u ON u.id = r.user_id
-		WHERE r.expires_at > ? AND r.last_used_at > ?
-		GROUP BY u.id ORDER BY u.login`, store.Stamp(now), store.Stamp(now.Add(-RefreshIdleTTL)))
+	rows, err := t.db.QueryContext(ctx, `SELECT * FROM (SELECT u.id, u.login, u.name, u.role,
+			(SELECT count(*) FROM refresh_tokens r WHERE r.user_id = u.id AND r.expires_at > ?1 AND r.last_used_at > ?2) AS tokens,
+			(SELECT count(*) FROM web_sessions w WHERE w.user_id = u.id AND w.expires_at > ?1) AS sessions
+		FROM users u) WHERE tokens > 0 OR sessions > 0 ORDER BY login`,
+		store.Stamp(now), store.Stamp(now.Add(-RefreshIdleTTL)))
 	if err != nil {
 		return nil, err
 	}
@@ -444,7 +446,7 @@ func (t *tokens) holders(ctx context.Context) ([]holder, error) {
 	for rows.Next() {
 		var h holder
 		var name sql.NullString
-		if err := rows.Scan(&h.User.ID, &h.User.Login, &name, &h.User.Role, &h.Tokens); err != nil {
+		if err := rows.Scan(&h.User.ID, &h.User.Login, &name, &h.User.Role, &h.Tokens, &h.Sessions); err != nil {
 			return nil, err
 		}
 		h.User.Name = name.String

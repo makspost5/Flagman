@@ -171,9 +171,13 @@ a graph to someone else, deleting someone else's graph, hiding someone else's en
 only in web requests and answer bearer requests with `403 forbidden`.
 
 When a web session or a token is revoked, or its person removed, the hub closes the streams
-opened with it within a minute. A stream of a person signed in by the trusted proxy ends
-after 10 minutes, so that the browser reconnects through the proxy and the proxy checks
-the sign-in again.
+opened with it within a minute. The hub checks the credentials of a stream again every
+minute, and it sends no event on a check older than that: the next event checks first. A
+check that fails (the hub cannot read its database) or takes longer than 10 seconds counts
+as a revoked sign-in, and the stream ends; the client's reconnect goes through the full
+sign-in and gets `503` while the hub cannot check. A stream of a person signed in by the
+trusted proxy ends after 10 minutes, and sends nothing after that, so that the browser
+reconnects through the proxy and the proxy checks the sign-in again.
 
 Tokens and device codes are opaque strings that start with `fmh_` (access tokens `fmh_at_`,
 refresh tokens `fmh_rt_`, device codes `fmh_dc_`), so that secret scanners, `fm`'s own included, recognise them. The hub stores

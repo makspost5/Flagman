@@ -252,8 +252,10 @@ proxy, list it in `FLAGMAN_HUB_REVERSE_PROXIES`, so that `/device` shows the rea
 request and the limits are per client, not shared by everyone behind the proxy.
 In the trusted header mode `fm` must reach `/api/` without the proxy's sign-in page, which
 answers it with a redirect; [the install guide](../docs/hub/install.md#sign-in-through-oauth2-proxy-instead) shows the routes. On `/tokens` a person sees
-each computer signed in as them and revokes one or all; an admin revokes every sign-in of a
-person. `fm hub logout` revokes its own. A revoked sign-in stops working at once. A token acts for
+each computer signed in as them and revokes one or all; an admin sees everyone with a live
+sign-in and ends all of a person's at once: web sessions, `fm`'s sign-ins and device codes
+`fm` has not collected. `fm hub logout` revokes its own. A revoked sign-in stops working at
+once, and a live stream opened with it ends within a minute. A token acts for
 its person but never with admin powers. Approvals, issued and revoked tokens are in the audit log;
 tokens never are.
 

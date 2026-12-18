@@ -4,6 +4,7 @@ package graphs
 // internal/server/routes.go.
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"time"
@@ -17,6 +18,7 @@ func (s *Service) Stream(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	opened := s.now() // the sign-in of this request was checked just now
 	q := r.URL.Query()
 	from, bad := replayFrom(r.Header.Get("Last-Event-ID"), q.Get("since"), q.Has("since"), g.meta.LastSeq)
 	if bad == "since" {
@@ -69,8 +71,35 @@ func (s *Service) Stream(w http.ResponseWriter, r *http.Request) {
 		}
 		return rc.Flush() == nil
 	}
+	// A sign-in through the proxy is the proxy's to check, and the hub sees only the headers
+	// this request came with: the stream ends after proxyStreamLife, and the browser
+	// reconnects through the proxy. Other credentials are checked again when the last check
+	// is recheckEvery old. Nothing goes out on a check older than that: a revoked sign-in,
+	// or one the hub cannot check (the database is down), ends the stream before the next
+	// event, and the client reconnects through the full sign-in.
+	checked := opened
+	check := func() bool {
+		if who.Via == "proxy" {
+			return s.now().Sub(opened) < s.proxyStreamLife
+		}
+		now := s.now()
+		if !s.stillSignedIn(r, who.User.ID) {
+			return false
+		}
+		checked = now
+		return true
+	}
+	fresh := func() bool {
+		if who.Via != "proxy" && s.now().Sub(checked) < s.recheckEvery {
+			return true
+		}
+		return check()
+	}
 	// push sends what changed; open false ends the stream.
 	push := func() (wrote, open bool) {
+		if !fresh() {
+			return false, false
+		}
 		events, gone, err := s.changes(ctx, g.meta.ID, base, &st, s.now())
 		if err != nil {
 			if ctx.Err() == nil {
@@ -90,9 +119,7 @@ func (s *Service) Stream(w http.ResponseWriter, r *http.Request) {
 	if _, open := push(); !open {
 		return
 	}
-	// A sign-in through the proxy is the proxy's to check, and the hub sees only the headers
-	// this request came with: the stream ends after a while, and the browser reconnects
-	// through the proxy.
+	// Timers run the checks above on an idle stream too.
 	var end, recheck <-chan time.Time
 	if who.Via == "proxy" {
 		t := time.NewTimer(s.proxyStreamLife)
@@ -115,7 +142,7 @@ func (s *Service) Stream(w http.ResponseWriter, r *http.Request) {
 		case <-l.wake:
 			_, open = push()
 		case <-l.subgraph:
-			open = send(frame("subgraph", 0, []byte("{}")))
+			open = fresh() && send(frame("subgraph", 0, []byte("{}")))
 		case <-ping.C:
 			// Also reads the graph: a graph event held back by graphEvery goes out here.
 			var wrote bool
@@ -123,7 +150,7 @@ func (s *Service) Stream(w http.ResponseWriter, r *http.Request) {
 				open = send([]byte(": ping\n\n"))
 			}
 		case <-recheck:
-			open = s.stillSignedIn(r, who.User.ID)
+			open = check()
 		}
 		if !open {
 			return
@@ -131,16 +158,21 @@ func (s *Service) Stream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// stillSignedIn reports whether the credentials of r still sign in person userID. When the
-// check itself fails (the database is busy), the stream stays open.
+// stillSignedIn reports whether the credentials of r still sign in person userID, within
+// checkTimeout. A check that fails or takes longer counts as no: the stream ends, and the
+// client's reconnect goes through the full sign-in (503 while the hub cannot check).
 func (s *Service) stillSignedIn(r *http.Request, userID string) bool {
 	if s.identify == nil {
 		return true
 	}
-	who, err := s.identify(r)
+	ctx, cancel := context.WithTimeout(r.Context(), s.checkTimeout)
+	defer cancel()
+	who, err := s.identify(r.WithContext(ctx))
 	if err != nil {
-		s.log.Warn("stream: check credentials", "err", err)
-		return true
+		if r.Context().Err() == nil {
+			s.log.Warn("stream: check credentials, the stream ends", "err", err)
+		}
+		return false
 	}
 	return who.SignedIn() && who.User.ID == userID
 }

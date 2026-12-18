@@ -189,11 +189,25 @@ refused needs `fm hub publish` again after the update.
 
 ## Taking access away
 
-- **A person leaves.** Remove them from the IdP or its group: they cannot sign in to the web
-  again, and an admin role ends at their next sign-in. What they already hold stays valid
-  until it expires: a web session for up to 12 hours, and `fm`'s sign-in for up to 90 days.
-  So an admin also opens `/tokens` and revokes every sign-in of that person; it stops at once, except a live stream
-  already open in a browser, which ends within 10 minutes.
+- **A person leaves.** Remove them from the IdP or its group, or from the allowlist: they
+  cannot sign in again, and an admin role ends at their next sign-in. What they already hold
+  stays valid until it expires: a web session for up to 12 hours, and `fm`'s sign-in for up
+  to 90 days. So an admin also opens `/tokens` and presses **Revoke all** next to that
+  person: it ends their web sessions, `fm`'s sign-ins and device codes `fm` has not
+  collected, at once. A graph page they already have open stops its live updates within a
+  minute.
+
+  What ends what, by sign-in method:
+
+  | Sign-in | Ends by itself | An admin ends it | Open live updates stop |
+  |---|---|---|---|
+  | Web, through OIDC | 12 hours after sign-in | **Revoke all** on `/tokens`; the allowlist at the next start | within a minute |
+  | Web, through the trusted proxy | when the proxy's own session ends | at the proxy or the IdP; the hub keeps no session for it | within 10 minutes |
+  | Emergency admin | 12 hours after sign-in, and at every start of the hub | unset the password and restart | within a minute |
+  | `fm` | 90 days after sign-in, or 30 days without use | **Revoke all** on `/tokens`; the person revokes one computer there | within a minute |
+
+  A group change in the IdP takes a role away at the next sign-in, not before: revoke the
+  person's sign-ins if it must end now.
 - **A computer is lost.** The person, or an admin, revokes that computer's sign-in on
   `/tokens`. On a computer that is still there, `fm hub logout` does the same.
 - **The emergency admin.** Unset `FLAGMAN_HUB_EMERGENCY_PASSWORD` once sign-in through SSO

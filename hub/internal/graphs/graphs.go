@@ -64,6 +64,7 @@ type Service struct {
 	identify        func(*http.Request) (auth.Identity, error)
 	pingEvery       time.Duration // the stream's pace; tests shorten it
 	recheckEvery    time.Duration
+	checkTimeout    time.Duration
 	graphEvery      time.Duration
 	writeTimeout    time.Duration
 	proxyStreamLife time.Duration
@@ -72,7 +73,7 @@ type Service struct {
 // New prepares the graph endpoints.
 func New(db *sql.DB, cfg Config) *Service {
 	s := &Service{db: db, log: cfg.Log, now: cfg.Now, baseURL: strings.TrimRight(cfg.BaseURL, "/"),
-		identify: cfg.Identify, metrics: cfg.Metrics, pingEvery: pingEvery, recheckEvery: recheckEvery, graphEvery: graphEvery,
+		identify: cfg.Identify, metrics: cfg.Metrics, pingEvery: pingEvery, recheckEvery: recheckEvery, checkTimeout: checkTimeout, graphEvery: graphEvery,
 		writeTimeout: writeTimeout, proxyStreamLife: proxyStreamLife}
 	if cfg.MaxStreams <= 0 {
 		cfg.MaxStreams = DefaultMaxStreams
