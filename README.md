@@ -122,6 +122,11 @@ Coming in 2.0.0 and not released yet. A team hub is a small server your team run
 follow the task in the browser, answer its questions and leave comments. Without a hub,
 nothing changes: `fm` works only with local files as in 1.0, and nothing leaves your machine.
 
+**A hub for yourself** runs on your own computer, without Docker: type `/flagman:setup` in a
+Claude Code session or run `fm hub install --local`, then `fm hub open`. See
+[A local hub for yourself](docs/hub/local.md). A hub for the team is a server: see
+[Running a hub](#team-hub) below.
+
 **What leaves the machine.** A published graph is sent as a snapshot after each change:
 
 - task title and links;
@@ -198,6 +203,8 @@ Change it with `fm hub config notes=agent`. Under `agent-confirm` the agent coul
 
 | Command | Meaning |
 |---|---|
+| `fm hub install --local` / `--team URL` | a hub for yourself on this machine ([local hub](docs/hub/local.md)) / set `fm` up for the team's hub |
+| `fm hub open [--print]` / `fm hub start` / `fm hub stop` / `fm hub uninstall [--purge]` | the local hub: open its pages signed in / start / stop / remove it |
 | `fm hub login [URL]` / `fm hub logout` | sign in with the device flow / revoke the token and forget it |
 | `fm hub config [notes=manual\|agent\|agent-confirm] [ca_file=PATH]` | show or change the hub settings; `ca_file` for a hub with a private CA |
 | `fm hub publish [TASK] [--overwrite]` | publish the graph and print its link; `--overwrite` replaces another version the hub holds with yours |
@@ -211,7 +218,7 @@ does not carry it; only the page copy `taskgraph.html` that `fm open` writes car
 address (`<meta name="flagman-hub">`), so that an item linked to a hub graph links to its page. Deleting `~/.flagman/config.json` turns the hub off again. The API is in
 [docs/hub/protocol.md](docs/hub/protocol.md).
 
-**Running a hub.** Install it with [Docker Compose](docs/hub/install.md),
+**Running a hub.** For yourself: [a local hub](docs/hub/local.md). For a team: install it with [Docker Compose](docs/hub/install.md),
 [systemd](docs/hub/install-systemd.md) or [Kubernetes](docs/hub/install-kubernetes.md); then
 [Operating the hub](docs/hub/operations.md) and [Security of the hub](docs/hub/security.md).
 Teams without access to GitHub install the plugin from

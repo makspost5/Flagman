@@ -532,3 +532,30 @@ class ReviveTests(ProcessTestCase):
         self.assertIsNotNone(session.client.revive)
         self.assertIsNotNone(hubcli._client(self.url, hubhome.load_config(), "ua").revive)
 
+
+class SkillTests(__import__("unittest").TestCase):
+    SKILL = helpers.ROOT / "plugin" / "skills" / "setup" / "SKILL.md"
+
+    def text(self):
+        return self.SKILL.read_text(encoding="utf-8")
+
+    def test_frontmatter(self):
+        head, _, _ = self.text().partition("\n---\n")
+        self.assertIn("name: setup", head)
+        for words in ("настрой хаб", "локальный хаб", "set up the hub"):
+            self.assertIn(words, head)
+
+    def test_steps(self):
+        _, _, body = self.text().partition("\n---\n")
+        for words in ("fm hub status", "fm hub install --local", "fm hub open --print", "! fm hub login",
+                      "/flagman:migrate", "Codex", "sandbox"):
+            self.assertIn(words, body)
+        self.assertIn("Never run `fm hub login` yourself", body)
+        self.assertIn("--purge", body)
+        self.assertIn("Never run `fm hub uninstall --purge`", body)
+        self.assertNotIn("hub.env", body.replace("never edit `hub.env`", ""))
+
+    def test_same_fm_lookup_as_the_graph_skill(self):
+        graph = (helpers.ROOT / "plugin" / "skills" / "graph" / "SKILL.md").read_text(encoding="utf-8")
+        lookup = next(line for line in graph.splitlines() if line.startswith("Command: `fm`"))
+        self.assertIn(lookup.split(" Form:")[0], self.text())
