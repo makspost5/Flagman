@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import os
 import socket
 import tarfile
 import zipfile
@@ -564,7 +565,7 @@ class SkillTests(__import__("unittest").TestCase):
 class FixTests(ProcessTestCase):
     def test_local_requests_bypass_the_proxy(self):
         from taskgraph import hubclient
-        env = {k: v for k, v in __import__("os").environ.items() if k.lower() != "no_proxy"}
+        env = {k: v for k, v in os.environ.items() if k.lower() != "no_proxy"}
         env.update(HTTP_PROXY="http://127.0.0.1:9", http_proxy="http://127.0.0.1:9")
         with mock.patch.dict("os.environ", env, clear=True):
             self.up = True
@@ -580,7 +581,7 @@ class FixTests(ProcessTestCase):
 
     def test_hub_environment_has_no_other_hub_settings(self):
         seen = []
-        env = dict(__import__("os").environ, FLAGMAN_HUB_DATA_DIR="/elsewhere", FLAGMAN_HUB_LOCAL="0",
+        env = dict(os.environ, FLAGMAN_HUB_DATA_DIR="/elsewhere", FLAGMAN_HUB_LOCAL="0",
                    FLAGMAN_HUB_ADDR=":1")
 
         def popen(args, **kw):
@@ -628,11 +629,15 @@ class ProcessIdentityTests(HubTestCase):
     def test_is_hub_process_compares_the_binary_path(self):
         import subprocess
         import sys
-        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        # a program that does not re-exec itself, as the hub does not (framework Pythons on
+        # macOS restart as Python.app, so sys.executable is not the process's path there)
+        prog = [sys.executable, "-c", "import time; time.sleep(30)"] if os.name == "nt" \
+            else ["/bin/sleep", "30"]
+        proc = subprocess.Popen(prog)
         self.addCleanup(proc.kill)
         p = hublocal.paths()
-        self.assertFalse(hublocal._is_hub_process(proc.pid, p))  # p.bin is not python
-        with mock.patch.object(p, "bin", Path(sys.executable)):
+        self.assertFalse(hublocal._is_hub_process(proc.pid, p))  # p.bin is not that program
+        with mock.patch.object(p, "bin", Path(prog[0])):
             self.assertTrue(hublocal._is_hub_process(proc.pid, p))
         self.assertFalse(hublocal._is_hub_process(2 ** 22 + 7, p))
 
@@ -643,7 +648,7 @@ ORIG_KILL = hublocal._kill
 
 class RevokeDirectTests(ProcessTestCase):
     def dead_proxy(self):
-        env = {k: v for k, v in __import__("os").environ.items() if k.lower() != "no_proxy"}
+        env = {k: v for k, v in os.environ.items() if k.lower() != "no_proxy"}
         env.update(HTTP_PROXY="http://127.0.0.1:9", http_proxy="http://127.0.0.1:9")
         return mock.patch.dict("os.environ", env, clear=True)
 
