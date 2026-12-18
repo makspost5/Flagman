@@ -11,7 +11,7 @@ from . import hubclient, hubhome
 from .hubclient import HubError, HubFailure, clean
 
 COMMANDS = ("login", "logout", "config", "publish", "link", "status", "unpublish", "sync",
-            "migrate")
+            "migrate", "install")
 GRAPH_COMMANDS = ("publish", "link", "status", "unpublish")  # take TASK and --root
 LOGIN_TIMEOUT = 10.0  # seconds per request while a person waits at the terminal
 DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
@@ -47,6 +47,12 @@ def run(args: list[str], out, err, user_agent: str, cwd: str = ".",
         try:
             return hubmigrate.migrate(rest, cwd, out, err, user_agent)
         except hubsync.HubUsage as exc:
+            raise HubUsage(str(exc)) from None
+    if command == "install":
+        from . import hublocal
+        try:
+            return hublocal.install(rest, out, err, user_agent)
+        except hublocal.Usage as exc:
             raise HubUsage(str(exc)) from None
     if command == "login":
         return _login(rest, out, err, user_agent)
