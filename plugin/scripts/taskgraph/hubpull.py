@@ -182,11 +182,11 @@ def _pull(folder: Path, gid: str | None, link: str | None, overwrite: bool, out,
     entry = hubstate.find(graphs, folder) if folder.exists() else None
     if entry is not None and entry.get("hub") != hub:
         raise HubFailure("%s is published on %s, not on %s; first run: fm hub unpublish %s"
-                         % (name, entry.get("hub"), hub, _arg(name)))
+                         % (name, entry.get("hub"), hub, _arg(str(folder))))
     if entry is not None and not entry.get("id") and entry.get("create"):
         raise HubFailure("%s is being published as a new graph and the hub has not answered "
                          "yet; to drop that and pull instead, first run: fm hub unpublish %s"
-                         % (name, _arg(name)))
+                         % (name, _arg(str(folder))))
     if gid is None:
         if entry is None or not valid_id(entry.get("id")):
             err.write("error: %s is not published; to take a graph from the hub into a "
@@ -199,13 +199,12 @@ def _pull(folder: Path, gid: str | None, link: str | None, overwrite: bool, out,
         if entry is not None and entry.get("id") != gid:
             raise HubFailure("%s is published as another graph%s; first run: fm hub unpublish %s"
                              % (name, " (%s)" % entry["url"] if entry.get("url") else "",
-                                _arg(name)))
+                                _arg(str(folder))))
         other = [g for g in graphs if g.get("id") == gid and g is not entry]
         if other:
-            there = Path(other[0]["folder"]).name
             raise HubFailure("this machine already syncs that graph from %s; take the hub's "
                              "version there: fm hub pull %s" % (other[0]["folder"],
-                                                                _arg(there)))
+                                                                _arg(other[0]["folder"])))
 
     sess = hubsync._session(config, user_agent, hubsync.COMMAND_TIMEOUT)
     try:
@@ -244,7 +243,7 @@ def _pull(folder: Path, gid: str | None, link: str | None, overwrite: bool, out,
     if text is not None:
         try:
             old = model.parse(text)
-            sent = hubprep.prepare(old, context)
+            sent = hubprep.prepare(old, context, scan=False)  # compared, never sent
             mine = hubprep.content_hash(sent)
         except (GraphError, hubprep.PrepareError):
             pass  # unreadable or not sendable: it is the hub's version only with --overwrite
@@ -259,7 +258,7 @@ def _pull(folder: Path, gid: str | None, link: str | None, overwrite: bool, out,
                   % (name, rev, " ".join(again)))
         if entry is not None:
             err.write("; or replace the hub's with yours: fm hub publish %s --overwrite"
-                      % _arg(name))
+                      % _arg(str(folder)))
         err.write("\n")
         return 1
 

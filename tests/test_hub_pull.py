@@ -139,7 +139,7 @@ class PullIntoFolderTests(PullCase):
         code, _, err = self.pull(self.gid, self.folder)
         self.assertEqual(code, 1)
         self.assertIn("K-1 is published as another graph", err)
-        self.assertIn("fm hub unpublish K-1", err)
+        self.assertIn("fm hub unpublish %s" % self.folder, err)
 
     def test_only_the_moves_the_hub_calls_open_are_applied(self):
         snap = self.hub_graph()["snapshot"]
@@ -230,9 +230,13 @@ class PullIntoFolderTests(PullCase):
         key = "AKIA" + "ABCDEFGHIJKLMNOP"  # made up, the shape of an AWS key (cut on the hub)
         snap["items"][2]["summary"] = "see " + key
         self.answer_snapshot(snap)
+        self.answer_snapshot(snap)  # for the second pull too
         code, _, err = self.pull(self.gid, self.other)
         self.assertEqual((code, err), (0, ""))
         self.assertTrue(store.load(self.other)["items"][2]["summary"].endswith(key))
+        code, out, err = self.pull(self.other)  # nothing changed here: no false conflict
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("is up to date with the hub", out)
 
     def test_a_snapshot_that_is_not_a_graph_leaves_no_folder(self):
         self.fake.answer("GET /api/v1/graphs/%s/snapshot" % self.gid, (200, {
@@ -333,7 +337,8 @@ class PullPublishedTests(PullCase):
         code, _, err = self.pull(self.folder)
         self.assertEqual(code, 1)
         self.assertIn("fm hub pull %s --overwrite" % self.folder, err)
-        self.assertIn("or replace the hub's with yours: fm hub publish K-1 --overwrite", err)
+        self.assertIn("or replace the hub's with yours: fm hub publish %s --overwrite"
+                      % self.folder, err)
         code, out, err = self.pull(self.folder, "--overwrite")
         self.assertEqual((code, err), (0, ""))
         self.assertIn("written here",
