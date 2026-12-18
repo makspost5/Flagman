@@ -699,3 +699,30 @@ class RevokeEdgeTests(ProcessTestCase):
         self.assertEqual(len(revoked), 1)
         self.assertEqual(revoked[0]["refresh_token"], old_refresh)
         self.assertEqual(revoked[0]["hub"], "http://127.0.0.1:9872")
+
+
+class StopWaitTests(ProcessTestCase):
+    def setUp(self):
+        super().setUp()
+        hublocal.paths().pid.write_text("4242")
+        self.patch_alive = mock.patch.object(hublocal, "_pid_alive", lambda pid: True)
+        self.patch_alive.start()
+        self.addCleanup(self.patch_alive.stop)
+
+    def test_unreadable_path_keeps_waiting(self):
+        start = self.clock[0]
+        with mock.patch.object(hublocal, "_exe_of", lambda pid: None), \
+                mock.patch.object(hublocal, "_is_hub_process", lambda pid, p=None: False):
+            self.up = True  # answers until the shutdown
+            code, out, err = run(["hub", "stop"])
+        self.assertGreaterEqual(self.clock[0] - start, hublocal.STOP_WAIT)
+        self.assertEqual(code, 1)
+
+    def test_other_program_ends_the_wait(self):
+        start = self.clock[0]
+        with mock.patch.object(hublocal, "_exe_of", lambda pid: str(self.tmp / "other.exe")):
+            self.up = True
+            code, out, err = run(["hub", "stop"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertLess(self.clock[0] - start, 1)
+        self.assertFalse(hublocal.paths().pid.exists())
