@@ -36,11 +36,12 @@ they are skipped, and with `TASKGRAPH_REQUIRE_OPENSSL=1` that is a failure.
 
 CI (`.github/workflows/tests.yml`) runs the same command with `TASKGRAPH_REQUIRE_BROWSER=1`
 and `TASKGRAPH_REQUIRE_OPENSSL=1`. On main and once a night it runs on Ubuntu 24.04, macOS
-and Windows with Python 3.9 and 3.13. A pull request runs Ubuntu with both, Windows with
-3.9, and macOS with 3.9 only when it changes code that behaves differently there
-(`tools/ci_matrix.py` lists it); one Ubuntu job when it changes only Markdown, `docs/` or
-`LICENSE`. A pull request needs the `tests ok` check, which passes when every job that ran
-passed. Pushes to main that change only Markdown files, `docs/` and `LICENSE` do not start
+and Windows with Python 3.9 and 3.13. A pull request runs Ubuntu with both and Windows with
+3.9, and never macOS: GitHub's macOS runners can keep a job waiting for a quarter of an hour.
+To check a branch on macOS, start the `tests` workflow on it by hand (Actions, Run workflow).
+A pull request that changes only Markdown, `docs/` or `LICENSE` runs one Ubuntu job
+(`tools/ci_matrix.py` picks the jobs). A pull request needs the `tests ok` check, which
+passes when every job that ran passed. Pushes to main that change only Markdown files, `docs/` and `LICENSE` do not start
 CI.
 
 The team hub (`hub/`, Go 1.26 or newer) has its own tests:
