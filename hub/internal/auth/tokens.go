@@ -230,21 +230,43 @@ func (t *tokens) pollTx(ctx context.Context, tx *sql.Tx, device string, now time
 	if _, err := tx.ExecContext(ctx, "UPDATE device_codes SET state = 'used' WHERE code_hash = ?", hashToken(device)); err != nil {
 		return tokenGrant{}, "", err
 	}
+	g, err := t.grant(ctx, tx, user, client, addr, now)
+	return g, "", err
+}
+
+// grant stores a new sign-in of fm for user: a refresh token with its first access token.
+func (t *tokens) grant(ctx context.Context, tx *sql.Tx, user User, client, addr any, now time.Time) (tokenGrant, error) {
 	g := tokenGrant{Refresh: prefixRefresh + randomToken(), RefreshID: "t_" + randomID(12), User: user}
 	if err := t.sweep(ctx, tx, now); err != nil {
-		return tokenGrant{}, "", err
+		return tokenGrant{}, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO refresh_tokens
+	_, err := tx.ExecContext(ctx, `INSERT INTO refresh_tokens
 		(id, token_hash, user_id, client, client_addr, created_at, last_used_at, expires_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, g.RefreshID, hashToken(g.Refresh), user.ID, client, addr,
 		store.Stamp(now), store.Stamp(now), store.Stamp(now.Add(RefreshTokenTTL)))
 	if err != nil {
-		return tokenGrant{}, "", err
+		return tokenGrant{}, err
 	}
 	if g.Access, err = t.newAccess(ctx, tx, g.RefreshID, now); err != nil {
-		return tokenGrant{}, "", err
+		return tokenGrant{}, err
 	}
-	return g, "", nil
+	return g, nil
+}
+
+// issue signs fm in for userID without the device flow (the local owner, local.go).
+func (t *tokens) issue(ctx context.Context, userID, client, addr string) (g tokenGrant, err error) {
+	err = store.InTx(ctx, t.db, func(tx *sql.Tx) error {
+		user, ok, err := userByID(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errUserGone
+		}
+		g, err = t.grant(ctx, tx, user, nullable(client), addr, t.now())
+		return err
+	})
+	return g, err
 }
 
 // refresh gives a new access token for a live refresh token. false: the refresh token is
