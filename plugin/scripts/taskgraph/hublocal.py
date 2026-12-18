@@ -176,9 +176,17 @@ READY_WAIT = 15.0  # seconds for a started hub to answer /readyz
 STOP_WAIT = 10.0  # seconds for a hub to exit after /api/v1/local/shutdown
 
 
+def _hub_env(p: Paths) -> dict:
+    """The environment for the local hub: hub.env alone sets it up, so no FLAGMAN_HUB_*
+    variable of the person's (they win over the config file) reaches it."""
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("FLAGMAN_HUB_")}
+    env["FLAGMAN_HUB_CONFIG"] = str(p.env)
+    return env
+
+
 def _spawn(p: Paths):
     """Start the hub detached from fm, its console and its job, as hubstate.spawn does."""
-    env = dict(os.environ, FLAGMAN_HUB_CONFIG=str(p.env))
+    env = _hub_env(p)
     log = open(str(p.log), "ab")
     common = dict(stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, close_fds=True,
                   cwd=str(p.root), env=env)
@@ -208,8 +216,8 @@ def _log_tail(p: Paths, lines: int = 5) -> str:
 def _no_sandbox(what: str) -> None:
     from . import sandbox
     if sandbox.in_codex_command():
-        raise HubFailure("%s starts a program that must outlive this command; run it outside the "
-                         "sandbox (approve leaving it)" % what)
+        raise HubFailure("%s starts the hub, a program that must outlive the command, and Codex "
+                         "ends what its commands start: run it in your own terminal" % what)
 
 
 def start_hub(p: Paths) -> str:
@@ -263,23 +271,53 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
-def _is_hub_process(pid: int) -> bool:
-    """Whether pid runs flagman-hub, so that fm never kills a process that took over the number."""
+def _exe_of(pid: int) -> str | None:
+    """The full path of the program process pid runs, or None."""
     try:
         if os.name == "nt":
-            out = subprocess.run(["tasklist", "/FI", "PID eq %d" % pid, "/FO", "CSV", "/NH"],
-                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10).stdout
-            return out.decode("utf-8", "replace").lower().startswith('"flagman-hub.exe"')
+            import ctypes
+            from ctypes import wintypes
+            k32 = ctypes.windll.kernel32
+            handle = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+            if not handle:
+                return None
+            try:
+                buf = ctypes.create_unicode_buffer(32768)
+                size = wintypes.DWORD(len(buf))
+                if not k32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+                    return None
+                return buf.value
+            finally:
+                k32.CloseHandle(handle)
+        if os.path.exists("/proc/%d/exe" % pid):
+            return os.readlink("/proc/%d/exe" % pid)
         out = subprocess.run(["ps", "-p", str(pid), "-o", "comm="], stdout=subprocess.PIPE,
-                             stderr=subprocess.DEVNULL, timeout=10).stdout
-        return out.decode("utf-8", "replace").strip().endswith("flagman-hub")
-    except (OSError, subprocess.SubprocessError):
-        return False
+                             stderr=subprocess.DEVNULL, timeout=10).stdout  # macOS: the full path
+        return out.decode("utf-8", "replace").strip() or None
+    except (OSError, subprocess.SubprocessError, AttributeError):
+        return None
+
+
+def _same_file(a: str, b: Path) -> bool:
+    try:
+        return os.path.samefile(a, str(b))
+    except OSError:
+        return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(str(b)))
+
+
+def _is_hub_process(pid: int, p: Paths | None = None) -> bool:
+    """Whether pid runs this machine's local hub binary (p.bin), so that fm never kills
+    another program, or another flagman-hub, that took over the number."""
+    exe = _exe_of(pid)
+    return bool(exe) and _same_file(exe, (p or paths()).bin)
 
 
 def _kill(pid: int) -> None:
     import signal
-    os.kill(pid, signal.SIGTERM)  # on Windows: TerminateProcess
+    try:
+        os.kill(pid, signal.SIGTERM)  # on Windows: TerminateProcess
+    except OSError:
+        pass  # gone already, or not ours to end; the caller checks again
 
 
 def _key(p: Paths) -> str:
@@ -291,7 +329,7 @@ def _key(p: Paths) -> str:
 
 def _local_request(p: Paths, path: str, user_agent: str = "flagman-fm") -> dict:
     url = hub_url(p)
-    client = hubclient.Client(url, timeout=10, user_agent=user_agent)
+    client = hubclient.Client(url, timeout=10, user_agent=user_agent, direct=True)
     _, body, _ = client.request("POST", path, headers={"Authorization": "Local " + _key(p)})
     return body or {}
 
@@ -300,7 +338,7 @@ def stop_hub(p: Paths, err=None) -> bool:
     """Stop the local hub: the clean way through /api/v1/local/shutdown, then, if it does not
     exit, by its process id (only if that process is flagman-hub). False: it was not running."""
     pid = _pid(p)
-    if not is_running(p) and not (pid and _pid_alive(pid) and _is_hub_process(pid)):
+    if not is_running(p) and not (pid and _pid_alive(pid) and _is_hub_process(pid, p)):
         _forget_pid(p)
         return False
     try:
@@ -313,7 +351,7 @@ def stop_hub(p: Paths, err=None) -> bool:
             _forget_pid(p)
             return True
         _sleep(0.2)
-    if pid and _is_hub_process(pid):
+    if pid and _is_hub_process(pid, p):
         _kill(pid)
         _forget_pid(p)
         if err is not None:
@@ -365,7 +403,7 @@ def reviver(config: dict | None):
 
 def _hub_version(p: Paths) -> str | None:
     try:
-        _, body, _ = hubclient.Client(hub_url(p), timeout=3).request("GET", "/api/v1/info")
+        _, body, _ = hubclient.Client(hub_url(p), timeout=3, direct=True).request("GET", "/api/v1/info")
     except HubFailure:
         return None
     v = (body or {}).get("hub_version")
@@ -394,7 +432,7 @@ def status_line() -> list:
 
 def backup(p: Paths) -> None:
     """flagman-hub backup into data/backups, before the binary is replaced."""
-    env = dict(os.environ, FLAGMAN_HUB_CONFIG=str(p.env))
+    env = _hub_env(p)
     res = subprocess.run([str(p.bin), "backup"], env=env, cwd=str(p.root), stdin=subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
     if res.returncode != 0:
@@ -523,6 +561,7 @@ def _install_local(opts: dict, out, err, user_agent: str) -> int:
         raise HubFailure("fm is set up for the hub %s; graphs published there stay there. Run "
                          "fm hub install --local --switch to use a local hub instead"
                          % hubclient.clean(config["hub"]))
+    _no_sandbox("fm hub install")  # it (re)starts the hub: check before anything is downloaded
     version = opts["release"] or plugin_version()
     tag = platform_tag()
     name, archive, sums, sig = _release(version, tag, opts["from"])

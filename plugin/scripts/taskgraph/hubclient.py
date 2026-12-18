@@ -110,7 +110,7 @@ class Client:
     """Requests to one hub. `request` returns (status, JSON body or None, headers)."""
 
     def __init__(self, base_url: str, ca_file: str | None = None, timeout: float = 10.0,
-                 user_agent: str = "flagman-fm", revive=None) -> None:
+                 user_agent: str = "flagman-fm", revive=None, direct: bool = False) -> None:
         self.base = base_url.rstrip("/")
         # revive: called once when the hub cannot be reached at all (nothing was sent), then
         # the request goes again; fm starts a stopped local hub this way (hublocal.reviver)
@@ -118,6 +118,10 @@ class Client:
         self.timeout = timeout
         self.user_agent = user_agent
         handlers: list = [_NoRedirect()]
+        if direct:
+            # the local hub of this machine: never through a proxy, which would see its key
+            # and tokens and connect to its own 127.0.0.1
+            handlers.append(urllib.request.ProxyHandler({}))
         if self.base.lower().startswith("https:"):
             handlers.append(urllib.request.HTTPSHandler(context=_ssl_context(ca_file)))
         # build_opener adds the default ProxyHandler, which reads the proxy settings now

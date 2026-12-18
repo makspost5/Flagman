@@ -160,7 +160,7 @@ func TestLocalLink(t *testing.T) {
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
 		t.Fatalf("open link: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
-	c := cookie(rec, "flagman_session")
+	c := cookie(rec, "flagman_session_8780")
 	if c == nil {
 		t.Fatal("no session cookie")
 	}
@@ -244,7 +244,7 @@ func TestLocalRestart(t *testing.T) {
 	defer st.Close()
 	lh := newLocalHub(t, st, dir)
 	a := lh.token()
-	c := cookie(lh.do("GET", lh.link(), ""), "flagman_session")
+	c := cookie(lh.do("GET", lh.link(), ""), "flagman_session_8780")
 
 	again := newLocalHub(t, st, dir)
 	w := again.whoami(withHost("127.0.0.1:8780"), withHeader("Authorization", "Bearer "+a.AccessToken))

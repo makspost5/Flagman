@@ -285,6 +285,13 @@ func (s *Service) cookieName(base string) string {
 	if s.secure {
 		return "__Host-" + base
 	}
+	if s.cfg.Local != nil {
+		// Cookies are not kept apart by port: on http://127.0.0.1 the local hub's session
+		// would meet those of other hubs and dev servers on the same machine.
+		if _, port, err := net.SplitHostPort(s.local.host); err == nil {
+			return base + "_" + port
+		}
+	}
 	return base
 }
 

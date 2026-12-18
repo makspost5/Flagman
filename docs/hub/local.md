@@ -50,8 +50,9 @@ Intel Macs have no hub binary in the release: build the hub from source
 | `fm hub uninstall [--purge]` | stop and remove the hub; its data stays unless `--purge` (asks first; `--yes` skips the question) |
 
 Nothing starts the hub with the computer. When `fm` needs the hub (a sync, `publish`, `open`)
-and finds it stopped, it starts it. Inside a command in Codex's sandbox it does not: the hub
-would stop with the command; the hooks start it instead.
+and finds it stopped, it starts it. Inside a command in Codex it does not: Codex ends what its
+commands start, so the hooks start it instead, and `fm hub install` and `fm hub start` go in
+your own terminal.
 
 ## What is where
 

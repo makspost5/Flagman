@@ -308,7 +308,7 @@ class ProcessTestCase(HubTestCase):
         for name, value in (("_spawn", self._spawn), ("_sleep", lambda s: self.clock.__setitem__(0, self.clock[0] + s)),
                             ("_now", lambda: self.clock[0]), ("_pid_alive", lambda pid: self.up),
                             ("_kill", self.killed.append),
-                            ("_is_hub_process", lambda pid: True)):
+                            ("_is_hub_process", lambda pid, p=None: True)):
             pt = mock.patch.object(hublocal, name, value)
             pt.start()
             self.addCleanup(pt.stop)
@@ -374,7 +374,7 @@ class ProcessTests(ProcessTestCase):
         with mock.patch("taskgraph.sandbox.in_codex_command", lambda: True):
             code, out, err = run(["hub", "start"])
         self.assertEqual(code, 1)
-        self.assertIn("sandbox", err)
+        self.assertIn("own terminal", err)
         self.assertEqual(self.spawned, [])
 
     def test_stop_uses_shutdown_endpoint(self):
@@ -397,7 +397,7 @@ class ProcessTests(ProcessTestCase):
     def test_stop_does_not_kill_another_process(self):
         self.up, self.stops = True, False
         hublocal.paths().pid.write_text("4242")
-        with mock.patch.object(hublocal, "_is_hub_process", lambda pid: False):
+        with mock.patch.object(hublocal, "_is_hub_process", lambda pid, p=None: False):
             code, out, err = run(["hub", "stop"])
         self.assertEqual(self.killed, [])
         self.assertEqual(code, 1)
@@ -559,3 +559,79 @@ class SkillTests(__import__("unittest").TestCase):
         graph = (helpers.ROOT / "plugin" / "skills" / "graph" / "SKILL.md").read_text(encoding="utf-8")
         lookup = next(line for line in graph.splitlines() if line.startswith("Command: `fm`"))
         self.assertIn(lookup.split(" Form:")[0], self.text())
+
+
+class FixTests(ProcessTestCase):
+    def test_local_requests_bypass_the_proxy(self):
+        from taskgraph import hubclient
+        env = {k: v for k, v in __import__("os").environ.items() if k.lower() != "no_proxy"}
+        env.update(HTTP_PROXY="http://127.0.0.1:9", http_proxy="http://127.0.0.1:9")
+        with mock.patch.dict("os.environ", env, clear=True):
+            self.up = True
+            hublocal.login_by_key(self.url, "ua")
+            self.local_config()
+            from taskgraph import hubsync
+            session = hubsync._session(hubhome.load_config(), "ua", 5)
+            status, _, _ = session.client.request("GET", "/api/v1/info")
+            self.assertEqual(status, 200)
+            code, out, err = run(["hub", "open", "--print"])
+            self.assertEqual((code, err), (0, ""))
+        self.assertIsNotNone(hubhome.load_credentials())
+
+    def test_hub_environment_has_no_other_hub_settings(self):
+        seen = []
+        env = dict(__import__("os").environ, FLAGMAN_HUB_DATA_DIR="/elsewhere", FLAGMAN_HUB_LOCAL="0",
+                   FLAGMAN_HUB_ADDR=":1")
+
+        def popen(args, **kw):
+            seen.append(kw["env"])
+            return FakeProc()
+
+        def run_(args, **kw):
+            seen.append(kw["env"])
+            return mock.Mock(returncode=0, stderr=b"")
+        with mock.patch.dict("os.environ", env, clear=True), \
+                mock.patch("subprocess.Popen", popen), mock.patch("subprocess.run", run_):
+            ORIG_SPAWN(hublocal.paths())
+            hublocal.backup(hublocal.paths())
+        self.assertEqual(len(seen), 2)
+        for e in seen:
+            hub_keys = sorted(k for k in e if k.startswith("FLAGMAN_HUB_"))
+            self.assertEqual(hub_keys, ["FLAGMAN_HUB_CONFIG"])
+
+    def test_codex_install_refused_before_anything_changes(self):
+        p = hublocal.paths()
+        p.bin.write_bytes(b"old")
+        with mock.patch("taskgraph.sandbox.in_codex_command", lambda: True):
+            code, out, err = run(["hub", "install", "--local", "--release", "2.0.0"])
+        self.assertEqual(code, 1)
+        self.assertIn("own terminal", err)
+        self.assertEqual(p.bin.read_bytes(), b"old")
+
+    def test_codex_start_says_own_terminal(self):
+        with mock.patch("taskgraph.sandbox.in_codex_command", lambda: True):
+            code, out, err = run(["hub", "start"])
+        self.assertIn("own terminal", err)
+
+    def test_kill_survives_permission_error(self):
+        def deny(pid, sig):
+            raise PermissionError("no")
+        with mock.patch("os.kill", deny):
+            ORIG_KILL(4242)  # no exception
+
+
+class ProcessIdentityTests(HubTestCase):
+    def test_is_hub_process_compares_the_binary_path(self):
+        import subprocess
+        import sys
+        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        self.addCleanup(proc.kill)
+        p = hublocal.paths()
+        self.assertFalse(hublocal._is_hub_process(proc.pid, p))  # p.bin is not python
+        with mock.patch.object(p, "bin", Path(sys.executable)):
+            self.assertTrue(hublocal._is_hub_process(proc.pid, p))
+        self.assertFalse(hublocal._is_hub_process(2 ** 22 + 7, p))
+
+
+ORIG_SPAWN = hublocal._spawn
+ORIG_KILL = hublocal._kill
