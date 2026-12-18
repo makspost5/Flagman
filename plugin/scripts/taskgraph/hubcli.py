@@ -11,8 +11,8 @@ from . import hubclient, hubhome
 from .hubclient import HubError, HubFailure, clean
 
 COMMANDS = ("login", "logout", "config", "publish", "link", "status", "unpublish", "sync",
-            "migrate", "install", "start", "stop", "open", "uninstall")
-GRAPH_COMMANDS = ("publish", "link", "status", "unpublish")  # take TASK and --root
+            "pull", "migrate", "install", "start", "stop", "open", "uninstall")
+GRAPH_COMMANDS = ("publish", "link", "status", "unpublish", "pull")  # take TASK and --root
 LOGIN_TIMEOUT = 10.0  # seconds per request while a person waits at the terminal
 DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 _sleep = time.sleep  # tests replace these two
@@ -37,6 +37,9 @@ def run(args: list[str], out, err, user_agent: str, cwd: str = ".",
                 return hubsync.status(rest, cwd, root, out, err)
             if command == "unpublish":
                 return hubsync.unpublish(rest, cwd, root, out, err, user_agent)
+            if command == "pull":
+                from . import hubpull
+                return hubpull.pull(rest, cwd, root, out, err, user_agent)
             if rest:
                 raise HubUsage("sync takes no arguments")
             return hubsync.run_sync(user_agent, wait=True)

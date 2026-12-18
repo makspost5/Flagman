@@ -499,10 +499,11 @@ too. An archived graph is handed over and stays archived. The change and the aud
 The previous owner keeps reading the graph like everyone else, and loses what only the owner
 may do: their next `PUT` of the snapshot gets `403 forbidden` (`fm` then stops syncing that
 graph and says who owns it now), and so do their agent entries, archive and delete. Those
-are the new owner's now. `fm` has no command yet that takes a graph from the hub into a task
-folder: until it has one, the new owner archives, deletes or moderates the handed graph from
-the web, and a task they go on with is published again from their own task folder, as a new
-graph.
+are the new owner's now. The new owner takes the graph into a task folder with
+`fm hub pull GRAPH FOLDER`, which reads the metadata and `GET .../snapshot`, writes the
+snapshot, cut to the allow-list, as `taskgraph.js` and syncs the graph from then on; the previous owner's `fm` refuses
+it (only the owner's `fm` sends a snapshot). The same command takes a graph of the same owner
+onto a second machine.
 
 `400 invalid` with field `login`: no login, a login nobody signed in with, or the emergency
 admin, who cannot sign `fm` in. The hub does not check whether the person can still sign in

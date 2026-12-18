@@ -234,6 +234,13 @@ applied. A move to "waiting on you" from the hub carries its question in the jou
 item itself gets only `question from @maria on the hub, see fm show C1`. The card's
 **History** on the hub shows who changed the item and when.
 
+On another machine of yours, or after an admin handed you the graph, `fm hub pull GRAPH FOLDER`
+takes it from the hub (its id or link) into a task folder, and that machine syncs it from then
+on. Only one machine should write it at a time: when the other one sent changes, take them
+with `fm hub pull SHOP-1` before you go on. If both changed it, `fm SHOP-1 show` says the hub
+holds another version; `fm hub pull SHOP-1 --overwrite` takes the hub's (yours stays in
+`taskgraph.js.bak`) and `fm hub publish SHOP-1 --overwrite` sends yours.
+
 ## 6. Finishing
 
 The task is finished when `fm SHOP-1 show` says `done 9/9` and every session is `done`.
