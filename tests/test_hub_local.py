@@ -260,7 +260,7 @@ class InstallTests(LocalTestCase):
         calls = []
         self.patch(hublocal, "is_running", lambda p: True)
         self.patch(hublocal, "backup", lambda p: calls.append("backup"))
-        self.patch(hublocal, "stop_hub", lambda p: calls.append("stop") or True)
+        self.patch(hublocal, "stop_hub", lambda p, err=None: calls.append("stop") or True)
         self.release(payload=b"new binary")
         code, out, err = self.install("--local", "--release", VERSION)
         self.assertEqual((code, err), (0, ""))
@@ -268,4 +268,267 @@ class InstallTests(LocalTestCase):
         self.assertEqual(self.paths.bin.read_bytes(), b"new binary")
         self.assertEqual(len(self.started), 2)
         self.assertEqual(hublocal.read_env(self.paths)["FLAGMAN_HUB_ADDR"], "127.0.0.1:8780")
+
+
+KEY = "k" * 43
+
+
+class FakeProc:
+    def __init__(self, pid=4242, exit_code=None):
+        self.pid, self.exit_code = pid, exit_code
+
+    def poll(self):
+        return self.exit_code
+
+
+class ProcessTestCase(HubTestCase):
+    """A local hub set up in the temporary home, served by a fake hub; no process is started."""
+
+    def setUp(self):
+        super().setUp()
+        self.fake = self.hub()
+        self.up = False
+        self.stops = True
+        self.spawned, self.killed, self.opened = [], [], []
+        p = hublocal.paths()
+        p.bin.parent.mkdir(parents=True)
+        p.bin.write_bytes(b"hub")
+        p.data.mkdir()
+        (p.data / "local-owner.key").write_text(KEY + "\n")
+        hublocal.write_env(p, int(self.fake.url.rsplit(":", 1)[1]))
+        self.url = self.fake.url
+        self.fake.handle("GET", "/readyz", lambda h, b, m: (200, {"status": "ok"}) if self.up
+                         else (503, {"error": {"code": "unavailable", "message": "x"}}))
+        self.fake.handle("POST", "/api/v1/local/shutdown", self._shutdown)
+        self.fake.handle("POST", "/api/v1/local/signin-link", lambda h, b, m: self._keyed(
+            h, (200, {"url": self.url + "/auth/local?code=abc", "expires_in": 120})))
+        self.fake.handle("POST", "/api/v1/local/token", lambda h, b, m: self._keyed(
+            h, (200, {"access_token": "fmh_at_" + "a" * 43, "token_type": "Bearer", "expires_in": 3600,
+                      "refresh_token": "fmh_rt_" + "r" * 43, "user": {"id": "u_1", "login": "ivan", "name": None}})))
+        for name, value in (("_spawn", self._spawn), ("_sleep", lambda s: self.clock.__setitem__(0, self.clock[0] + s)),
+                            ("_now", lambda: self.clock[0]), ("_pid_alive", lambda pid: self.up),
+                            ("_kill", self.killed.append),
+                            ("_is_hub_process", lambda pid: True)):
+            pt = mock.patch.object(hublocal, name, value)
+            pt.start()
+            self.addCleanup(pt.stop)
+        pt = mock.patch("webbrowser.open", self.opened.append)
+        pt.start()
+        self.addCleanup(pt.stop)
+
+    def _keyed(self, handler, answer):
+        if handler.headers.get("Authorization") != "Local " + KEY:
+            return 401, {"error": {"code": "unauthorized", "message": "key"}}
+        return answer
+
+    def _shutdown(self, h, b, m):
+        if self.stops:
+            self.up = False
+        return self._keyed(h, (202, {"stopping": True}))
+
+    def _spawn(self, p):
+        self.spawned.append(p)
+        self.up = True
+        return FakeProc()
+
+    def local_config(self):
+        hubhome.save_config({"hub": self.url, "local": True})
+
+
+class ProcessTests(ProcessTestCase):
+    def test_start_writes_pid_and_waits_ready(self):
+        code, out, err = run(["hub", "start"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(len(self.spawned), 1)
+        self.assertEqual(hublocal.paths().pid.read_text().strip(), "4242")
+        self.assertIn("ok: ", out)
+        self.assertIn(self.url, out)
+
+    def test_start_already_running(self):
+        self.up = True
+        code, out, err = run(["hub", "start"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.spawned, [])
+        self.assertIn("ok: running", out)
+
+    def test_start_process_dies(self):
+        hublocal.paths().log.write_text("flagman-hub: config: FLAGMAN_HUB_ADDR is wrong\n")
+        with mock.patch.object(hublocal, "_spawn", lambda p: FakeProc(exit_code=1)):
+            code, out, err = run(["hub", "start"])
+        self.assertEqual(code, 1)
+        self.assertIn("FLAGMAN_HUB_ADDR is wrong", err)
+
+    def test_start_times_out(self):
+        with mock.patch.object(hublocal, "_spawn", lambda p: FakeProc()):
+            code, out, err = run(["hub", "start"])
+        self.assertEqual(code, 1)
+        self.assertIn("15", err)
+
+    def test_start_without_install(self):
+        hublocal.paths().bin.unlink()
+        code, out, err = run(["hub", "start"])
+        self.assertEqual(code, 1)
+        self.assertIn("fm hub install --local", err)
+
+    def test_start_refused_in_codex_command(self):
+        with mock.patch("taskgraph.sandbox.in_codex_command", lambda: True):
+            code, out, err = run(["hub", "start"])
+        self.assertEqual(code, 1)
+        self.assertIn("sandbox", err)
+        self.assertEqual(self.spawned, [])
+
+    def test_stop_uses_shutdown_endpoint(self):
+        self.up = True
+        hublocal.paths().pid.write_text("4242")
+        code, out, err = run(["hub", "stop"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("POST /api/v1/local/shutdown", self.fake.routes())
+        self.assertEqual(self.killed, [])
+        self.assertFalse(hublocal.paths().pid.exists())
+
+    def test_stop_falls_back_to_kill(self):
+        self.up, self.stops = True, False
+        hublocal.paths().pid.write_text("4242")
+        code, out, err = run(["hub", "stop"])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.killed, [4242])
+        self.assertIn("warning:", err)
+
+    def test_stop_does_not_kill_another_process(self):
+        self.up, self.stops = True, False
+        hublocal.paths().pid.write_text("4242")
+        with mock.patch.object(hublocal, "_is_hub_process", lambda pid: False):
+            code, out, err = run(["hub", "stop"])
+        self.assertEqual(self.killed, [])
+        self.assertEqual(code, 1)
+        self.assertIn("4242", err)
+
+    def test_stop_when_stopped(self):
+        code, out, err = run(["hub", "stop"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("not running", out)
+
+    def test_status_line(self):
+        self.local_config()
+        self.up = True
+        with mock.patch.object(hublocal, "plugin_version", lambda: "9.9.9"):
+            code, out, err = run(["hub", "status"])
+        self.assertEqual(code, 0)
+        self.assertIn("local hub: running at %s" % self.url, out)
+        self.assertIn("fm hub install --local", out)  # 9.9.9 differs from the hub's version
+        self.up = False
+        code, out, err = run(["hub", "status"])
+        self.assertIn("local hub: stopped", out)
+
+    def test_open_print(self):
+        self.local_config()
+        self.up = True
+        code, out, err = run(["hub", "open", "--print"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn(self.url + "/auth/local?code=abc", out)
+        self.assertEqual(self.opened, [])
+        code, out, err = run(["hub", "open"])
+        self.assertEqual(self.opened, [self.url + "/auth/local?code=abc"])
+
+    def test_open_starts_a_stopped_hub(self):
+        self.local_config()
+        code, out, err = run(["hub", "open", "--print"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(len(self.spawned), 1)
+
+    def test_open_needs_a_local_hub(self):
+        hubhome.save_config({"hub": "https://hub.example.com"})
+        code, out, err = run(["hub", "open"])
+        self.assertEqual(code, 1)
+        self.assertIn("https://hub.example.com", err)
+
+    def test_login_local_uses_key(self):
+        self.local_config()
+        self.up = True
+        code, out, err = run(["hub", "login"])
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertNotIn("POST /api/v1/device/code", self.fake.routes())
+        self.assertEqual(hubhome.load_credentials()["user"]["login"], "ivan")
+        self.assertIn("@ivan", out)
+
+    def test_install_logs_in_with_the_key(self):
+        self.up = True
+        hublocal.login_by_key(self.url, "ua")
+        creds = hubhome.load_credentials()
+        self.assertEqual(creds["hub"], self.url)
+        self.assertTrue(creds["refresh_token"].startswith("fmh_rt_"))
+
+    def test_uninstall_keeps_data(self):
+        self.local_config()
+        self.up = True
+        hublocal.login_by_key(self.url, "ua")
+        code, out, err = run(["hub", "uninstall"])
+        self.assertEqual((code, err), (0, ""))
+        p = hublocal.paths()
+        self.assertFalse(p.bin.exists())
+        self.assertFalse(p.env.exists())
+        self.assertTrue((p.data / "local-owner.key").exists())
+        self.assertNotIn("hub", hubhome.load_config() or {})
+        self.assertNotIn("local", hubhome.load_config() or {})
+        self.assertIsNone(hubhome.load_credentials())
+        self.assertIn("POST /api/v1/local/shutdown", self.fake.routes())
+
+    def test_purge_needs_yes(self):
+        self.local_config()
+        with mock.patch("sys.stdin", io.StringIO("")):
+            code, out, err = run(["hub", "uninstall", "--purge"])
+        self.assertEqual(code, 2)
+        self.assertTrue(hublocal.paths().data.exists())
+        code, out, err = run(["hub", "uninstall", "--purge", "--yes"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertFalse(hublocal.paths().data.exists())
+
+
+class ReviveTests(ProcessTestCase):
+    def dead_url(self):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            return "http://127.0.0.1:%d" % s.getsockname()[1]
+
+    def test_client_revives_once_and_retries(self):
+        from taskgraph import hubclient
+        calls = []
+        client = hubclient.Client(self.dead_url(), revive=lambda: calls.append(1) or setattr(client, "base", self.url))
+        status, body, _ = client.request("GET", "/api/v1/info")
+        self.assertEqual(status, 200)
+        self.assertEqual(calls, [1])
+
+    def test_client_gives_up_after_one_revive(self):
+        from taskgraph import hubclient
+        calls = []
+        client = hubclient.Client(self.dead_url(), revive=lambda: calls.append(1))
+        with self.assertRaises(hubclient.HubUnreachable):
+            client.request("GET", "/api/v1/info")
+        self.assertEqual(calls, [1])
+
+    def test_reviver_starts_the_local_hub(self):
+        self.local_config()
+        revive = hublocal.reviver(hubhome.load_config())
+        self.assertIsNotNone(revive)
+        revive()
+        self.assertEqual(len(self.spawned), 1)
+
+    def test_no_reviver_for_a_team_hub(self):
+        self.assertIsNone(hublocal.reviver({"hub": "https://hub.example.com"}))
+        self.assertIsNone(hublocal.reviver({"hub": "http://127.0.0.1:1", "local": True}))  # not our hub.env
+        self.assertIsNone(hublocal.reviver(None))
+
+    def test_no_reviver_in_codex_command(self):
+        self.local_config()
+        with mock.patch("taskgraph.sandbox.in_codex_command", lambda: True):
+            self.assertIsNone(hublocal.reviver(hubhome.load_config()))
+
+    def test_sync_session_and_login_client_revive(self):
+        from taskgraph import hubcli, hubsync
+        self.local_config()
+        self.up = True
+        hublocal.login_by_key(self.url, "ua")
+        session = hubsync._session(hubhome.load_config(), "ua", 5)
+        self.assertIsNotNone(session.client.revive)
+        self.assertIsNotNone(hubcli._client(self.url, hubhome.load_config(), "ua").revive)
 

@@ -110,8 +110,11 @@ class Client:
     """Requests to one hub. `request` returns (status, JSON body or None, headers)."""
 
     def __init__(self, base_url: str, ca_file: str | None = None, timeout: float = 10.0,
-                 user_agent: str = "flagman-fm") -> None:
+                 user_agent: str = "flagman-fm", revive=None) -> None:
         self.base = base_url.rstrip("/")
+        # revive: called once when the hub cannot be reached at all (nothing was sent), then
+        # the request goes again; fm starts a stopped local hub this way (hublocal.reviver)
+        self.revive = revive
         self.timeout = timeout
         self.user_agent = user_agent
         handlers: list = [_NoRedirect()]
@@ -125,6 +128,16 @@ class Client:
                 headers: dict | None = None):
         """`body` is encoded here; `data` is a body already encoded, sent as it is (a stored
         request resent byte for byte). `headers` adds headers such as Idempotency-Key."""
+        try:
+            return self._request(method, path, body, token, data, headers)
+        except HubUnreachable as exc:
+            revive, self.revive = self.revive, None
+            if revive is None or exc.maybe_sent:
+                raise
+            revive()
+            return self._request(method, path, body, token, data, headers)
+
+    def _request(self, method, path, body, token, data, headers):
         extra = headers or {}
         headers = {"User-Agent": self.user_agent, "Accept": "application/json"}
         if body is not None:

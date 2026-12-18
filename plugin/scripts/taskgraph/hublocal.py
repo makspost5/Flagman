@@ -16,6 +16,7 @@ import socket
 import subprocess
 import sys
 import tarfile
+import time
 import urllib.error
 import urllib.request
 import zipfile
@@ -169,16 +170,226 @@ def is_running(p: Paths) -> bool:
         return False
 
 
+_sleep = time.sleep  # tests replace these two
+_now = time.monotonic
+READY_WAIT = 15.0  # seconds for a started hub to answer /readyz
+STOP_WAIT = 10.0  # seconds for a hub to exit after /api/v1/local/shutdown
+
+
+def _spawn(p: Paths):
+    """Start the hub detached from fm, its console and its job, as hubstate.spawn does."""
+    env = dict(os.environ, FLAGMAN_HUB_CONFIG=str(p.env))
+    log = open(str(p.log), "ab")
+    common = dict(stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, close_fds=True,
+                  cwd=str(p.root), env=env)
+    try:
+        if os.name == "nt":
+            flags = (getattr(subprocess, "DETACHED_PROCESS", 0x8)
+                     | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)
+                     | getattr(subprocess, "CREATE_NO_WINDOW", 0x8000000))
+            breakaway = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x1000000)
+            try:  # out of the job, so that closing the agent's terminal does not stop the hub
+                return subprocess.Popen([str(p.bin), "serve"], creationflags=flags | breakaway, **common)
+            except OSError:
+                return subprocess.Popen([str(p.bin), "serve"], creationflags=flags, **common)
+        return subprocess.Popen([str(p.bin), "serve"], start_new_session=True, **common)
+    finally:
+        log.close()
+
+
+def _log_tail(p: Paths, lines: int = 5) -> str:
+    try:
+        text = p.log.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    return " | ".join(line.strip() for line in text.splitlines()[-lines:] if line.strip())
+
+
+def _no_sandbox(what: str) -> None:
+    from . import sandbox
+    if sandbox.in_codex_command():
+        raise HubFailure("%s starts a program that must outlive this command; run it outside the "
+                         "sandbox (approve leaving it)" % what)
+
+
 def start_hub(p: Paths) -> str:
-    raise NotImplementedError
+    """Start the local hub unless it runs; wait until it answers. Returns its URL."""
+    url = hub_url(p)
+    if not url or not p.bin.exists():
+        raise HubFailure("no local hub is installed; run: fm hub install --local")
+    if is_running(p):
+        return url
+    _no_sandbox("fm hub start")
+    proc = _spawn(p)
+    p.pid.write_text("%d\n" % proc.pid, encoding="ascii")
+    deadline = _now() + READY_WAIT
+    while True:
+        if is_running(p):
+            return url
+        if proc.poll() is not None:
+            raise HubFailure("the hub stopped right after it started: %s (log: %s)"
+                             % (_log_tail(p) or "no output", p.log))
+        if _now() > deadline:
+            raise HubFailure("the hub did not answer at %s within %g s (log: %s)" % (url, READY_WAIT, p.log))
+        _sleep(0.2)
 
 
-def stop_hub(p: Paths) -> bool:
-    raise NotImplementedError
+def _pid(p: Paths) -> int | None:
+    try:
+        text = p.pid.read_text(encoding="ascii").strip()
+    except OSError:
+        return None
+    return int(text) if text.isdigit() else None
+
+
+def _pid_alive(pid: int) -> bool:
+    if os.name == "nt":
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        handle = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            return bool(k32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == 259
+        finally:
+            k32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _is_hub_process(pid: int) -> bool:
+    """Whether pid runs flagman-hub, so that fm never kills a process that took over the number."""
+    try:
+        if os.name == "nt":
+            out = subprocess.run(["tasklist", "/FI", "PID eq %d" % pid, "/FO", "CSV", "/NH"],
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10).stdout
+            return out.decode("utf-8", "replace").lower().startswith('"flagman-hub.exe"')
+        out = subprocess.run(["ps", "-p", str(pid), "-o", "comm="], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, timeout=10).stdout
+        return out.decode("utf-8", "replace").strip().endswith("flagman-hub")
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _kill(pid: int) -> None:
+    import signal
+    os.kill(pid, signal.SIGTERM)  # on Windows: TerminateProcess
+
+
+def _key(p: Paths) -> str:
+    try:
+        return (p.data / KEY_FILE).read_text(encoding="ascii").strip()
+    except OSError as exc:
+        raise HubFailure("cannot read the local hub's key %s: %s" % (p.data / KEY_FILE, exc)) from None
+
+
+def _local_request(p: Paths, path: str, user_agent: str = "flagman-fm") -> dict:
+    url = hub_url(p)
+    client = hubclient.Client(url, timeout=10, user_agent=user_agent)
+    _, body, _ = client.request("POST", path, headers={"Authorization": "Local " + _key(p)})
+    return body or {}
+
+
+def stop_hub(p: Paths, err=None) -> bool:
+    """Stop the local hub: the clean way through /api/v1/local/shutdown, then, if it does not
+    exit, by its process id (only if that process is flagman-hub). False: it was not running."""
+    pid = _pid(p)
+    if not is_running(p) and not (pid and _pid_alive(pid) and _is_hub_process(pid)):
+        _forget_pid(p)
+        return False
+    try:
+        _local_request(p, "/api/v1/local/shutdown")
+    except HubFailure:
+        pass  # the wait below decides
+    deadline = _now() + STOP_WAIT
+    while _now() <= deadline:
+        if not is_running(p) and not (pid and _pid_alive(pid)):
+            _forget_pid(p)
+            return True
+        _sleep(0.2)
+    if pid and _is_hub_process(pid):
+        _kill(pid)
+        _forget_pid(p)
+        if err is not None:
+            err.write("warning: the hub did not stop in %g s; it was ended (pid %d)\n" % (STOP_WAIT, pid))
+        return True
+    raise HubFailure("the hub at %s did not stop in %g s and process %s is not flagman-hub; stop it "
+                     "yourself" % (hub_url(p), STOP_WAIT, pid if pid else "(unknown)"))
+
+
+def _forget_pid(p: Paths) -> None:
+    try:
+        p.pid.unlink()
+    except OSError:
+        pass
 
 
 def login_by_key(url: str, user_agent: str) -> None:
-    raise NotImplementedError
+    """Sign fm in to the local hub with the owner's key, in place of the device flow."""
+    p = paths()
+    body = _local_request(p, "/api/v1/local/token", user_agent)
+    access = hubclient.check_token(body.get("access_token"), "access token")
+    refresh = hubclient.check_token(body.get("refresh_token"), "refresh token")
+    user = hubclient.public_user(body["user"]) if isinstance(body.get("user"), dict) else None
+    hubhome.save_credentials(url, user, refresh, access, hubclient.expires_at(body.get("expires_in")))
+    from . import hubstate
+    hubstate.save_backoff(None)
+    try:
+        if hubstate.marked():
+            hubstate.spawn()
+    except Exception:
+        pass
+
+
+def is_local(config: dict | None) -> bool:
+    """fm is set up for the local hub of this machine."""
+    return bool(config and config.get("local") and config.get("hub") and config["hub"] == hub_url(paths()))
+
+
+def reviver(config: dict | None):
+    """For hubclient.Client(revive=): starts the local hub when fm finds it stopped. None for a
+    team hub and inside a command in Codex's sandbox (the hub would die with the command)."""
+    if not is_local(config):
+        return None
+    from . import sandbox
+    if sandbox.in_codex_command():
+        return None
+    return lambda: start_hub(paths())
+
+
+def _hub_version(p: Paths) -> str | None:
+    try:
+        _, body, _ = hubclient.Client(hub_url(p), timeout=3).request("GET", "/api/v1/info")
+    except HubFailure:
+        return None
+    v = (body or {}).get("hub_version")
+    return hubclient.clean(v, 40) if isinstance(v, str) else None
+
+
+def status_line() -> list:
+    """Lines about the local hub for fm hub status; [] when none is installed."""
+    p = paths()
+    url = hub_url(p)
+    if not url or not p.bin.exists():
+        return []
+    if not is_running(p):
+        return ["local hub: stopped (%s, data in %s); fm starts it when it needs it, or: fm hub start"
+                % (url, p.data)]
+    version = _hub_version(p)
+    lines = ["local hub: running at %s, version %s, data in %s" % (url, version or "?", p.data)]
+    try:
+        plugin = plugin_version()
+    except HubFailure:
+        plugin = None
+    if version and plugin and version != plugin:
+        lines.append("  the plugin is %s; update the hub: fm hub install --local" % plugin)
+    return lines
 
 
 def backup(p: Paths) -> None:
@@ -339,7 +550,7 @@ def _install_local(opts: dict, out, err, user_agent: str) -> int:
         port = pick_port(env_port(p) or DEFAULT_PORT)
     if running:
         backup(p)
-        stop_hub(p)
+        stop_hub(p, err)
     os.replace(str(tmp), str(p.bin))
     write_env(p, port)
     if opts["new_key"]:
@@ -365,4 +576,88 @@ def _install_local(opts: dict, out, err, user_agent: str) -> int:
         hubcli._revoke_quietly(old, config, user_agent)
     out.write("ok: flagman-hub %s runs at %s (data in %s)\n" % (version, url, p.data))
     out.write("web: fm hub open\n")
+    return 0
+
+
+# ---------------------------------------------------------------- start, stop, open, uninstall
+
+
+def start(args: list[str], out) -> int:
+    if args:
+        raise Usage("start takes no arguments")
+    p = paths()
+    was = is_running(p)
+    url = start_hub(p)
+    out.write("ok: running at %s\n" % url if was else "ok: started the hub at %s\n" % url)
+    return 0
+
+
+def stop(args: list[str], out, err) -> int:
+    if args:
+        raise Usage("stop takes no arguments")
+    if stop_hub(paths(), err):
+        out.write("ok: stopped the local hub\n")
+    else:
+        out.write("ok: the local hub is not running\n")
+    return 0
+
+
+def open_web(args: list[str], out, user_agent: str) -> int:
+    if args not in ([], ["--print"]):
+        raise Usage("open takes only --print")
+    config = hubhome.load_config()
+    if not is_local(config):
+        hub = (config or {}).get("hub")
+        raise HubFailure("fm hub open signs you in to the local hub, and fm uses %s; open that in "
+                         "the browser" % hubclient.clean(hub) if hub else
+                         "no local hub is set up; run: fm hub install --local")
+    p = paths()
+    start_hub(p)
+    link = _local_request(p, "/api/v1/local/signin-link", user_agent).get("url")
+    if not isinstance(link, str) or not link.startswith(hub_url(p) + "/"):
+        raise HubFailure("the hub gave no sign-in link")
+    out.write("%s\n(the link works once, for 2 minutes)\n" % link)
+    if not args:
+        import webbrowser
+        webbrowser.open(link)
+    return 0
+
+
+def uninstall(args: list[str], out, err, user_agent: str) -> int:
+    purge = "--purge" in args
+    yes = "--yes" in args
+    if any(a not in ("--purge", "--yes") for a in args):
+        raise Usage("uninstall takes --purge and --yes")
+    p = paths()
+    if purge and not yes:
+        if not sys.stdin or not sys.stdin.isatty():
+            raise Usage("--purge deletes the hub's data (%s); confirm with --yes" % p.data)
+        if input("Delete the local hub's data in %s? [y/N] " % p.data).strip().lower() not in ("y", "yes"):
+            out.write("ok: nothing was removed\n")
+            return 0
+    if p.bin.exists() and hub_url(p):
+        stop_hub(p, err)
+    config = dict(hubhome.load_config() or {})
+    if is_local(config) or config.get("local"):
+        try:
+            creds = hubhome.load_credentials()
+        except Exception:
+            creds = None
+        if creds and creds.get("hub") == config.get("hub"):
+            hubhome.delete_credentials()
+        config.pop("hub", None)
+        config.pop("local", None)
+        hubhome.save_config(config)
+    for f in (p.bin, p.env, p.pid):
+        try:
+            f.unlink()
+        except FileNotFoundError:
+            pass
+    if purge:
+        import shutil
+        shutil.rmtree(str(p.data), ignore_errors=True)
+        out.write("ok: removed the local hub and its data\n")
+    else:
+        out.write("ok: removed the local hub; its data stays in %s (fm hub uninstall --purge removes it)\n"
+                  % p.data)
     return 0

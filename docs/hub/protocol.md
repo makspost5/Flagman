@@ -279,7 +279,8 @@ which only the person's user of the operating system can read; the client sends 
 - `POST /api/v1/local/signin-link`, no body. `200` with `{"url": "http://127.0.0.1:PORT/auth/local?code=...",
   "expires_in": 120}`. Opening the URL in a browser signs it in as the owner once; a used or
   expired code shows a page that says so (`403`).
-- `POST /api/v1/local/shutdown`, no body. `202`, then the hub stops cleanly, as on SIGTERM.
+- `POST /api/v1/local/shutdown`, no body. `202` with `{"stopping": true}`, then the hub stops
+  cleanly, as on SIGTERM.
 
 A missing or wrong key gets `401 unauthorized`; after five wrong keys from one address within
 15 minutes, `429 too_many_requests` until the oldest of them is 15 minutes old. A request to

@@ -11,7 +11,7 @@ from . import hubclient, hubhome
 from .hubclient import HubError, HubFailure, clean
 
 COMMANDS = ("login", "logout", "config", "publish", "link", "status", "unpublish", "sync",
-            "migrate", "install")
+            "migrate", "install", "start", "stop", "open", "uninstall")
 GRAPH_COMMANDS = ("publish", "link", "status", "unpublish")  # take TASK and --root
 LOGIN_TIMEOUT = 10.0  # seconds per request while a person waits at the terminal
 DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
@@ -48,10 +48,18 @@ def run(args: list[str], out, err, user_agent: str, cwd: str = ".",
             return hubmigrate.migrate(rest, cwd, out, err, user_agent)
         except hubsync.HubUsage as exc:
             raise HubUsage(str(exc)) from None
-    if command == "install":
+    if command in ("install", "start", "stop", "open", "uninstall"):
         from . import hublocal
         try:
-            return hublocal.install(rest, out, err, user_agent)
+            if command == "install":
+                return hublocal.install(rest, out, err, user_agent)
+            if command == "start":
+                return hublocal.start(rest, out)
+            if command == "stop":
+                return hublocal.stop(rest, out, err)
+            if command == "open":
+                return hublocal.open_web(rest, out, user_agent)
+            return hublocal.uninstall(rest, out, err, user_agent)
         except hublocal.Usage as exc:
             raise HubUsage(str(exc)) from None
     if command == "login":
@@ -65,7 +73,16 @@ def run(args: list[str], out, err, user_agent: str, cwd: str = ".",
 
 def _client(url: str, config: dict | None, user_agent: str, timeout: float = LOGIN_TIMEOUT):
     return hubclient.Client(url, ca_file=(config or {}).get("ca_file"), timeout=timeout,
+                            revive=_reviver(config, url),
                             user_agent=user_agent)
+
+
+def _reviver(config: dict | None, url: str | None = None):
+    """hublocal.reviver for the local hub only, without importing hublocal otherwise."""
+    if not (config and config.get("local")) or (url and url != config.get("hub")):
+        return None
+    from . import hublocal
+    return hublocal.reviver(config)
 
 
 def _say(out, text: str) -> None:
@@ -91,6 +108,15 @@ def _login(rest: list[str], out, err, user_agent: str) -> int:
     except ValueError as exc:
         where = "" if rest else " (hub in %s)" % hubhome.config_path()
         raise HubUsage("%s%s" % (exc, where)) from None
+    if config and config.get("local") and url == config.get("hub"):
+        from . import hublocal
+        if hublocal.is_local(config):
+            hublocal.start_hub(hublocal.paths())
+            hublocal.login_by_key(url, user_agent)
+            creds = hubhome.load_credentials() or {}
+            login = (creds.get("user") or {}).get("login")
+            _say(out, "ok: signed in to %s%s" % (url, " as @%s" % login if login else ""))
+            return 0
     client = _client(url, config, user_agent)
     _check_hub(client, url)
     if plain_http(url):

@@ -15,6 +15,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/url"
@@ -151,7 +152,9 @@ func (s *Service) localKeyOK(w http.ResponseWriter, r *http.Request) bool {
 		api.Error(w, http.StatusUnauthorized, "unauthorized", "this needs the local owner's key")
 		return false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, localBodyMax)
+	// These requests have no body; read what came anyway, so that closing the connection
+	// with unread bytes does not reset it before the client reads the answer (Windows).
+	_, _ = io.Copy(io.Discard, http.MaxBytesReader(w, r.Body, localBodyMax))
 	return true
 }
 
@@ -234,6 +237,6 @@ func (s *Service) LocalShutdown(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit("local_shutdown", "remote", s.clientAddr(r))
-	w.WriteHeader(http.StatusAccepted)
+	api.JSON(w, http.StatusAccepted, map[string]bool{"stopping": true})
 	go s.cfg.Local.Shutdown()
 }
