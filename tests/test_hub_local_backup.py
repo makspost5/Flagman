@@ -3,6 +3,7 @@ of another hub (a Docker hub of the same person) moved into the local hub."""
 from __future__ import annotations
 
 import io
+import json
 import subprocess
 from unittest import mock
 
@@ -150,7 +151,9 @@ class RestoreTests(BackupRestoreCase):
         for gid in ("g1aaaaaaaaaa", "g3cccccccccc"):
             self.assertEqual(self.entry(gid)["hub"], self.url)
             self.assertEqual(self.entry(gid)["url"], self.url + "/g/" + gid)
-        self.assertEqual(self.entry("g2bbbbbbbbbb")["hub"], OLD)
+        # not in the copy: it moves too, marked gone, so that fm hub publish publishes it here
+        self.assertEqual(self.entry("g2bbbbbbbbbb")["hub"], self.url)
+        self.assertEqual(hubstate.load_state("g2bbbbbbbbbb")["problem"], {"code": "gone"})
         # a graph of another hub stays there, even with its id here, and is not named
         self.assertEqual(self.entry("g4dddddddddd")["hub"], "https://hub.example.com")
         self.assertNotIn("g4dddddddddd", str(self.handed))
@@ -186,8 +189,11 @@ class RestoreTests(BackupRestoreCase):
         hubstate.save_registry(entries)
         inbox = hubjournal.inbox_path("g1aaaaaaaaaa")
         inbox.write_text('{"seq": 10, "kind": "note"}\n{"seq": 30, "kind": "note"}\n', encoding="utf-8")
+        reported = hubstate.state_dir("g1aaaaaaaaaa") / "reported-s1.json"
+        reported.write_text('{"seq": 50}', encoding="utf-8")
         code, out, err = self.restore("--from", OLD, "--yes")
         self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(reported.read_text(encoding="utf-8")), {"seq": 20})
         state = hubstate.load_state("g1aaaaaaaaaa")
         self.assertEqual((state["rev"], state["sent"], state["put"], state["problem"], state["seq"]),
                          (3, None, None, None, 20))

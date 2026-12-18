@@ -578,7 +578,7 @@ def _report(moved: list, gone: list, failed: list, url: str, source, out, err) -
     for entry in gone:
         out.write("  not in the backup: %s (%s)\n" % (entry["folder"], hubclient.clean(entry.get("hub"))))
     if gone:
-        out.write("  publish one here if you want it on this hub: fm hub publish TASK\n")
+        out.write("  publish one again if you want it on this hub: fm hub publish TASK\n")
     from . import hubstate
     if source is None and any(e.get("hub") != url for e in hubstate.load_registry()):
         out.write("  graphs this machine published on another hub of yours (a Docker hub) come over "
@@ -609,8 +609,10 @@ class _WebSession:
         except urllib.error.HTTPError as exc:
             headers = exc.headers if exc.code in (302, 303) else None
             exc.close()
-        except (urllib.error.URLError, OSError, ValueError) as exc:
+        except (urllib.error.URLError, OSError) as exc:
             raise HubFailure("cannot sign in to the hub's pages: %s" % exc) from None
+        except ValueError:  # its text could hold the link's code
+            raise HubFailure("cannot sign in to the hub's pages: the sign-in link is not a URL") from None
         self.cookie = None
         for value in (headers.get_all("Set-Cookie") or []) if headers is not None else []:
             pair = value.split(";", 1)[0].strip()
@@ -658,6 +660,11 @@ def _take_graphs(url: str, source, user_agent: str) -> tuple:
                     web.post("/api/v1/graphs/%s/owner" % gid, {"login": me})
             except hubclient.HubError as exc:
                 if exc.status == 404:
+                    if entry.get("hub") != url:  # fm hub publish then publishes it here
+                        entry.update(hub=url, url="%s/g/%s" % (url, gid), problem=None)
+                        state = hubstate.load_state(gid)
+                        state.update(problem={"code": "gone"}, put=None)
+                        hubstate.save_state(gid, state)
                     gone.append(entry)
                 else:
                     failed.append((entry, str(exc)))
@@ -695,6 +702,13 @@ def _start_over(gid: str, meta: dict) -> None:
         if path.exists():
             hubhome._write_atomic(path, hubjournal._lines(kept), private=True)
     hubstate.save_state(gid, state)
+    for path in hubstate.state_dir(gid).glob("reported-*.json"):  # what agent sessions were told
+        try:
+            seen = hubhome._read_json(path) or {}
+        except hubhome.HomeError:
+            continue
+        if not isinstance(seen.get("seq"), int) or seen["seq"] > last:
+            hubstate._write(path, {"seq": last})
 
 
 # ---------------------------------------------------------------- install

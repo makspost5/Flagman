@@ -95,13 +95,14 @@ publish it again.
 ### Moving from a Docker hub
 
 A backup of a hub you ran in Docker (or of any hub where you published your graphs) goes into
-the local hub the same way, with `--from` and that hub's address as `fm` knew it:
+the local hub the same way, with `--from` and that hub's address: the one `fm hub status`
+shows for those graphs (`published on ...`).
 
 ```
 cd FOLDER-OF-compose.yaml
 docker compose exec hub /flagman-hub backup /backups/hub-move.db
 fm hub install --local --switch
-fm hub restore backups/hub-move.db --from http://127.0.0.1:8081
+fm hub restore backups/hub-move.db --from https://hub.example.com
 ```
 
 In Git Bash put `MSYS_NO_PATHCONV=1` before `docker compose exec`. On Linux the copy in
@@ -115,7 +116,8 @@ and `fm` syncs them with the local hub instead of the old one. Their journals, n
 history come along, with the old author names. Graphs other people published stay theirs, and
 graphs this machine syncs with yet another hub are not touched. If a graph cannot be taken over,
 the others still are and `fm hub restore --from URL` without a file tries again. Once the local
-hub works, stop the Docker hub.
+hub works, stop the Docker hub. A graph that was published there after the copy was taken is
+not in it: `fm hub restore` names it, and `fm hub publish TASK` publishes it on the local hub.
 
 ## How it is protected
 
