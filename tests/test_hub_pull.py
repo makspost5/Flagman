@@ -194,6 +194,46 @@ class PullIntoFolderTests(PullCase):
         self.assertEqual(local["items"][0]["links"],
                          [{"label": "ok", "href": "https://example.org/a"}])
 
+    def answer_snapshot(self, snap: dict) -> None:
+        self.fake.answer("GET /api/v1/graphs/%s/snapshot" % self.gid, (200, {
+            "rev": self.hub_graph()["rev"], "updated_at": "2026-12-09T10:20:11Z",
+            "wait_since": {}, "snapshot": snap}))
+
+    def test_items_linked_to_hub_subgraphs_come_as_links(self):
+        snap = copy.deepcopy(self.hub_graph()["snapshot"])
+        snap["items"][2]["sub"] = "abc123"
+        self.answer_snapshot(snap)
+        code, _, err = self.pull(self.gid, self.other)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(store.load(self.other)["items"][2]["sub"], {"hub": "abc123"})
+
+    def test_a_subgraph_link_keeps_its_stage_before_while_the_hub_links_the_same_graph(self):
+        g = store.load(self.folder)
+        g["items"][2]["sub"] = {"hub": "abc123", "stage_before": 1}
+        (self.folder / "taskgraph.js").write_text(model.dump(g), encoding="utf-8")
+        snap = copy.deepcopy(self.hub_graph()["snapshot"])
+        snap["items"][2]["sub"] = "abc123"
+        self.answer_snapshot(snap)
+        code, _, err = self.pull(self.gid, self.folder)
+        self.assertEqual((code, err), (0, ""))  # the same as this machine would send
+        self.assertEqual(store.load(self.folder)["items"][2]["sub"],
+                         {"hub": "abc123", "stage_before": 1})
+        run(["hub", "unpublish", str(self.folder)])
+        snap["items"][2]["sub"] = "zzz999"
+        self.answer_snapshot(snap)
+        code, _, err = self.pull(self.gid, self.folder, "--overwrite")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(store.load(self.folder)["items"][2]["sub"], {"hub": "zzz999"})
+
+    def test_text_that_looks_like_a_secret_on_the_hub_is_still_taken(self):
+        snap = copy.deepcopy(self.hub_graph()["snapshot"])
+        key = "AKIA" + "ABCDEFGHIJKLMNOP"  # made up, the shape of an AWS key (cut on the hub)
+        snap["items"][2]["summary"] = "see " + key
+        self.answer_snapshot(snap)
+        code, _, err = self.pull(self.gid, self.other)
+        self.assertEqual((code, err), (0, ""))
+        self.assertTrue(store.load(self.other)["items"][2]["summary"].endswith(key))
+
     def test_a_snapshot_that_is_not_a_graph_leaves_no_folder(self):
         self.fake.answer("GET /api/v1/graphs/%s/snapshot" % self.gid, (200, {
             "rev": 3, "updated_at": "2026-12-09T10:20:11Z", "wait_since": {},
@@ -224,6 +264,12 @@ class PullIntoFolderTests(PullCase):
         with self.assertRaises(store.GraphError):
             store.replace(self.folder, helpers.make_graph(), expect=text + " ")
         self.assertEqual((self.folder / "taskgraph.js").read_text(encoding="utf-8"), text)
+
+    def test_arguments_to_paste_back(self):
+        self.assertEqual(hubpull._arg("K-1"), "K-1")
+        self.assertEqual(hubpull._arg("C:\\tasks\\K-1"), "C:\\tasks\\K-1")
+        self.assertEqual(hubpull._arg("my task"), '"my task"')
+        self.assertEqual(hubpull._arg("a&b"), '"a&b"')
 
     def test_links_with_and_without_the_default_port_are_the_same_hub(self):
         self.assertTrue(hubpull._same_hub("https://hub.example:443/g/abc", "https://hub.example"))

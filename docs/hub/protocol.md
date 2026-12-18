@@ -501,7 +501,7 @@ may do: their next `PUT` of the snapshot gets `403 forbidden` (`fm` then stops s
 graph and says who owns it now), and so do their agent entries, archive and delete. Those
 are the new owner's now. The new owner takes the graph into a task folder with
 `fm hub pull GRAPH FOLDER`, which reads the metadata and `GET .../snapshot`, writes the
-snapshot as `taskgraph.js` and syncs the graph from then on; the previous owner's `fm` refuses
+snapshot, cut to the allow-list, as `taskgraph.js` and syncs the graph from then on; the previous owner's `fm` refuses
 it (only the owner's `fm` sends a snapshot). The same command takes a graph of the same owner
 onto a second machine.
 

@@ -233,10 +233,14 @@ def hub_links(local: dict) -> dict:
     return dict(local, items=out)
 
 
-def prepare(local: dict, context: dict, base_rev: int | None = None) -> dict:
+def prepare(local: dict, context: dict, base_rev: int | None = None,
+            scan: bool = True) -> dict:
     """The snapshot fm sends for a local graph, or PrepareError. base_rev None measures the
-    body of POST /graphs; a number, the body of a PUT."""
+    body of POST /graphs; a number, the body of a PUT. scan=False skips the secret scanner,
+    for what comes from the hub (`fm hub pull`): it is there already, and refusing it would
+    only keep the graph out of reach."""
     prep = Preparer(context)
+    check = _check_secret if scan else (lambda value, path: None)
 
     def walk(node: dict, value, path: str):
         """The prepared value, or None when the value must be dropped."""
@@ -278,21 +282,21 @@ def prepare(local: dict, context: dict, base_rev: int | None = None) -> dict:
             return out
         if kind == "string":
             if node.get("cut"):
-                _check_secret(value, path)  # before cutting: a cut must not hide half a token
+                check(value, path)  # before cutting: a cut must not hide half a token
                 value = prep.text(value)
-                _check_secret(value, path)
+                check(value, path)
                 if len(value) > node["max"]:
                     value = value[:node["max"] - 1] + "\u2026"
                 return value
             if node.get("url"):
                 ok = len(value) <= node["max"] and is_url(value) and not SURROGATE.search(value)
                 if ok:
-                    _check_secret(value, path)
+                    check(value, path)
                 return value if ok else None
             if "enum" in node and value not in node["enum"]:
                 return None
             # ids and stage names are never changed: refuse instead
-            _check_secret(value, path)
+            check(value, path)
             if CONTROL.search(value) or SURROGATE.search(value) or "\r" in value:
                 raise PrepareError("invalid", path)
             if len(value) > node.get("max", len(value)):
