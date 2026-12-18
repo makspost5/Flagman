@@ -34,10 +34,14 @@ The hub client tests run a fake hub and proxy from the standard library
 (`tests/fakehub.py`). The TLS tests make a test CA with the `openssl` command; without it
 they are skipped, and with `TASKGRAPH_REQUIRE_OPENSSL=1` that is a failure.
 
-CI (`.github/workflows/tests.yml`) runs the same command on Ubuntu 24.04, macOS and Windows
-with Python 3.9 and 3.13, with `TASKGRAPH_REQUIRE_BROWSER=1` and `TASKGRAPH_REQUIRE_OPENSSL=1`. A pull request needs a green
-matrix. A push to `main` that changes only Markdown files, `docs/` or `LICENSE` does not start
-these tests; a pull request always runs them, because `main` requires them to pass.
+CI (`.github/workflows/tests.yml`) runs the same command with `TASKGRAPH_REQUIRE_BROWSER=1`
+and `TASKGRAPH_REQUIRE_OPENSSL=1`. On main and once a night it runs on Ubuntu 24.04, macOS
+and Windows with Python 3.9 and 3.13. A pull request runs Ubuntu with both, Windows with
+3.9, and macOS with 3.9 only when it changes code that behaves differently there
+(`tools/ci_matrix.py` lists it); one Ubuntu job when it changes only Markdown, `docs/` or
+`LICENSE`. A pull request needs the `tests ok` check, which passes when every job that ran
+passed. Pushes to main that change only Markdown files, `docs/` and `LICENSE` do not start
+CI.
 
 The team hub (`hub/`, Go 1.26 or newer) has its own tests:
 
@@ -46,8 +50,9 @@ cd hub
 go test ./...
 ```
 
-CI (`.github/workflows/hub.yml`) runs them on the same three systems when `hub/` changes,
-then builds the container image and starts it with a read-only root filesystem.
+CI (`.github/workflows/hub.yml`) runs them when `hub/` changes: on Linux and Windows in a
+pull request, on all three systems on main. It then builds the container image and starts it
+with a read-only root filesystem.
 
 The end-to-end test (`tests/test_hub_e2e.py`) runs `fm` against a real hub that signs people
 in through Keycloak. It is skipped unless `FLAGMAN_E2E_HUB` (a built `flagman-hub`) and
