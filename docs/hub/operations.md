@@ -152,6 +152,12 @@ hub, for each of the three setups.
 A restore takes the hub back to the moment of the backup, for everyone:
 
 - Entries hidden since the backup are visible again: hide them again.
+- Sign-ins revoked since the backup work again, until they expire: a web session for up to
+  12 hours after its sign-in, `fm`'s for up to 90 days. Revoke them again on `/tokens` (an
+  admin's **Revoke all** for a person who left). The allowlist and the admin settings are
+  read again at the start, so a person the list keeps out has their sign-ins ended then.
+- Graphs handed over or archived since the backup are back with their previous owner and
+  state: hand them over or archive them again.
 - Snapshots and entries written since then are gone from the hub.
 - The machine that publishes a graph stops sending it, with "the hub holds another version
   of this graph". Every machine with the graph keeps the journal entries it pulled, the
