@@ -50,7 +50,8 @@ class GraphHub:
                 "owner": {"id": g.get("owner_id", "u_1"), "login": g["owner"], "name": None},
                 "created_at": "2026-12-08T07:59:26.123Z", "rev": g["rev"],
                 "updated_at": "2026-12-08T07:59:26.123Z",
-                "owner_synced_at": "2026-12-08T07:59:26.123Z", "last_seq": 0}
+                "owner_synced_at": "2026-12-08T07:59:26.123Z",
+                "last_seq": len(getattr(self, "journal", {}).get(gid, []))}
 
     def create(self, handler, body, _m):
         key = handler.headers.get("Idempotency-Key")

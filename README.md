@@ -223,7 +223,7 @@ What needs you, and what the hub keeps a record of:
 | `fm hub migrate [DIR...] [--dry-run]` | publish every graph found under the folders that the hub does not have yet; `--dry-run` only lists them |
 | `fm hub link [TASK]` / `fm hub status [TASK]` | the graph's link / the hub, who is signed in, sync state, drafts and notes not sent |
 | `fm hub unpublish [TASK] [--delete]` | stop sending the graph; `--delete` also deletes it on the hub |
-| `fm hub pull GRAPH FOLDER` / `fm hub pull [TASK]` `[--overwrite]` | take your graph from the hub (its id or link) into a folder on another machine, which syncs it from then on / take the hub's version of a graph this machine syncs; `--overwrite` replaces changes the hub does not have, kept in `taskgraph.js.bak` |
+| `fm hub pull GRAPH FOLDER` / `fm hub pull [TASK]` `[--overwrite]` | take your graph from the hub (its id or link) into a folder on another machine, which syncs it from then on / take the hub's version of a graph this machine syncs; `--overwrite` replaces changes the hub does not have; a file that changes is kept as `taskgraph.js.bak` |
 
 All hub state is in `~/.flagman`: the settings, the token, which graphs are published and what
 is waiting to be sent. The graph file gets nothing about the hub, so a task folder kept in git

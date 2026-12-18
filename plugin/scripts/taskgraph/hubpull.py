@@ -6,7 +6,8 @@ graph was handed to. `fm hub pull TASK` takes the hub's version of a graph this 
 already syncs: after the other machine sent changes, or to settle a conflict the other way
 than `fm hub publish TASK --overwrite`. Only the owner's fm sends snapshots, so a graph of
 someone else is refused. Local changes the hub does not have are replaced only with
---overwrite, and then the replaced file is kept as taskgraph.js.bak.
+--overwrite; a file that changes is kept as taskgraph.js.bak. What comes from the hub is cut to
+the snapshot allow-list first.
 """
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ import copy
 import urllib.parse
 from pathlib import Path
 
-from . import hubclient, hubprep, hubstate, hubsync, store, subgraphs
+from . import hubclient, hubprep, hubstate, hubsync, model, store, subgraphs
 from .hubclient import HubError, HubFailure
 from .hubsync import HubUsage
 from .model import GraphError
@@ -71,34 +72,104 @@ def _target(arg: str, cwd: str, root: str | None) -> Path:
 def _same_hub(link: str, hub: str) -> bool:
     """The link points into the hub fm is signed in to."""
     a, b = urllib.parse.urlsplit(link), urllib.parse.urlsplit(hub)
-    base = a.path[:a.path.rfind("/g/")].rstrip("/")
-    return (a.scheme.lower(), a.netloc.lower(), base) == \
-        (b.scheme.lower(), b.netloc.lower(), b.path.rstrip("/"))
+    ports = {"http": 80, "https": 443}
+
+    def place(u, path: str) -> tuple:
+        try:
+            port = u.port or ports.get(u.scheme.lower())
+        except ValueError:
+            port = None
+        return u.scheme.lower(), (u.hostname or "").lower(), port, path.rstrip("/")
+    return place(a, a.path[:a.path.rfind("/g/")]) == place(b, b.path)
 
 
-def to_local(snapshot: dict, old: dict | None) -> dict:
-    """The local graph for a snapshot. What never goes to the hub comes from the graph it
-    replaces, by id: items' `files`, sessions' `dir`, and the task folder an item's subgraph
-    link follows."""
-    graph = copy.deepcopy(hubprep.without_nulls(snapshot))
+def _arg(text: str) -> str:
+    """A command line argument as it can be pasted back."""
+    return '"%s"' % text if any(c.isspace() for c in text) or not text else text
+
+
+def received(snapshot: dict) -> dict:
+    """The hub's snapshot cut to the allow-list the way fm checks a snapshot it sends (types,
+    enums, limits, http(s) links only, unknown fields dropped), without replacing any text: what
+    a broken hub sends beyond the protocol, such as `files`, `dir` or a file: link, never
+    reaches the local file."""
+    snap = copy.deepcopy(snapshot)
+    for it in snap.get("items") if isinstance(snap.get("items"), list) else []:
+        if isinstance(it, dict) and "sub" in it:
+            sub = it.pop("sub")
+            if isinstance(sub, str):
+                it["sub"] = {"hub": sub}  # back to the local form prepare() reads
+    try:
+        return hubprep.without_nulls(hubprep.prepare(snap, {}))
+    except hubprep.PrepareError as exc:
+        raise HubFailure("the hub sent a snapshot fm does not take (%s)" % exc) from None
+
+
+_BY_ID = ("items", "sessions", "groups")
+
+
+def _keep(new: dict, sent: dict, old: dict) -> None:
+    """In `new` (from the hub), each value the local graph sends unchanged is taken from the
+    local graph as it is: so a relative link, a full path in a text or a subgraph link's
+    stage_before stay when the hub holds the same as this machine would send."""
+    for key, value in list(new.items()):
+        if key not in old or key not in sent:
+            continue
+        if sent[key] == value:
+            new[key] = copy.deepcopy(old[key])
+        elif key == "task" and isinstance(value, dict) and isinstance(sent[key], dict) \
+                and isinstance(old[key], dict):
+            _keep(value, sent[key], old[key])
+        elif key in _BY_ID and isinstance(value, list) and isinstance(sent[key], list) \
+                and isinstance(old[key], list):
+            sent_rows = {r.get("id"): r for r in sent[key] if isinstance(r, dict)}
+            old_rows = {r.get("id"): r for r in old[key] if isinstance(r, dict)}
+            for row in value:
+                rid = row.get("id")
+                if rid in sent_rows and rid in old_rows:
+                    _keep(row, sent_rows[rid], old_rows[rid])
+
+
+def to_local(snapshot: dict, old: dict | None, sent: dict | None = None) -> dict:
+    """The local graph for a snapshot that went through received(). From the graph it
+    replaces (`old`, which this machine would send as `sent`): every value the hub holds
+    unchanged (_keep), and by id what never goes to the hub: items' `files`, sessions' `dir`,
+    and a link to a local subgraph not published yet."""
+    graph = copy.deepcopy(snapshot)
     old = old or {}
+    if sent is not None:
+        _keep(graph, without_nulls(sent), old)
     items = {it.get("id"): it for it in old.get("items") or [] if isinstance(it, dict)}
     sessions = {s.get("id"): s for s in old.get("sessions") or [] if isinstance(s, dict)}
     for it in graph.get("items") or []:
         prev = items.get(it.get("id")) or {}
         psub = prev.get("sub") if isinstance(prev.get("sub"), dict) else {}
-        hub = it.pop("sub", None)
-        if isinstance(hub, str):
-            it["sub"] = {"task": psub["task"], "hub": hub} \
-                if psub.get("task") and psub.get("hub") == hub else {"hub": hub}
-        elif psub.get("task") and not psub.get("hub"):
-            it["sub"] = dict(psub)  # a local subgraph not published yet
-        it.setdefault("files", list(prev.get("files") or []))
+        sub = it.get("sub")
+        if isinstance(sub, dict) and psub.get("task") and psub.get("hub") == sub.get("hub") \
+                and "task" not in sub:
+            sub["task"] = psub["task"]
+        elif sub is None and psub.get("task") and not psub.get("hub"):
+            it["sub"] = copy.deepcopy(psub)
+        if "files" in prev:
+            it["files"] = copy.deepcopy(prev["files"])
     for s in graph.get("sessions") or []:
         prev = sessions.get(s.get("id")) or {}
-        if prev.get("dir"):
-            s.setdefault("dir", prev["dir"])
+        if "dir" in prev:
+            s["dir"] = prev["dir"]
     return graph
+
+
+without_nulls = hubprep.without_nulls
+
+
+def _read(folder: Path) -> str | None:
+    try:
+        with open(folder / store.FILE, "r", encoding="utf-8", newline="") as fh:
+            return fh.read()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise HubFailure("cannot read %s: %s" % (folder / store.FILE, exc)) from None
 
 
 def _pull(folder: Path, gid: str | None, link: str | None, overwrite: bool, out, err,
@@ -111,6 +182,10 @@ def _pull(folder: Path, gid: str | None, link: str | None, overwrite: bool, out,
     if entry is not None and entry.get("hub") != hub:
         raise HubFailure("%s is published on %s, not on %s; first run: fm hub unpublish %s"
                          % (name, entry.get("hub"), hub, name))
+    if entry is not None and not entry.get("id") and entry.get("create"):
+        raise HubFailure("%s is being published as a new graph and the hub has not answered "
+                         "yet; to drop that and pull instead, first run: fm hub unpublish %s"
+                         % (name, name))
     if gid is None:
         if entry is None or not valid_id(entry.get("id")):
             err.write("error: %s is not published; to take a graph from the hub into a "
@@ -142,7 +217,11 @@ def _pull(folder: Path, gid: str | None, link: str | None, overwrite: bool, out,
         raise HubFailure("the hub sent the graph in a form fm does not know")
     owner = meta.get("owner") if isinstance(meta.get("owner"), dict) else {}
     me = (sess.creds.get("user") or {}).get("id")
-    if me and owner.get("id") and owner["id"] != me:
+    if not isinstance(owner.get("id"), str) or not owner["id"]:
+        raise HubFailure("the hub did not say who owns the graph")
+    if not isinstance(me, str) or not me:
+        raise HubFailure("fm does not know who it is signed in as; sign in again: fm hub login")
+    if owner["id"] != me:
         who = hubclient.clean(owner.get("login") or "", 100)
         raise HubFailure("the graph belongs to %s, and only the owner's fm sends it; a hub "
                          "admin can hand it to you on its page" % ("@" + who if who else
@@ -153,24 +232,27 @@ def _pull(folder: Path, gid: str | None, link: str | None, overwrite: bool, out,
     url = hubclient.clean(url, 500)
     snapshot, rev = got["snapshot"], got["rev"]
     theirs = hubprep.content_hash(snapshot)
+    clean = received(snapshot)
     context = hubsync._context()
 
-    old, mine = None, None
-    had = (folder / store.FILE).is_file()
-    if had:
+    text = _read(folder) if folder.is_dir() else None
+    old, sent, mine = None, None, None
+    if text is not None:
         try:
-            old = store.load(folder)
-            mine = hubprep.content_hash(hubprep.prepare(old, context))
+            old = model.parse(text)
+            sent = hubprep.prepare(old, context)
+            mine = hubprep.content_hash(sent)
         except (GraphError, hubprep.PrepareError):
             pass  # unreadable or not sendable: it is the hub's version only with --overwrite
     state = hubstate.load_state(gid) if entry is not None else {}
     unchanged = entry is not None and mine is not None and mine == state.get("sent") \
         and not state.get("put")  # nothing written here since the last snapshot sent
-    ahead = had and mine != theirs and not unchanged  # the hub lacks something of ours
+    ahead = text is not None and mine != theirs and not unchanged  # the hub lacks some of ours
     if ahead and not overwrite:
+        again = ([gid] if entry is None else []) + [_arg(str(folder))]
         err.write("error: %s has changes the hub does not have (rev %d there). Take the "
                   "hub's version, keeping yours in taskgraph.js.bak: fm hub pull %s --overwrite"
-                  % (name, rev, " ".join(([gid] if entry is None else []) + [str(folder)])))
+                  % (name, rev, " ".join(again)))
         if entry is not None:
             err.write("; or replace the hub's with yours: fm hub publish %s --overwrite" % name)
         err.write("\n")
@@ -178,15 +260,20 @@ def _pull(folder: Path, gid: str | None, link: str | None, overwrite: bool, out,
 
     up_to_date = entry is not None and mine == theirs and state.get("rev") == rev \
         and not state.get("problem") and not state.get("put")
+    graph = to_local(clean, old, sent)
+    problems = model.validate(graph)
+    if problems:
+        raise HubFailure("the hub's version cannot be written as a graph: %s"
+                         % "; ".join(problems))
     if not folder.exists():
         try:
             folder.mkdir()
         except OSError as exc:
             raise HubFailure("cannot create %s: %s" % (folder, exc)) from None
     try:
-        kept = store.replace(folder, to_local(snapshot, old), backup=ahead)
+        kept = store.replace(folder, graph, expect=text)
     except GraphError as exc:
-        raise HubFailure("the hub's version cannot be written as a graph: %s" % exc) from None
+        raise HubFailure(str(exc)) from None
 
     if entry is None:
         entry = {"folder": str(folder.resolve()), "hub": hub, "id": gid, "url": url,
@@ -203,12 +290,16 @@ def _pull(folder: Path, gid: str | None, link: str | None, overwrite: bool, out,
     hubstate.unmark(folder)  # what was written here before is replaced
     hubstate.save_backoff(None)  # the hub answers: paused syncs may go
 
+    # of the web moves, those the hub calls open, and those written after it gave the
+    # metadata (they may be missing from `moves`); the others were taken or overtaken
     moves = got.get("moves") if isinstance(got.get("moves"), dict) else {}
     open_moves = {m["seq"] for m in moves.values() if isinstance(m, dict)
                   and m.get("open") is True and hubsync._is_int(m.get("seq"))}
+    last = meta.get("last_seq") if hubsync._is_int(meta.get("last_seq")) else None
     later = None
     try:
-        hubsync._pull(sess, entry, context, open_moves=open_moves)
+        hubsync._pull(sess, entry, context, move_filter=lambda seq: seq in open_moves or (
+            last is not None and seq > last))
     except hubsync._Later as exc:
         later = str(exc)
 

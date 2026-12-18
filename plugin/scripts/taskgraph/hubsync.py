@@ -360,8 +360,8 @@ def _send_outbox(sess: hubclient.Session, gid: str) -> None:
 
 
 def _pull(sess: hubclient.Session, entry: dict, context: dict,
-          open_moves: set | None = None) -> None:
-    """Pull journal entries after the cursor into the inbox (hubjournal.absorb; open_moves
+          move_filter=None) -> None:
+    """Pull journal entries after the cursor into the inbox (hubjournal.absorb; move_filter
     as there)."""
     gid = entry["id"]
     state = hubstate.load_state(gid)
@@ -395,7 +395,7 @@ def _pull(sess: hubclient.Session, entry: dict, context: dict,
     if not failure:
         state["pulled_at"] = time.time()
     hubjournal.absorb(gid, state, got, entry["folder"], context, user.get("id"),
-                      open_moves=open_moves)
+                      move_filter=move_filter)
     hubstate.save_state(gid, state)
     if failure:
         raise failure

@@ -14,9 +14,11 @@ All notable changes to Flagman are listed here. The format follows
   second machine and the person a graph was handed to can take it up; `fm hub pull TASK` takes
   the hub's version of a graph this machine syncs, also to settle a conflict the other way than
   `fm hub publish TASK --overwrite`. Changes the hub does not have are replaced only with
-  `--overwrite` and kept in `taskgraph.js.bak`; a graph of someone else is refused. Items'
-  files, session folders and links to local subgraphs stay from the graph replaced. Of the web
-  moves in the journal, only those the hub still calls open are applied.
+  `--overwrite`; a file that changes is kept as `taskgraph.js.bak`. A graph of someone else is
+  refused. What comes from the hub is cut to the snapshot allow-list; values the hub holds as
+  this machine would send them stay as written locally (relative links, full paths), and so do
+  items' files, session folders and links to local subgraphs. Of the web moves in the journal,
+  only those the hub still calls open, or wrote while the command ran, are applied.
 - A local hub without Docker (#119): `fm hub install --local` downloads the hub of the plugin's
   version, checks the release's signature with the key shipped in the plugin, and runs it on
   127.0.0.1 in the hub's new local mode (`FLAGMAN_HUB_LOCAL=1`: one owner who signs in with a key

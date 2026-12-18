@@ -181,10 +181,21 @@ def update(folder: Path, change: Callable[[dict], str],
     return graph, msg
 
 
-def replace(folder: Path, graph: dict, backup: bool = False) -> bool:
+_ANY = object()
+
+
+def _same(text: str, graph: dict) -> bool:
+    try:
+        return model.parse(text) == graph
+    except GraphError:
+        return False
+
+
+def replace(folder: Path, graph: dict, expect=_ANY) -> bool:
     """Write `graph` as it is, without a new rev or history line (`fm hub pull`: the hub's
-    version replaces the local one). With `backup`, a different file that was there is kept as
-    taskgraph.js.bak first. True when such a copy was written. No sync is started."""
+    version replaces the local one). A different file that was there is kept as
+    taskgraph.js.bak first; True when such a copy was written. `expect`: the text the caller
+    read (None: no file), refused when the file is not that any more. No sync is started."""
     folder = Path(folder)
     problems = model.validate(graph)
     if problems:
@@ -201,7 +212,11 @@ def replace(folder: Path, graph: dict, backup: bool = False) -> bool:
             old = None
         except OSError as exc:
             raise GraphError("cannot read %s: %s" % (path, exc)) from None
-        kept = backup and old is not None and old != text
+        if expect is not _ANY and old != expect:
+            raise GraphError("%s changed meanwhile; run the command again" % path)
+        if old is not None and _same(old, graph):
+            return False  # the same graph: the file stays as it is, key order and all
+        kept = old is not None and old != text
         if kept:
             _write(folder / (FILE + ".bak"), old)
         _write(path, text)

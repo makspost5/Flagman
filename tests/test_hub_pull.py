@@ -4,10 +4,13 @@ rules of publish."""
 from __future__ import annotations
 
 import copy
+import time
+from pathlib import Path
 
-from tests.test_hub_client import run
+from tests.test_hub_client import TOKENS, run
+from tests import helpers
 from tests.test_hub_journal import JournalTestCase
-from taskgraph import hubjournal, hubprep, hubstate, store
+from taskgraph import hubhome, hubjournal, hubprep, hubpull, hubstate, model, store
 
 
 def sent_hash(folder) -> str:
@@ -18,11 +21,11 @@ class PullCase(JournalTestCase):
     def hub_graph(self) -> dict:
         return self.graph_hub.graphs[self.gid]
 
-    def change_on_hub(self, summary: str) -> None:
-        """What the other machine sends: item 3 with a new summary."""
+    def change_on_hub(self, summary: str, item: str = "3") -> None:
+        """What the other machine sends: an item with a new summary."""
         g = self.hub_graph()
         snap = copy.deepcopy(g["snapshot"])
-        next(i for i in snap["items"] if i["id"] == "3")["summary"] = summary
+        next(i for i in snap["items"] if i["id"] == item)["summary"] = summary
         g["snapshot"], g["rev"] = snap, g["rev"] + 1
 
     def pull(self, *args):
@@ -51,7 +54,7 @@ class PullIntoFolderTests(PullCase):
         state = hubstate.load_state(self.gid)
         self.assertEqual((state["rev"], state["problem"], state["put"]), (rev, None, None))
         local = store.load(self.other)
-        self.assertTrue(all(it["files"] == [] for it in local["items"]))
+        self.assertTrue(all("files" not in it for it in local["items"]))
         self.assertTrue(all("dir" not in s for s in local["sessions"]))
         self.assertFalse((self.other / "taskgraph.js.bak").exists())
         before = len(self.puts())
@@ -113,7 +116,8 @@ class PullIntoFolderTests(PullCase):
     def test_what_never_goes_to_the_hub_stays_from_the_graph_replaced(self):
         g = store.load(self.folder)
         g["items"][0]["files"] = ["src/a.py"]
-        store.replace(self.folder, g)  # no new rev: files are not sent, the hub has the same
+        # no new rev: files are not sent, so the hub holds the same graph
+        (self.folder / "taskgraph.js").write_text(model.dump(g), encoding="utf-8")
         code, _, err = self.pull(self.gid, self.folder)
         self.assertEqual((code, err), (0, ""))
         local = store.load(self.folder)
@@ -154,6 +158,80 @@ class PullIntoFolderTests(PullCase):
         self.assertEqual([e["seq"] for e in hubjournal.load_inbox(self.gid)], [1, 2])
         self.assertEqual(hubstate.load_state(self.gid)["seq"], 2)
 
+    def test_a_move_written_after_the_metadata_is_applied_though_not_in_moves(self):
+        snap = self.hub_graph()["snapshot"]
+        self.graph_hub.move(self.gid, "3", ("todo", -1), ("doing", 0))  # seq 1, over
+
+        def late(_handler, _body):  # seq 2 comes between the metadata and the snapshot
+            self.graph_hub.move(self.gid, "4", ("todo", -1), ("doing", 0))
+            return 200, {"rev": self.hub_graph()["rev"], "updated_at": "2026-12-09T10:20:11Z",
+                         "wait_since": {}, "snapshot": snap,
+                         "moves": {"3": {"seq": 1, "open": False, "taken_rev": None}}}
+        self.fake.answer("GET /api/v1/graphs/%s/snapshot" % self.gid, late)
+        self.assertEqual(self.pull(self.gid, self.other)[0], 0)
+        items = {it["id"]: it for it in store.load(self.other)["items"]}
+        self.assertEqual(items["3"]["status"], "todo")
+        self.assertEqual(items["4"]["status"], "doing")
+
+    def test_what_a_broken_hub_sends_beyond_the_allow_list_never_reaches_the_file(self):
+        snap = copy.deepcopy(self.hub_graph()["snapshot"])
+        snap["zzz"] = "unknown"
+        snap["task"]["links"] = [{"label": "share", "href": "file://evil/share/x"}]
+        snap["sessions"][0]["dir"] = "../../.."
+        snap["items"][0]["files"] = ["\\\\evil\\share\\doc.md"]
+        snap["items"][0]["links"] = [{"label": "x", "href": "javascript:alert(1)"},
+                                     {"label": "ok", "href": "https://example.org/a"}]
+        self.fake.answer("GET /api/v1/graphs/%s/snapshot" % self.gid, (200, {
+            "rev": self.hub_graph()["rev"], "updated_at": "2026-12-09T10:20:11Z",
+            "wait_since": {}, "snapshot": snap}))
+        code, _, err = self.pull(self.gid, self.other)
+        self.assertEqual((code, err), (0, ""))
+        local = store.load(self.other)
+        self.assertNotIn("zzz", local)
+        self.assertEqual(local["task"]["links"], [])
+        self.assertTrue(all("dir" not in s for s in local["sessions"]))
+        self.assertNotIn("files", local["items"][0])
+        self.assertEqual(local["items"][0]["links"],
+                         [{"label": "ok", "href": "https://example.org/a"}])
+
+    def test_a_snapshot_that_is_not_a_graph_leaves_no_folder(self):
+        self.fake.answer("GET /api/v1/graphs/%s/snapshot" % self.gid, (200, {
+            "rev": 3, "updated_at": "2026-12-09T10:20:11Z", "wait_since": {},
+            "snapshot": {"version": 1, "items": ["not an item"]}}))
+        code, _, err = self.pull(self.gid, self.other)
+        self.assertEqual(code, 1)
+        self.assertIn("error:", err)
+        self.assertFalse(self.other.exists())
+        self.assertEqual(hubstate.load_registry(), [])
+
+    def test_without_knowing_who_is_signed_in_nothing_is_taken(self):
+        hubhome.save_credentials(self.fake.url, None, TOKENS[1], TOKENS[0], time.time() + 3000)
+        code, _, err = self.pull(self.gid, self.other)
+        self.assertEqual(code, 1)
+        self.assertIn("fm does not know who it is signed in as", err)
+        self.assertFalse(self.other.exists())
+
+    def test_a_folder_whose_publish_has_no_answer_yet(self):
+        hubstate.save_registry([{"folder": str(self.folder.resolve()), "hub": self.fake.url,
+                                 "id": None, "url": None, "problem": None,
+                                 "create": {"key": "k", "body": "{}", "reached_at": None}}])
+        code, _, err = self.pull(self.gid, self.folder)
+        self.assertEqual(code, 1)
+        self.assertIn("K-1 is being published as a new graph", err)
+
+    def test_a_file_written_while_the_command_ran_is_not_replaced(self):
+        text = (self.folder / "taskgraph.js").read_text(encoding="utf-8")
+        with self.assertRaises(store.GraphError):
+            store.replace(self.folder, helpers.make_graph(), expect=text + " ")
+        self.assertEqual((self.folder / "taskgraph.js").read_text(encoding="utf-8"), text)
+
+    def test_links_with_and_without_the_default_port_are_the_same_hub(self):
+        self.assertTrue(hubpull._same_hub("https://hub.example:443/g/abc", "https://hub.example"))
+        self.assertTrue(hubpull._same_hub("https://hub.example/x/g/abc", "https://hub.example/x/"))
+        self.assertFalse(hubpull._same_hub("http://hub.example:8080/g/abc",
+                                           "http://hub.example:8081"))
+        self.assertFalse(hubpull._same_hub("https://hub.example/g/abc", "http://hub.example"))
+
 
 class PullPublishedTests(PullCase):
     """This machine syncs the graph; the other machine sent changes."""
@@ -166,13 +244,32 @@ class PullPublishedTests(PullCase):
         self.assertIn("holds the hub's version (rev %d)" % rev, out)
         self.assertEqual(next(i for i in store.load(self.folder)["items"]
                               if i["id"] == "3")["summary"], "from the other machine")
-        self.assertFalse((self.folder / "taskgraph.js.bak").exists())
+        self.assertTrue((self.folder / "taskgraph.js.bak").exists())  # any file replaced
         self.assertEqual(self.state()["rev"], rev)
         before = len(self.puts())
         run([str(self.folder), "done", "3"])
         self.sync()
         self.assertEqual(self.puts()[before]["body"]["base_rev"], rev)
         self.assertIsNone(self.state()["problem"])
+
+    def test_what_the_hub_holds_as_this_machine_sends_it_stays_as_written_here(self):
+        home_path = str(Path.home() / "notes" / "x.md")
+
+        def change(g):
+            it = next(i for i in g["items"] if i["id"] == "3")
+            it["summary"] = "see " + home_path
+            it["links"] = [{"label": "plan", "href": "docs/plan.md"}]
+            return "local"
+        store.update(self.folder, change)
+        self.sync()  # the hub holds what this machine sends: ~ for the home, no relative link
+        self.assertIsNone(self.state()["problem"])
+        self.change_on_hub("from the other machine", item="4")
+        code, _, err = self.pull(self.folder)
+        self.assertEqual((code, err), (0, ""))
+        items = {it["id"]: it for it in store.load(self.folder)["items"]}
+        self.assertEqual(items["3"]["summary"], "see " + home_path)
+        self.assertEqual(items["3"]["links"], [{"label": "plan", "href": "docs/plan.md"}])
+        self.assertEqual(items["4"]["summary"], "from the other machine")
 
     def test_nothing_new_on_the_hub(self):
         code, out, err = self.pull(self.folder)
