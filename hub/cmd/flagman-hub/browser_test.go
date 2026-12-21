@@ -175,6 +175,8 @@ func TestGraphPageInBrowser(t *testing.T) {
 				"deps": []any{map[string]any{"id": "__proto__"}}},
 			map[string]any{"id": "__proto__", "title": "Cycle two", "stage": -1, "status": "todo",
 				"deps": []any{map[string]any{"id": "constructor"}}},
+			map[string]any{"id": "W1", "title": "Asks", "stage": 1, "status": "wait-me", "wait": "Now?",
+				"deps": []any{map[string]any{"id": "constructor"}}},
 		},
 		"conflicts": []any{map[string]any{"a": "A1", "b": odd, "why": xss("why")}},
 		"history": []any{
@@ -183,7 +185,11 @@ func TestGraphPageInBrowser(t *testing.T) {
 			map[string]any{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add " + xss("history")},
 			map[string]any{"rev": 4, "at": "broken", "msg": "start constructor status=doing"},
 			map[string]any{"rev": 5, "at": "2999-12-31T12:00:00", "msg": "added __proto__ 'Cycle two'"},
-			map[string]any{"rev": 6, "at": "2001-01-01T00:00:00", "msg": "set A1 summary=updated"},
+			map[string]any{"rev": 6, "at": time.Now().Add(-125 * time.Minute).Format("2006-01-02T15:04:05"), "msg": "ask W1 status=wait-me wait=Now?"},
+			// a stage step within the same status does not restart its clock
+			map[string]any{"rev": 7, "at": time.Now().Add(-5 * time.Minute).Format("2006-01-02T15:04:05"), "msg": "set W1 stage=in review status=wait-me"},
+			// "ready" and "blocked" are derived from other items: their age is unknown
+			map[string]any{"rev": 8, "at": time.Now().Add(-125 * time.Minute).Format("2006-01-02T15:04:05"), "msg": "added constructor 'Cycle one'"},
 		},
 	}
 	code, out := as("ivan", "POST", "/api/v1/graphs", map[string]any{"snapshot": snapshot})
@@ -360,7 +366,7 @@ func TestGraphPageInBrowser(t *testing.T) {
 	for _, want := range []string{
 		`data-rev="1"`,
 		`data-language="profile"`,
-		`id="completed">0 / 4`, `id="remaining">Remaining 4`, `id="percentage">0%`,
+		`id="completed">0 / 5`, `id="remaining">Remaining 5`, `id="percentage">0%`,
 		`class="diagram"`, `id="infoBar"`,
 		"Answered, waiting for the agent",
 		"Which way? &lt;img src=/xss-hit?wait",     // the question, as text
@@ -457,8 +463,8 @@ func TestGraphPageInBrowser(t *testing.T) {
 	if !strings.Contains(quiet, `class="itemNotes"`) || strings.Contains(quiet, `data-move="stage"`) || strings.Contains(quiet, `class="recent"`) || strings.Contains(quiet, `<div class="write"><textarea`) {
 		t.Error("expected compact task notes without a stage selector, empty history or open editor")
 	}
-	if n := strings.Count(html, `<g class="node `); n != 4 {
-		t.Errorf("%d nodes in the graph, want 4", n)
+	if n := strings.Count(html, `<g class="node `); n != 5 {
+		t.Errorf("%d nodes in the graph, want 5", n)
 	}
 	if t.Failed() {
 		t.Logf("page:\n%s\nbrowser:\n%s", html, stderr)
@@ -619,8 +625,8 @@ var catalogJS = `(function () {
   function check() {
     var card = document.querySelector("#listing.maps .project");
     if (!card) { setTimeout(check, 50); return; }
-    var sample = card.querySelectorAll(".mini g").length === 4 && card.querySelector(".miniEdge") &&
-      card.querySelector(".numbers").textContent === "0 / 4";
+    var sample = card.querySelectorAll(".mini g").length === 5 && card.querySelector(".miniEdge") &&
+      card.querySelector(".numbers").textContent === "0 / 5";
     document.querySelector('#layouts [value="table"]').click();
     var table = document.querySelector("#listing.table .project");
     var lists = performance.getEntriesByType("resource").filter(function (e) {
@@ -794,6 +800,21 @@ var viewJS = `(function () {
       }
     }
     reset();
+    const ink = t => { const b = t.getBBox(); return [b.x, b.y + b.height * .22, b.x + b.width, b.y + b.height * .84]; };
+    for (const dir of ["tb", "lr"]) {
+      click('[data-dir="' + dir + '"]');
+      for (const size of ["s", "m", "l"]) for (const fill of ["brief", "normal", "full"]) for (const font of ["s", "m", "l"]) {
+        choose("cards", size); choose("fill", fill); choose("font", font);
+        result.view = ["overlap", dir, size, fill, font].join(" ");
+        if (document.querySelector("#graph .ntitle[textLength], #graph .nsummary[textLength], .viewSample .ntitle[textLength]")) return;
+        const marks = Array.from(card().querySelectorAll("text, .sd"), ink);
+        for (let i = 0; i < marks.length; i++) for (let j = 0; j < i; j++) {
+          const a = marks[i], b = marks[j];
+          if (a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]) return;
+        }
+      }
+    }
+    reset();
     result.view = "cards";
     click('[data-zoom="in"]');
     const graph = document.getElementById("graph");
@@ -803,10 +824,12 @@ var viewJS = `(function () {
     const moved = vb();
     choose("font", "l");
     if (vb() !== moved) return;
+    choose("font", "m");
+    const phone = matchMedia("(max-width: 740px)").matches;
     choose("cards", "l");
     const fitted = vb();
     click('[data-zoom="fit"]');
-    if (attr("width") !== 248 || attr("height") !== 92 || fitted === moved || fitted !== vb()) return;
+    if (attr("width") !== 248 || attr("height") !== (phone ? 102 : 92) || fitted === moved || fitted !== vb()) return;
     result.view = "brief";
     choose("cards", "m");
     choose("fill", "brief");
@@ -814,26 +837,27 @@ var viewJS = `(function () {
         dialog.querySelector(".viewSample .nmeta")) return;
     choose("cards", "s");
     const title = card().querySelector(".ntitle").getBBox();
-    if (attr("width") !== 176 || attr("height") !== 46 || title.y + title.height > 46) return;
+    if (attr("width") !== 176 || attr("height") !== (phone ? 55 : 46) || title.y + title.height > attr("height")) return;
     click('[data-dir="tb"]');
-    if (attr("width") !== 160 || attr("height") !== 46) return;
+    if (attr("width") !== 160 || attr("height") !== (phone ? 55 : 46)) return;
     result.view = "full";
     choose("fill", "full");
+    const status = () => document.querySelector('#graph [data-id="W1"] .nstate').textContent;
     result.view = "bounds";
     for (const text of card().querySelectorAll("text")) {
       const bounds = text.getBBox();
       if (bounds.y < 0 || bounds.y + bounds.height > attr("height")) return;
     }
-    result.view = "full";
-    if (attr("height") !== 82 || card().querySelectorAll(".ntitle").length !== 2 ||
-        !card().querySelector(".nstate").textContent.endsWith(" · 2 h")) return;
-    for (const other of graph.querySelectorAll('.node:not([data-id="A1"]) .nstate')) {
+    result.view = "full " + status();
+    if (attr("height") !== (phone ? 95 : 82) || card().querySelectorAll(".ntitle").length !== 2 ||
+        status() !== "Waiting · 2 h") return;
+    for (const other of graph.querySelectorAll('.node:not([data-id="W1"]) .nstate')) {
       if (/·|NaN/.test(other.textContent)) return;
     }
     back();
     dialog.querySelector('[lang="ru"]').click();
     open();
-    if (!card().querySelector(".nstate").textContent.endsWith(" · 2 ч")) return;
+    if (!status().endsWith(" · 2 ч")) return;
     back();
     dialog.querySelector('[lang="en"]').click();
     open();
@@ -847,10 +871,13 @@ var viewJS = `(function () {
     if (!defaults()) return;
     sync(key, JSON.stringify(saved));
     if (root.gfont !== "l" || root.fill !== "full") return;
-    for (const invalid of ["{", "null", '{"font":"l","extra":1}', '{"font":"l","fill":"?"}']) {
+    for (const invalid of ["{", "null", '{"extra":1}', '{"fill":"?"}']) {
       sync(key, invalid);
       if (!defaults()) return;
     }
+    // one unknown choice, say from a newer hub, does not drop the others
+    sync(key, '{"font":"l","fill":"?","extra":1}');
+    if (root.gfont !== "l" || root.fill !== "normal") return;
     reset();
     result.view = "private";
     const descriptor = Object.getOwnPropertyDescriptor(window, "localStorage");

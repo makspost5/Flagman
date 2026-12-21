@@ -104,14 +104,16 @@ to see the rest of a large graph.
 
 - **Brief** shows the item ID and title. The border color indicates status.
 - **Normal** adds the group, session, stage markers and status label.
-- **Full** allows two title lines by default and shows time in the current status when a recent
-  snapshot history entry records it. Linked subgraphs omit the time. The owner's timestamps
+- **Full** allows two title lines by default and shows how long the item has been in progress,
+  in review, waiting for an answer or done, when a recent snapshot history entry records it.
+  If the time does not fit, point at the card to see it. Items that wait for others or are
+  ready to start, answered questions and linked subgraphs have no time. The owner's timestamps
   have no time zone, so the browser reads them as local time. Estimates can differ across
   time zones.
 
 **Large** cards use larger text at every font setting. They fit two title lines in **Brief**
 and **Normal**, or three in **Full**. In **Normal** and **Full**, spare lines show the
-item summary when available.
+item summary when available. Cards grow taller when a larger font needs the room.
 
 Your choices apply to this account in this browser. If browser storage is disabled, they
 last until you reload. **Reset** restores the graph defaults and leaves language and theme

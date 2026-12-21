@@ -67,9 +67,9 @@
 .sampleDone { fill: var(--done); }
 .sampleTick { fill: none; stroke: light-dark(white, #131522); stroke-width: 2.5; }
 .sampleWait { fill: var(--node); stroke: var(--wait); stroke-width: 3; }
-.head { opacity: var(--edge-op); }
-.head.met { fill: var(--met); }
-.head.unmet { fill: var(--unmet); }
+.viewSample .head { opacity: var(--edge-op); }
+.viewSample .head.met { fill: var(--met); }
+.viewSample .head.unmet { fill: var(--unmet); }
 @media (min-width: 960px) {
   .preferences.editing[open] { margin-right: 20px; }
   .preferences.editing::backdrop { background: transparent; }
@@ -117,7 +117,7 @@
 [data-gfont="l"] .diagram { --gf: 1.15; }
 [data-arrows="thin"] .diagram { --edge-w: 1px; }
 [data-arrows="thick"] .diagram { --edge-w: 2.4px; }
-[data-contrast="soft"] .diagram { --edge-op: .22; --border-w: .85; --muted: #707789; }
+[data-contrast="soft"] .diagram { --edge-op: .22; --border-w: .85; --muted: #6d7486; }
 [data-contrast="high"] .diagram { --edge-op: .95; --border-w: 2.4; --muted: #404553; }
 [data-theme="dark"][data-contrast="soft"] .diagram { --muted: #989ead; }
 [data-theme="dark"][data-contrast="high"] .diagram { --muted: #d5d9e3; }
@@ -131,6 +131,7 @@
 [data-gfont="s"] .diagram .ntitle { font-weight: 450; }
 [data-gfont="l"] .diagram .ntitle { font-weight: 750; }
 [data-arrows="thick"] .diagram :is(.edge, .head):not(.dim, .hl) { opacity: max(.68, var(--edge-op)); }
+.fontProbe { display: none; }
 .diagram { --title-size: 13.5px; --label-size: 11px; }
 [data-cards="l"] .diagram { --title-size: 16.5px; --label-size: 13px; }
 .nid { font: 600 calc(var(--label-size) * var(--gf)) ui-monospace, monospace; }

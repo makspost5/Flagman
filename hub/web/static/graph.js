@@ -25,6 +25,7 @@
       title: "Граф", archived: "В архиве",
       state: { "wait-me": "Ждёт ответа", doing: "В работе", review: "На ревью", ready: "Можно начать", blocked: "Ждёт других", done: "Готово",
         todo: "Не начата" },
+      waits: "Ждёт",
       answered: "Ответ получен, ждёт агента",
       due: "срок",
       count: function (n) { return "пунктов " + n; },
@@ -46,7 +47,7 @@
       allGraphs: "Все графы", tabGraph: "Граф", tabList: "Список",
       dirLr: "→ Слева направо", dirLrTip: "Зависимости слева направо",
       dirTb: "↓ Сверху вниз", dirTbTip: "Зависимости сверху вниз",
-      zoomIn: "Приблизить", zoomOut: "Отдалить", fit: "Вписать", fitTip: "Показать весь граф",
+      zoomIn: "Приблизить", zoomOut: "Отдалить", fit: "Вписать", fitTip: "Вписать граф, не мельче 60%",
       help: "колесо — масштаб · зажать и тянуть — двигать · клик по пустому месту — снять выделение",
       empty: "Пунктов пока нет.",
       waiting: "Ждут ответа:", answeredList: "Ответ получен, ждут агента:", inReview: "На ревью:",
@@ -108,6 +109,7 @@
       title: "Graph", archived: "Archived",
       state: { "wait-me": "Waiting for an answer", doing: "In progress", review: "In review", ready: "Ready to start", blocked: "Waiting on others",
         done: "Done", todo: "Not started" },
+      waits: "Waiting",
       answered: "Answered, waiting for the agent",
       due: "due",
       count: function (n) { return n + " items"; },
@@ -129,7 +131,7 @@
       allGraphs: "All graphs", tabGraph: "Graph", tabList: "List",
       dirLr: "→ Left to right", dirLrTip: "Dependencies left to right",
       dirTb: "↓ Top to bottom", dirTbTip: "Dependencies top to bottom",
-      zoomIn: "Zoom in", zoomOut: "Zoom out", fit: "Fit", fitTip: "Show the whole graph",
+      zoomIn: "Zoom in", zoomOut: "Zoom out", fit: "Fit", fitTip: "Fit the graph, no smaller than 60%",
       help: "wheel — zoom · press and drag — move · click on empty space — clear selection",
       empty: "No items yet.",
       waiting: "Waiting for an answer:", answeredList: "Answered, waiting for the agent:", inReview: "In review:",
@@ -393,16 +395,16 @@
   });
 
   // SVG text does not ellipsize. Keep long ids, translations and stage counts inside their node.
-  // Measure labels together, then constrain the ones that would overlap.
+  // Titles are cut to measured width in fmCard; here the short labels that would overlap shrink.
   function sizeNodes() {
     if (!box.clientWidth) return;
-    const limits = { nid: 0.4, nmeta: 0.48, ntitle: 0.89, nsummary: 0.89, nstate: 0.54 };
+    const limits = { nid: 0.4, nmeta: 0.48 };
     const changes = [];
     box.querySelectorAll("text[textLength]").forEach(function (t) { t.removeAttribute("textLength"); });
     box.querySelectorAll(".node").forEach(function (node) {
       const width = Number(node.querySelector(".box").getAttribute("width"));
-      node.querySelectorAll("text").forEach(function (txt) {
-        const limit = width * limits[txt.classList.contains("nstate") ? "nstate" : txt.classList[0]];
+      node.querySelectorAll(".nid, .nmeta").forEach(function (txt) {
+        const limit = txt.classList.contains("nstate") ? stateRoom(width) : width * limits[txt.classList[0]];
         if (txt.getComputedTextLength() > limit) changes.push([txt, limit]);
       });
     });
@@ -411,6 +413,9 @@
       pair[0].setAttribute("lengthAdjust", "spacingAndGlyphs");
     });
   }
+
+  // Between the stage markers and the right edge of the card.
+  function stateRoom(width) { return width - 32 - STAGES.length * window.fmStageStep(width, STAGES.length || 1, details === "full"); }
 
   function langOf() {
     return view.lang === "ru" ? "ru" : "en";
@@ -516,25 +521,33 @@
     return a;
   }
 
-  // Snapshot history is oldest first. fm writes local wall time without a zone.
+  // When each item got its current status, by the snapshot's history (oldest first). A step to
+  // another stage within the same status keeps the time. fm writes local time without a zone.
   function statusTimes() {
     const times = new Map();
+    const note = function (id, status, at) {
+      const was = times.get(id);
+      if (!was || was.status !== status) times.set(id, { status, at });
+    };
     for (const row of Array.isArray(G.history) ? G.history : []) {
       if (!row || typeof row.msg !== "string") continue;
       const at = typeof row.at === "string" ? Date.parse(row.at) : NaN;
-      const [action, id] = row.msg.split(/\s+/, 2);
-      if (["start", "done", "ask", "next", "added"].includes(action) ||
-          /^set \S+ (?:stage=\S+ )?status=\S+/.test(row.msg)) {
-        times.set(id, at);
-      } else {
-        // A single sync may apply several moves from the hub.
-        for (const move of row.msg.split("; ")) {
-          const match = /^(\S+) (?:doing|review|wait-me|done|todo), stage .*: moved on the hub by @/.exec(move);
-          if (match) times.set(match[1], at);
-        }
+      const set = /^(?:set|start|done|ask|next) (\S+) (?:stage=.*? )?status=([\w-]+)/.exec(row.msg);
+      if (set) { note(set[1], set[2], at); continue; }
+      // A single sync may apply several moves from the hub.
+      for (const move of row.msg.split("; ")) {
+        const moved = /^(\S+) (doing|review|wait-me|done|todo), stage .*: moved on the hub by @/.exec(move);
+        if (moved) note(moved[1], moved[2], at);
       }
     }
     return times;
+  }
+  // Minutes in the current status. "Ready" and "blocked" come from other items and an answer
+  // from the journal, so the history does not say when they began.
+  function statusAge(it) {
+    const since = it.sub == null && it.status !== "todo" && !it.answered ? it.since : null;
+    const age = since && since.status === it.status ? Math.floor((Date.now() - since.at) / 60000) : 0;
+    return age >= 1 ? " · " + tr.span(age) : "";
   }
 
   function buildModel() {
@@ -547,7 +560,7 @@
     const times = statusTimes();
     G.items.forEach(function (it) {
       it.state = stateOf(it);
-      it.since = it.sub == null ? times.get(it.id) : undefined;
+      it.since = times.get(it.id);
     });
     (G.sessions || []).forEach(function (x) { x.state = sessionStateOf(x); });
     dependents = dict(); G.items.forEach(function (it) { (it.deps || []).forEach(function (d) { (dependents[d.id] = dependents[d.id] || []).push({ id: it.id, dep: d }); }); });
@@ -1496,7 +1509,7 @@
     return order.length;
   }
 
-  let cards, details;
+  let cards, details, font;
   window.addEventListener("fm-view", function () {
     if (!G) return;
     const prefs = document.documentElement.dataset;
@@ -1504,15 +1517,23 @@
       view.moved = false;
       renderGraph(view.dir);
       highlight(view.sel);
-    } else {
-      sizeNodes();
+    } else if (font !== prefs.gfont) {
+      renderGraph(view.dir);
+      highlight(view.sel);
     }
+  });
+  // The phone layout has its own type sizes.
+  matchMedia("(max-width: 740px)").addEventListener("change", function () {
+    if (!G) return;
+    renderGraph(view.dir);
+    highlight(view.sel);
   });
 
   function renderGraph(dir) {
     cards = document.documentElement.dataset.cards;
     details = document.documentElement.dataset.fill;
-    const brief = details === "brief", top = cards === "l" ? 19 : 18;
+    font = document.documentElement.dataset.gfont;
+    const brief = details === "brief";
     $("graphwrap").classList.toggle("empty", !G.items.length);
     if (!G.items.length) {
       natural = { w: 1, h: 1, fitW: 1, fitH: 1 };
@@ -1521,7 +1542,7 @@
     }
     const TB = dir === "tb";
     // Layout runs in flow coordinates: u along the arrows, v across them; xy() turns them into screen x,y.
-    const size = window.fmCardSize(cards, details, TB);
+    const size = window.fmCard(cards, details, TB), top = size.top;
     const FL = TB ? size.height : size.width, CR = TB ? size.width : size.height;
     const NG = TB ? 22 : 24, LS = 12, PORT = 16;
     const PRE = 46, POST = 16, PV = 16, M = 18, TS = 12, MINGAP = TB ? 48 : 64;
@@ -1682,7 +1703,7 @@
     const svgU = U[L.length - 1] + FL + POST, svgV = maxSpan + 2 * PV;
     // Fit against the same card size for all three choices. Otherwise smaller cards
     // are zoomed back up and their text can even look larger than on a large card.
-    const large = window.fmCardSize("l", details, TB);
+    const large = window.fmCard("l", details, TB);
     const fitU = svgU + L.length * ((TB ? large.height : large.width) - FL);
     const fitV = widest(TB ? large.width : large.height) + 2 * PV;
     natural = TB ? { w: svgV, h: svgU, fitW: fitV, fitH: fitU } : { w: svgU, h: svgV, fitW: fitU, fitH: fitV };
@@ -1725,15 +1746,15 @@
       const g = s("g", { class: "node st-" + it.state, "data-id": it.id, role: "button", tabindex: 0, transform: "translate(" + xy(p.u, p.v) + ")" },
         s("title", { class: "ntip" }),
         s("rect", { class: "box", width: w, height: ht, rx: 8 }), s("rect", { class: "tint", width: w, height: ht, rx: 8 }),
-        s("text", { class: "nid", x: 10, y: top }, it.id, cf ? s("tspan", { class: "cfmark", dx: 5 }, "⚠" + (cf > 1 ? cf : "")) : null,
+        s("text", { class: "nid", x: 12, y: top }, it.id, cf ? s("tspan", { class: "cfmark", dx: 5 }, "⚠" + (cf > 1 ? cf : "")) : null,
           it.sub != null ? s("tspan", { class: "submark", dx: 5 }, subMark(it)) : null));
-      for (const line of window.fmCardLines(it.title, it.summary, w, ht, cards, details, TB)) {
+      for (const line of size.lines(it.title, it.summary, ht)) {
         g.append(s("text", { class: line.cls, x: 12, y: line.y }, line.text));
       }
       svg.append(g);
       if (brief) return;
-      g.append(s("text", { class: "nmeta", x: w - 8, y: top, "text-anchor": "end" }, [it.group, it.session].filter(Boolean).join(" · ")));
-      const step = Math.min(12, (w * .36) / STAGES.length);
+      g.append(s("text", { class: "nmeta", x: w - 12, y: top, "text-anchor": "end" }, [it.group, it.session].filter(Boolean).join(" · ")));
+      const step = window.fmStageStep(w, STAGES.length, details === "full");
       STAGES.forEach(function (x, i) {
         // the recorded stage is stale while a linked item's live status differs from the recorded one
         const stale = it.recorded !== it.status;
@@ -1756,13 +1777,20 @@
       n.classList.toggle("answered", !!it.answered);
       const pending = !!it.move && it.move.pending;
       n.classList.toggle("pending", pending);
-      const label = n.querySelector(".nstate");
+      const label = n.querySelector(".nstate"), age = statusAge(it);
       if (label) {
-        const elapsed = details === "full" ? Date.now() - it.since : NaN;
-        const age = elapsed >= 0 ? " · " + tr.span(Math.floor(elapsed / 60000)) : "";
-        label.textContent = (pending ? "⇢ " : "") + stateLabel(it) + age;
+        const mark = pending ? "⇢ " : "", texts = [mark + stateLabel(it)];
+        if (details === "full" && age) {
+          if (it.state === "wait-me") texts.unshift(mark + tr.waits + age);
+          texts.unshift(mark + stateLabel(it) + age);
+        }
+        // The longest text that fits; the tooltip has the state and the time in full.
+        const room = stateRoom(Number(n.querySelector(".box").getAttribute("width")));
+        label.removeAttribute("textLength");
+        label.textContent = texts.shift();
+        while (texts.length && label.getComputedTextLength() > room) label.textContent = texts.shift();
       }
-      n.querySelector(".ntip").textContent = [it.id + " · " + it.title + " — " + stateLabel(it), subLabel(it), lagNote(it)].filter(Boolean).join(" · ");
+      n.querySelector(".ntip").textContent = [it.id + " · " + it.title + " — " + stateLabel(it) + age, subLabel(it), lagNote(it)].filter(Boolean).join(" · ");
     });
     sizeNodes();
   }

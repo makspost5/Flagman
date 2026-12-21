@@ -42,58 +42,91 @@
     ["arrows", ["thin", "normal", "thick"], ["Стрелки", "Тонкие", "Обычные", "Толстые"], ["Arrows", "Thin", "Normal", "Thick"]],
     ["fill", ["brief", "normal", "full"], ["Наполнение", "Кратко", "Обычно", "Подробно"], ["Card details", "Brief", "Normal", "Full"]]
   ];
+  // A choice this version does not know falls back to its default; the others stay.
   function parseView(raw) {
     let v;
-    try { v = JSON.parse(raw); } catch (e) { return defaults; }
-    if (!v || typeof v !== "object" || Array.isArray(v)) return defaults;
-    for (const key of Object.keys(v)) {
-      if (!sections.some(([name, values]) => name === key && values.includes(v[key]))) return defaults;
+    try { v = JSON.parse(raw); } catch (e) { v = null; }
+    const view = { ...defaults };
+    for (const [key, values] of sections) {
+      if (v && values.includes(v[key])) view[key] = v[key];
     }
-    return { ...defaults, ...v };
+    return view;
   }
 
-  // The graph and the fixed-scale preview use the same dimensions.
-  window.fmCardSize = function (cards, fill, vertical) {
+  // Fonts come from the stylesheet, so card sizes and line breaks follow what is on screen.
+  const pen = document.createElement("canvas").getContext("2d");
+  let probe;
+  function cardFonts(cards) {
+    if (!probe) {
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("class", "diagram");
+      for (const cls of ["ntitle", "nsummary"]) {
+        svg.append(document.createElementNS(svg.namespaceURI, "text"));
+        svg.lastChild.setAttribute("class", cls);
+      }
+      probe = element("div", "", "fontProbe");
+      probe.append(svg);
+      document.body.append(probe);
+    }
+    probe.dataset.cards = cards;
+    return Array.from(probe.firstChild.children, function (text) {
+      const style = getComputedStyle(text);
+      return { size: parseFloat(style.fontSize), font: style.fontWeight + " " + style.fontSize + " " + style.fontFamily };
+    });
+  }
+
+  // The size of a card and the baselines of its text, shared by the graph and the preview.
+  // cards: the current choice, or "l" to compare with the largest card.
+  window.fmCard = function (cards, fill, vertical) {
     const delta = cards === "s" ? -1 : cards === "l" ? 1 : 0;
-    return {
-      width: vertical ? 194 + 34 * delta : 212 + 36 * delta,
-      height: 78 + 14 * delta + (fill === "brief" ? -18 : fill === "full" ? 18 : 0)
-    };
+    const large = cards === "l", full = fill === "full", brief = fill === "brief";
+    const [title, note] = cardFonts(cards);
+    const count = (full ? 2 : 1) + (large ? 1 : 0), step = title.size * 1.25;
+    const width = vertical ? 194 + 34 * delta : 212 + 36 * delta;
+    const top = Math.round(note.size + 7);
+    const foot = brief ? 7 : 14 + note.size * .75; // the row of stages and status under the title
+    // Larger type needs a taller card, or the lines run into each other.
+    const height = Math.max(78 + 14 * delta + (brief ? -18 : full ? 18 : 0), Math.ceil(top + 4 + count * step + foot));
+
+    // The title first; on a large card the lines left over take the item's summary.
+    function lines(titleText, summary, boxHeight) {
+      const out = [], limit = width - 24;
+      function wrap(text, cls, font) {
+        pen.font = font;
+        const fits = t => pen.measureText(t).width <= limit;
+        let chars = Array.from(String(text || "").trim().replace(/\s+/g, " ").slice(0, 400));
+        while (chars.length && out.length < count) {
+          const last = out.length === count - 1;
+          if (fits(chars.join(""))) { out.push({ cls, text: chars.join("") }); return; }
+          let lo = 1, hi = chars.length;
+          while (lo < hi) {
+            const mid = (lo + hi + 1) >> 1;
+            if (fits(chars.slice(0, mid).join("") + (last ? "…" : ""))) lo = mid; else hi = mid - 1;
+          }
+          const space = last || chars[lo] === " " ? -1 : chars.lastIndexOf(" ", lo);
+          const cut = space > 0 ? space : lo;
+          out.push({ cls, text: chars.slice(0, cut).join("").trimEnd() + (last ? "…" : "") });
+          chars = chars.slice(chars[cut] === " " ? cut + 1 : cut);
+        }
+      }
+      wrap(titleText, "ntitle", title.font);
+      if (large && !brief) wrap(summary, "nsummary", note.font);
+      const free = boxHeight - foot - top - 4 - out.length * step;
+      out.forEach((line, i) => { line.y = top + 4 + free / 2 + (i + .78) * step; });
+      return out;
+    }
+    return { width, height, top, lines };
   };
 
-  // Prefer the title. On large cards, use any remaining lines for the item's summary.
-  window.fmCardLines = function (title, summary, width, height, cards, fill, vertical) {
-    const large = cards === "l", full = fill === "full", brief = fill === "brief";
-    const count = (full ? 2 : 1) + (large ? 1 : 0);
-    const lines = [];
-    function wrap(text, cls, limit) {
-      const chars = Array.from(String(text || "").trim().replace(/\s+/g, " "));
-      while (chars.length && lines.length < count) {
-        const last = lines.length === count - 1;
-        let cut = chars.length;
-        if (cut > limit) {
-          const space = chars.lastIndexOf(" ", limit);
-          cut = last ? limit - 1 : space > 0 ? space : limit;
-        }
-        let line = chars.splice(0, cut).join("");
-        if (chars[0] === " ") chars.shift();
-        if (last && chars.length) line += "…";
-        lines.push({ cls, text: line });
-      }
-    }
-    const limit = count === 1 ? (vertical ? 23 : 25) : Math.floor((width - 24) / (large ? 8.5 : 7.5));
-    wrap(title, "ntitle", limit);
-    if (large && !brief && lines.length < count) wrap(summary, "nsummary", Math.floor((width - 24) / 7));
-    const step = large && !full ? 21 : 20;
-    const center = height / 2 + (brief ? 14 : large ? 4 : 3);
-    lines.forEach((line, i) => { line.y = center + (i - (lines.length - 1) / 2) * step; });
-    return lines;
-  };
+  // The markers take less room on a small card and next to a status with its time.
+  window.fmStageStep = (width, count, full) => Math.min(12, width * (full || width < 180 ? .25 : .36) / count);
 
   function drawSample(svg, view) {
     const ru = root.lang === "ru";
-    const { width, height } = window.fmCardSize(view.cards, view.fill, false);
+    const card = window.fmCard(view.cards, view.fill, false), { width, height } = card;
     const x = (368 - width) / 2, y = (140 - height) / 2;
+    const room = Math.max(140, height + 12); // the tallest card on a phone
+    svg.setAttribute("viewBox", "0 " + (140 - room) / 2 + " 368 " + room);
     svg.replaceChildren();
     function add(tag, cls, attrs, text) {
       const node = document.createElementNS(svg.namespaceURI, tag);
@@ -122,20 +155,21 @@
       }
     }
     const full = view.fill === "full", brief = view.fill === "brief";
-    const top = y + (view.cards === "l" ? 19 : 18);
+    const top = y + card.top;
     label("nid", top, "B2", false, width * .4);
     const title = ru ? "Проверка заказа перед отправкой" : "Check the order before shipping";
     const summary = ru ? "Адрес подтверждён" : "Address confirmed";
-    for (const line of window.fmCardLines(title, summary, width, height, view.cards, view.fill, false)) {
+    for (const line of card.lines(title, summary, height)) {
       label(line.cls, y + line.y, line.text, false, width - 24);
     }
     if (brief) return;
     label("nmeta", top, "web · 02", true, width * .48);
+    const step = window.fmStageStep(width, 5, full);
     for (let i = 0; i < 5; i++) {
-      add("rect", i < 2 ? "sd on" : "sd", { x: x + 12 + i * 11, y: y + height - 16, width: 8, height: 4, rx: 2 });
+      add("rect", i < 2 ? "sd on" : "sd", { x: x + 12 + i * step, y: y + height - 16, width: step * .78, height: 4, rx: 2 });
     }
     const status = (ru ? "В работе" : "In progress") + (full ? (ru ? " · 2 ч" : " · 2 h") : "");
-    label("nmeta nstate", y + height - 11, status, true, width * .54);
+    label("nmeta nstate", y + height - 11, status, true, width - 32 - 5 * step);
   }
 
   window.setupProfile = function (me, onLanguage) {
@@ -181,7 +215,6 @@
     const appearance = element("div", "", "appearance");
     const preview = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     preview.setAttribute("class", "diagram viewSample");
-    preview.setAttribute("viewBox", "0 0 368 140");
     preview.setAttribute("aria-hidden", "true");
     const options = element("div", "", "appearanceOptions");
     const panel = element("section", "", "graphView");
