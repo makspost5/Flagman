@@ -16,39 +16,39 @@ pages on sample graphs, in your browser, with nothing to install.
 ## In one minute
 
 - **A team hub.** A small server (one Go binary or a Docker image) with every published graph
-  of the team on one page: search, an archive, completed graphs hidden until you ask.
+  of the team on one page: search, an archive and a switch to hide completed graphs.
 - **People without an agent take part.** They answer the session's questions, leave comments
-  and change an item's status from its card. The session hears about it on the next prompt.
-- **A journal per graph.** Decisions, questions, answers, hand-overs and blockers, written by
-  the sessions and by people, next to the graph they are about.
+  and change an item's status from its card, and it all reaches the session.
+- **A journal per graph.** Decisions, questions, hand-overs and blockers from the sessions,
+  answers and comments from people, next to the graph they are about.
 - **History of every item:** who changed what and when.
 - **Subgraphs.** An item can stand for a whole other graph, and its status and stage follow
   that graph.
-- **A hub for yourself**, on your own computer, without Docker: all your graphs in one place.
-- **Moving from 1.0** is one command that publishes every graph you have.
+- **A hub for yourself**, on your own computer, without Docker: your graphs in one place.
+- **Moving from 1.0** is one command that publishes every graph it finds.
 - **More agents:** Codex, OpenCode, Gemini CLI and others, besides Claude Code.
 
 ## The team hub
 
 A hub is self-hosted: your team runs it on its own server, and people sign in through the
 company's identity provider (OpenID Connect: Keycloak, Entra ID, ADFS, GitLab, Authentik) or,
-for a team without one, with Google. You choose who may sign in: a list of addresses or
-domains. No graph is readable without signing in.
+for a team without one, with Google. You can limit who may sign in to a list of addresses
+or domains. No graph is readable without signing in.
 
 `fm` signs in once with a code you confirm in the browser (`fm hub login`), and publishing a
 graph is `fm hub publish TASK` or just asking the agent. From then on every change goes to the
 hub in the background without slowing the session.
 
-Only the graph itself is sent: titles, stages, statuses, dependencies, sessions, summaries and
-questions. Transcripts, prompts, command output, diffs and file contents never leave the
+Only the graph and the notes you confirm are sent: titles, stages, statuses, dependencies,
+sessions, summaries, questions and the like. Transcripts, prompts, command output, diffs and file contents never leave the
 machine, and `fm` refuses to send a text that looks like a secret. The exact list is in the
 README, [What leaves the machine](../README.md#team-hub).
 
 ## Answer and move items from the browser
 
 When a session needs you, its item waits on you with a question. On the hub anyone on the
-team can answer it, and the session gets the answer on its next prompt, framed as data from
-its author, not as instructions.
+team can answer it. In Claude Code, and in Codex once you trust its hooks, the session is told
+on its next prompt and reads the answer as data from its author, not as instructions.
 
 The item card has one status menu. Pick a new status, and you have a few seconds to undo it
 before the page sends it; the owner's `fm` then applies it to the graph, unless the session
@@ -65,8 +65,9 @@ that graph, so the parent shows where the child really is.
 ## A hub for yourself
 
 You do not need a team or a server to use the hub. `fm hub install --local` (or
-`/flagman:setup` in Claude Code) runs one on your own computer, on Windows, macOS or Linux,
-without Docker, and `fm hub open` shows every graph you have on one page. `fm hub backup` and
+`/flagman:setup` in Claude Code) runs one on your own computer, on Windows, Linux or macOS on
+Apple silicon, without Docker, and `fm hub open` shows every graph you publish to it on one
+page (`fm hub migrate` puts them all there at once). `fm hub backup` and
 `fm hub restore` keep a copy. See [A local hub for yourself](hub/local.md).
 
 ## Moving from 1.0
@@ -79,8 +80,8 @@ skips what is already there. `fm hub pull` takes a graph back from the hub into 
 ## Since 2.0
 
 - **2.1** hardens the hub and its releases (sign-in tokens that rotate, a locked-down data
-  folder on Windows, code scanning, build provenance for every release file) and adds the live hub demo. See the
-  [CHANGELOG](../CHANGELOG.md).
+  folder on Windows, code scanning, build provenance for every release file) and adds the
+  live hub demo. See the [CHANGELOG](../CHANGELOG.md).
 
 ## Read next
 
