@@ -698,6 +698,16 @@ var viewJS = `(function () {
     }
     const dialog = document.getElementById("preferences");
     document.getElementById("profile").click();
+    result.view = "appearance";
+    const open = () => dialog.querySelector(".openAppearance").click();
+    const back = () => dialog.querySelector(".backProfile").click();
+    const visible = selector => dialog.querySelector(selector).getBoundingClientRect().width > 0;
+    if (visible(".graphView") || !visible(".openAppearance")) return;
+    open();
+    if (visible(".profileName") || !visible(".viewSample") || !visible(".graphView")) return;
+    back();
+    if (visible(".graphView") || !visible(".profileName")) return;
+    open();
     const choose = (group, value) => dialog.querySelector('[data-view-key="' + group + '"] [value="' + value + '"]').click();
     const reset = () => dialog.querySelector(".resetView").click();
     result.view = "choices";
@@ -724,12 +734,40 @@ var viewJS = `(function () {
         Math.abs(parseFloat(style(".ntitle").fontSize) - size * 1.15) > 0.01 ||
         color("done") === done || color("blocked") === blocked) return;
     reset();
+    result.view = "preview";
+    const sample = () => dialog.querySelector(".viewSample .box");
+    if (!sample() || dialog.scrollWidth > dialog.clientWidth) return;
+    const options = dialog.querySelector(".appearanceOptions");
+    const top = sample().getBoundingClientRect().top;
+    options.scrollTop = options.scrollHeight;
+    if (sample().getBoundingClientRect().top !== top || options.scrollWidth > options.clientWidth) return;
+    choose("arrows", "thick");
+    choose("font", "l");
+    if (style(".viewSample .edge").strokeWidth !== style("#graph .edge").strokeWidth ||
+        style(".viewSample .ntitle").fontSize !== style("#graph .ntitle").fontSize) return;
+    const thickness = () => Number.parseFloat(style("#graph .box").strokeWidth);
+    choose("contrast", "soft");
+    const soft = thickness();
+    choose("contrast", "high");
+    if (thickness() < 2 * soft || Number(style("#graph .edge").opacity) < 0.8) return;
+    reset();
     result.view = "cards";
     const click = selector => document.querySelector(selector).click();
     const card = () => document.querySelector('.node[data-id="A1"]');
     const attr = name => Number(card().querySelector(".box").getAttribute(name));
     const vb = () => document.querySelector(".diagram").getAttribute("viewBox");
     click('[data-dir="lr"]');
+    result.view = "visible card sizes";
+    choose("cards", "s");
+    const small = card().querySelector(".box").getBoundingClientRect().width;
+    const preview = sample().getBoundingClientRect().width;
+    choose("cards", "m");
+    const medium = card().querySelector(".box").getBoundingClientRect().width;
+    choose("cards", "l");
+    const large = card().querySelector(".box").getBoundingClientRect().width;
+    if (medium < small * 1.12 || large < medium * 1.12 || sample().getBoundingClientRect().width < preview * 1.3) return;
+    reset();
+    result.view = "cards";
     click('[data-zoom="in"]');
     const graph = document.getElementById("graph");
     graph.dispatchEvent(new PointerEvent("pointerdown", { clientX: 30, clientY: 40 }));
@@ -745,7 +783,8 @@ var viewJS = `(function () {
     result.view = "brief";
     choose("cards", "m");
     choose("fill", "brief");
-    if (attr("height") !== 60 || graph.querySelector(".nmeta, .sd, .nstate")) return;
+    if (attr("height") !== 60 || graph.querySelector(".nmeta, .sd, .nstate") ||
+        dialog.querySelector(".viewSample .nmeta")) return;
     choose("cards", "s");
     const title = card().querySelector(".ntitle").getBBox();
     if (attr("width") !== 176 || attr("height") !== 46 || title.y + title.height > 46) return;
@@ -764,9 +803,13 @@ var viewJS = `(function () {
     for (const other of graph.querySelectorAll('.node:not([data-id="A1"]) .nstate')) {
       if (/·|NaN/.test(other.textContent)) return;
     }
+    back();
     dialog.querySelector('[lang="ru"]').click();
+    open();
     if (!card().querySelector(".nstate").textContent.endsWith(" · 2 ч")) return;
+    back();
     dialog.querySelector('[lang="en"]').click();
+    open();
     reset();
     result.view = "storage";
     const sync = (k, value) => {

@@ -93,10 +93,14 @@ machine is under [What leaves the machine](../../README.md#team-hub).
 graph as a small dependency diagram. **Table** compares progress, owners and notes. Filter by
 yours or by items waiting for an answer, or search by key, title or owner.
 
-Open a graph and click your initial in the top right. Under **User settings → Graph view**,
-choose contrast, palette, font size, card size, arrow width and card details. The graph
-updates immediately. Changing card size or details also fits the graph again. **Fit** keeps
-the scale at 60% or higher. Pan or zoom out to see the rest of a large graph.
+Click your initial in the top right and open **Appearance**. Choose a light or dark theme.
+Under **Graph view**, choose contrast, palette, font size, card size, arrow width and card
+details. The sample stays visible as you scroll through the choices. Both the sample and
+the open graph update immediately.
+
+Changing card size or details fits the graph again. **Fit** reserves space for large cards
+so you can see the size difference. It keeps the scale at 60% or higher. Pan or zoom out
+to see the rest of a large graph.
 
 - **Brief** shows the item ID and title. The border color indicates status.
 - **Normal** adds the group, session, stage markers and status label.

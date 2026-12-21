@@ -52,6 +52,59 @@
     return { ...defaults, ...v };
   }
 
+  // The graph and the fixed-scale preview use the same dimensions.
+  window.fmCardSize = function (cards, fill, vertical) {
+    const delta = cards === "s" ? -1 : cards === "l" ? 1 : 0;
+    return {
+      width: vertical ? 194 + 34 * delta : 212 + 36 * delta,
+      height: 78 + 14 * delta + (fill === "brief" ? -18 : fill === "full" ? 18 : 0)
+    };
+  };
+
+  function drawSample(svg, view) {
+    const ru = root.lang === "ru";
+    const { width, height } = window.fmCardSize(view.cards, view.fill, false);
+    const x = (368 - width) / 2, y = (140 - height) / 2;
+    svg.replaceChildren();
+    function add(tag, cls, attrs, text) {
+      const node = document.createElementNS(svg.namespaceURI, tag);
+      node.setAttribute("class", cls);
+      for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+      if (text) node.textContent = text;
+      svg.append(node);
+      return node;
+    }
+    function arrow(from, to, kind) {
+      add("path", "edge " + kind, { d: "M" + from + " 70 H" + (to - 5) });
+      add("path", "head " + kind, { d: "M" + to + " 70 l-8 -5 v10 z" });
+    }
+    add("circle", "sampleDone", { cx: 23, cy: 70, r: 11 });
+    add("path", "sampleTick", { d: "M18 70 l4 4 7 -8" });
+    arrow(34, x - 2, "met");
+    arrow(x + width + 1, 333, "unmet");
+    add("circle", "sampleWait", { cx: 345, cy: 70, r: 10 });
+    add("rect", "box", { x, y, width, height, rx: 8 });
+    add("rect", "tint", { x, y, width, height, rx: 8 });
+    function label(cls, line, text, right, limit) {
+      const node = add("text", cls, { x: right ? x + width - 12 : x + 12, y: line, "text-anchor": right ? "end" : "start" }, text);
+      if (node.getComputedTextLength() > limit) {
+        node.setAttribute("textLength", limit);
+        node.setAttribute("lengthAdjust", "spacingAndGlyphs");
+      }
+    }
+    const full = view.fill === "full", brief = view.fill === "brief";
+    label("nid", y + 18, "B2", false, width * .4);
+    label("ntitle", brief ? 84 : full ? 63 : 73, ru ? "Проверка заказа" : "Check the order", false, width - 24);
+    if (brief) return;
+    if (full) label("ntitle", 83, ru ? "перед отправкой" : "before shipping", false, width - 24);
+    label("nmeta", y + 18, "web · 02", true, width * .48);
+    for (let i = 0; i < 5; i++) {
+      add("rect", i < 2 ? "sd on" : "sd", { x: x + 12 + i * 11, y: y + height - 16, width: 8, height: 4, rx: 2 });
+    }
+    const status = (ru ? "В работе" : "In progress") + (full ? (ru ? " · 2 ч" : " · 2 h") : "");
+    label("nmeta nstate", y + height - 11, status, true, width * .54);
+  }
+
   window.setupProfile = function (me, onLanguage) {
     const langKey = "fm-lang:" + me.id;
     const themeKey = "fm-theme:" + me.id;
@@ -89,6 +142,15 @@
     const viewKey = "fm-view:" + me.id;
     let current = defaults;
     window.fmView = () => ({ ...current });
+    const main = element("div", "", "profileMain");
+    const open = element("button", "", "openAppearance");
+    const back = element("button", "←", "backProfile");
+    const appearance = element("div", "", "appearance");
+    const preview = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    preview.setAttribute("class", "diagram viewSample");
+    preview.setAttribute("viewBox", "0 0 368 140");
+    preview.setAttribute("aria-hidden", "true");
+    const options = element("div", "", "appearanceOptions");
     const panel = element("section", "", "graphView");
     const header = element("div", "", "viewHeader");
     const title = element("h3"), reset = element("button", "", "resetView");
@@ -119,17 +181,36 @@
         root.dataset[row.key === "font" ? "gfont" : row.key] = value;
         row.buttons.forEach(b => b.setAttribute("aria-pressed", String(b.value === value)));
       }
+      if (dialog.open && !appearance.hidden) drawSample(preview, current);
       window.dispatchEvent(new CustomEvent("fm-view", { detail: window.fmView() }));
     }
     reset.addEventListener("click", function () {
       try { localStorage.removeItem(viewKey); } catch (e) { /* private browsing */ }
       applyView(defaults);
     });
-    dialog.append(close, heading, name, langLabel, langs, themeLabel, themes, panel, tokens, device, form);
+    const bar = element("div", "", "profileBar");
+    bar.append(back, heading, close);
+    main.append(name, langLabel, langs, open, tokens, device, form);
+    options.append(themeLabel, themes, panel);
+    appearance.append(preview, options);
+    dialog.append(bar, main, appearance);
+    function showAppearance(show) {
+      main.hidden = show;
+      appearance.hidden = back.hidden = !show;
+      dialog.classList.toggle("editing", show);
+      heading.textContent = show ? open.textContent : trigger.title;
+      dialog.scrollTop = options.scrollTop = 0;
+      if (show) drawSample(preview, current);
+    }
+    open.addEventListener("click", function () { showAppearance(true); back.focus(); });
+    back.addEventListener("click", function () { showAppearance(false); open.focus(); });
+    window.addEventListener("resize", function () {
+      if (dialog.open && !appearance.hidden) drawSample(preview, current);
+    });
     document.body.append(dialog);
     trigger.hidden = false;
     trigger.textContent = Array.from((me.name || "").trim() || me.login || "?")[0].toUpperCase();
-    trigger.addEventListener("click", function () { dialog.showModal(); });
+    trigger.addEventListener("click", function () { showAppearance(false); dialog.showModal(); });
 
     const language = function (v) { save(langKey, v); paint(v); };
     const ruButton = option(langs, "ru", language), enButton = option(langs, "en", language);
@@ -149,11 +230,14 @@
       const lang = v === "ru" || v === "en" ? v : browser;
       const ru = lang === "ru";
       root.lang = lang;
-      trigger.title = heading.textContent = ru ? "Настройки пользователя" : "User settings";
+      trigger.title = ru ? "Настройки пользователя" : "User settings";
+      open.textContent = ru ? "Внешний вид" : "Appearance";
+      back.setAttribute("aria-label", ru ? "Назад" : "Back");
+      heading.textContent = dialog.open && !appearance.hidden ? open.textContent : trigger.title;
       trigger.setAttribute("aria-label", trigger.title);
       close.setAttribute("aria-label", ru ? "Закрыть" : "Close");
       langLabel.textContent = ru ? "Язык интерфейса" : "Language";
-      themeLabel.textContent = ru ? "Оформление" : "Appearance";
+      themeLabel.textContent = ru ? "Тема" : "Theme";
       light.textContent = ru ? "Светлое" : "Light";
       dark.textContent = ru ? "Тёмное" : "Dark";
       ruButton.setAttribute("aria-pressed", String(ru));
@@ -168,6 +252,7 @@
         row.label.textContent = labels[0];
         row.buttons.forEach((b, i) => { b.textContent = labels[i + 1]; });
       }
+      if (dialog.open && !appearance.hidden) drawSample(preview, current);
       onLanguage(lang);
     }
     function sync() {

@@ -1455,7 +1455,7 @@
   // ---- the graph (layout ported from plugin/page/taskgraph.html) ----
 
   const box = $("graph");
-  let natural = { w: 1, h: 1 }, vb = { x: 0, y: 0, w: 1, h: 1 };
+  let natural = { w: 1, h: 1, fitW: 1, fitH: 1 }, vb = { x: 0, y: 0, w: 1, h: 1 };
 
   // An orthogonal polyline through flow-coordinate points [u, v], corners rounded by up to R.
   function ortho(pts, xy, R) {
@@ -1526,15 +1526,14 @@
     const brief = details === "brief", full = details === "full";
     $("graphwrap").classList.toggle("empty", !G.items.length);
     if (!G.items.length) {
-      natural = { w: 1, h: 1 };
+      natural = { w: 1, h: 1, fitW: 1, fitH: 1 };
       fill(box, h("div", { class: "empty" }, tr.empty));
       return;
     }
     const TB = dir === "tb";
     // Layout runs in flow coordinates: u along the arrows, v across them; xy() turns them into screen x,y.
-    const delta = cards === "s" ? -1 : cards === "l" ? 1 : 0;
-    const height = 78 + 14 * delta + (brief ? -18 : full ? 18 : 0);
-    const FL = TB ? height : 212 + 36 * delta, CR = TB ? 194 + 34 * delta : height;
+    const size = window.fmCardSize(cards, details, TB);
+    const FL = TB ? size.height : size.width, CR = TB ? size.width : size.height;
     const NG = TB ? 22 : 24, LS = 12, PORT = 16;
     const PRE = 46, POST = 16, PV = 16, M = 18, TS = 12, MINGAP = TB ? 48 : 64;
     const xy = function (u, v) { return TB ? v + "," + u : u + "," + v; };
@@ -1554,13 +1553,16 @@
         linkUp(prev, it.id); chain[d.id + ">" + it.id] = ids;
       });
     });
-    const sizeOf = function (x) {
+    const sizeOf = function (x, min = CR) {
       if (x.lane) return LS;
       const n = Math.max((up[x.id] || []).length, (dn[x.id] || []).length);
-      return Math.max(CR, (n - 1) * PORT + 24);
+      return Math.max(min, (n - 1) * PORT + 24);
     };
-    const spanOf = function (layer) { return layer.reduce(function (acc, x) { return acc + sizeOf(x); }, 0) + NG * Math.max(0, layer.length - 1); };
-    const maxSpan = Math.max.apply(null, L.map(spanOf));
+    const spanOf = function (layer, min) {
+      return layer.reduce((acc, x) => acc + sizeOf(x, min), 0) + NG * Math.max(0, layer.length - 1);
+    };
+    const widest = min => Math.max.apply(null, L.map(layer => spanOf(layer, min)));
+    const maxSpan = widest(CR);
     const pos = dict(), center = dict();
     const place = function (layer) {
       let c = PV + (maxSpan - spanOf(layer)) / 2;
@@ -1689,7 +1691,12 @@
 
     const routes = layout();
     const svgU = U[L.length - 1] + FL + POST, svgV = maxSpan + 2 * PV;
-    natural = TB ? { w: svgV, h: svgU } : { w: svgU, h: svgV };
+    // Fit against the same card size for all three choices. Otherwise smaller cards
+    // are zoomed back up and their text can even look larger than on a large card.
+    const large = window.fmCardSize("l", details, TB);
+    const fitU = svgU + L.length * ((TB ? large.height : large.width) - FL);
+    const fitV = widest(TB ? large.width : large.height) + 2 * PV;
+    natural = TB ? { w: svgV, h: svgU, fitW: fitV, fitH: fitU } : { w: svgU, h: svgV, fitW: fitU, fitH: fitV };
 
     const marker = function (id, cls) {
       return s("marker", { id: id, viewBox: "0 0 10 10", refX: "9.5", refY: "5", markerUnits: "userSpaceOnUse", markerWidth: "8", markerHeight: "8", orient: "auto" },
@@ -1783,7 +1790,7 @@
     const bw = box.clientWidth, bh = box.clientHeight;
     if (!bw || !bh) { vb = { x: 0, y: 0, w: natural.w, h: natural.h }; applyVB(); return; }
     // Keep cards readable and start at the beginning of oversized graphs.
-    const k = Math.max(0.6, Math.min(bw / natural.w, Math.max(1, bh - 56) / natural.h, 1.65));
+    const k = Math.max(0.6, Math.min(bw / natural.fitW, Math.max(1, bh - 56) / natural.fitH, 1.65));
     vb = { w: bw / k, h: bh / k, x: 0, y: 0 };
     vb.x = natural.w > vb.w ? -8 : (natural.w - vb.w) / 2;
     // Leave space below a short graph for the mobile card, even while the card is closed.
