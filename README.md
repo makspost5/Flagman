@@ -13,7 +13,7 @@ big tasks split into many items and run by several sessions at once. It keeps a 
 page: what is done, what waits on you, what can run in parallel, and where items conflict.
 
 New in 2.0: the [team hub](#team-hub). Publish a graph to it, and people who do not run an
-agent follow the task in their browser, answer its questions and leave notes that reach the
+agent follow the task in their browser, answer its questions and leave comments that reach the
 session. Run a hub for yourself on your own computer, without Docker, to see all your graphs in
 one place, or run one for the team on a server. The hub is optional: without it everything
 stays in local files, as in 1.0.
@@ -53,7 +53,7 @@ To see all your graphs in one place, or to share them, set up a hub:
 ```
 
 It installs a hub for you on this machine, or connects you to your team's hub. Coming from
-1.0: your graphs open unchanged, and `/flagman:migrate` puts them all on the hub at once (see
+1.0: your graphs open unchanged, and `/flagman:migrate` publishes them in one go (see
 [Team hub](#team-hub)).
 
 > Requirements: Python 3.9+ (standard library only), bash (Git Bash on Windows), a browser.
@@ -83,8 +83,8 @@ It installs a hub for you on this machine, or connects you to your team's hub. C
   hub; its status and stage follow that graph.
 - **A team hub** (optional) — every published graph on one page, as small diagrams or a
   table, with search, filters and an archive. Anyone signed in opens a graph by its link,
-  changes an item's status, answers a question that waits on you and leaves notes; the
-  session is told on its next prompt. Each item keeps a history of who changed it and when.
+  asks to change an item's status, answers the questions the session asks and leaves
+  comments; the session is told on its next prompt. Each item keeps a history of who changed it and when.
   Sign-in goes through your company's SSO or a sign-in proxy; a hub for yourself needs none.
 - **Other agents** — Codex as a plugin; OpenCode, Gemini CLI and others through the skill and
   `fm` ([Other agents](docs/agents.md)).
@@ -191,7 +191,7 @@ plan and code complete. Waiting for an answer keeps the current progress. Return
 plan clears it and finishing completes every stage. For custom workflows the page looks for
 the corresponding stage by name. When there is no match it keeps the last completed stage,
 except that reopening a completed item leaves at least its final stage unfinished.
-You have a few seconds to undo the request before the page sends it. The graph shows the
+You have a few seconds to undo the change before the page sends it. The graph shows the
 confirmed state until the owner's `fm` syncs. A local change to the same item takes precedence.
 `fm TASK show ID` reports the result.
 

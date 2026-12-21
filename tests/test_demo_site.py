@@ -52,6 +52,9 @@ class ScenarioTests(unittest.TestCase):
             data = (Path(tmp) / "taskgraph.js").read_text(encoding="utf-8")
         self.assertIn('<script src="taskgraph.js"></script>', page)
         self.assertNotIn("</script", data)
+        self.assertIn('#team-hub" style=', data)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertRegex(readme, r"(?m)^## Team hub$")
         steps = json.loads(re.search(r"var STEPS = (.*);\n", data).group(1).replace("<\\/", "</"))
         self.assertEqual(steps, frames)
 
