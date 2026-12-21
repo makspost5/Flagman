@@ -81,7 +81,9 @@ skips what is already there. `fm hub pull` takes a graph back from the hub into 
 
 - **2.1** hardens the hub and its releases (sign-in tokens that rotate, a locked-down data
   folder on Windows, code scanning, build provenance for every release file) and adds the
-  live hub demo. See the [CHANGELOG](../CHANGELOG.md).
+  live hub demo.
+- **2.2** lets everyone choose how the graph looks on the hub: contrast, colors, font and card
+  size, arrows and card details. See the [CHANGELOG](../CHANGELOG.md).
 
 ## Read next
 
