@@ -109,7 +109,7 @@ to see the rest of a large graph.
   If the time does not fit, point at the card to see it. Items that wait for others or are
   ready to start, answered questions and linked subgraphs have no time. The owner's timestamps
   have no time zone, so the browser reads them as local time. Estimates can differ across
-  time zones.
+  time zones, and come out short when the entry that started the status is no longer in the history.
 
 **Large** cards use larger text at every font setting. They fit two title lines in **Brief**
 and **Normal**, or three in **Full**. In **Normal** and **Full**, spare lines show the

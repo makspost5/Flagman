@@ -155,13 +155,14 @@ func TestGraphPageInBrowser(t *testing.T) {
 	}
 
 	// Ivan publishes a graph with markup in every text a person writes, ids included.
+	long := "LONG-IDENTIFIER-123456"
 	odd := `B"><img src=/xss-hit?id>` // an item id, which ends up in attributes
 	snapshot := map[string]any{
 		"version": 1, "lang": "en",
 		"task":     map[string]any{"key": "T-1", "title": "Task " + xss("task"), "links": []any{map[string]any{"label": xss("tasklink"), "href": "https://tracker.example.com/T-1"}}},
 		"stages":   []any{"plan", "code <img src=/xss-hit?stage onerror=fetch('/xss-hit?stage-js')>", "review", "done"},
-		"groups":   []any{map[string]any{"id": "G", "title": xss("group")}},
-		"sessions": []any{map[string]any{"id": "S1", "name": "one " + xss("session"), "note": xss("note"), "queue": []any{"A1"}}},
+		"groups":   []any{map[string]any{"id": "G", "title": xss("group")}, map[string]any{"id": "payments-team", "title": "Payments"}},
+		"sessions": []any{map[string]any{"id": "S1", "name": "one " + xss("session"), "note": xss("note"), "queue": []any{"A1"}}, map[string]any{"id": "session-long-01", "name": "two", "note": "", "queue": []any{}}},
 		"items": []any{
 			map[string]any{"id": "A1", "title": "First " + xss("title"), "group": "G", "session": "S1", "stage": 0, "status": "wait-me",
 				"wait": "Which way? " + xss("wait"), "summary": xss("summary"), "details": []any{xss("details")},
@@ -175,7 +176,7 @@ func TestGraphPageInBrowser(t *testing.T) {
 				"deps": []any{map[string]any{"id": "__proto__"}}},
 			map[string]any{"id": "__proto__", "title": "Cycle two", "stage": -1, "status": "todo",
 				"deps": []any{map[string]any{"id": "constructor"}}},
-			map[string]any{"id": "W1", "title": "Asks", "stage": 1, "status": "wait-me", "wait": "Now?",
+			map[string]any{"id": long, "title": "Asks", "group": "payments-team", "session": "session-long-01", "stage": 1, "status": "wait-me", "wait": "Now?",
 				"deps": []any{map[string]any{"id": "constructor"}}},
 		},
 		"conflicts": []any{map[string]any{"a": "A1", "b": odd, "why": xss("why")}},
@@ -185,9 +186,11 @@ func TestGraphPageInBrowser(t *testing.T) {
 			map[string]any{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add " + xss("history")},
 			map[string]any{"rev": 4, "at": "broken", "msg": "start constructor status=doing"},
 			map[string]any{"rev": 5, "at": "2999-12-31T12:00:00", "msg": "added __proto__ 'Cycle two'"},
-			map[string]any{"rev": 6, "at": time.Now().Add(-125 * time.Minute).Format("2006-01-02T15:04:05"), "msg": "ask W1 status=wait-me wait=Now?"},
+			map[string]any{"rev": 6, "at": time.Now().Add(-9 * time.Hour).Format("2006-01-02T15:04:05"), "msg": "ask " + long + " status=wait-me wait=Before?"},
+			map[string]any{"rev": 6, "at": time.Now().Add(-4 * time.Hour).Format("2006-01-02T15:04:05"), "msg": long + " doing: answered on the hub by @maria"},
+			map[string]any{"rev": 6, "at": time.Now().Add(-125 * time.Minute).Format("2006-01-02T15:04:05"), "msg": "ask " + long + " status=wait-me wait=Now?"},
 			// a stage step within the same status does not restart its clock
-			map[string]any{"rev": 7, "at": time.Now().Add(-5 * time.Minute).Format("2006-01-02T15:04:05"), "msg": "set W1 stage=in review status=wait-me"},
+			map[string]any{"rev": 7, "at": time.Now().Add(-5 * time.Minute).Format("2006-01-02T15:04:05"), "msg": "set " + long + " stage=in review status=wait-me"},
 			// "ready" and "blocked" are derived from other items: their age is unknown
 			map[string]any{"rev": 8, "at": time.Now().Add(-125 * time.Minute).Format("2006-01-02T15:04:05"), "msg": "added constructor 'Cycle one'"},
 		},
@@ -807,10 +810,12 @@ var viewJS = `(function () {
         choose("cards", size); choose("fill", fill); choose("font", font);
         result.view = ["overlap", dir, size, fill, font].join(" ");
         if (document.querySelector("#graph .ntitle[textLength], #graph .nsummary[textLength], .viewSample .ntitle[textLength]")) return;
-        const marks = Array.from(card().querySelectorAll("text, .sd"), ink);
+        for (const node of document.querySelectorAll("#graph .node")) {
+        const marks = Array.from(node.querySelectorAll("text, .sd"), ink);
         for (let i = 0; i < marks.length; i++) for (let j = 0; j < i; j++) {
           const a = marks[i], b = marks[j];
           if (a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]) return;
+        }
         }
       }
     }
@@ -842,7 +847,8 @@ var viewJS = `(function () {
     if (attr("width") !== 160 || attr("height") !== (phone ? 55 : 46)) return;
     result.view = "full";
     choose("fill", "full");
-    const status = () => document.querySelector('#graph [data-id="W1"] .nstate').textContent;
+    const status = () => document.querySelector('#graph [data-id="LONG-IDENTIFIER-123456"] .nstate').textContent;
+    const tip = () => document.querySelector('#graph [data-id="LONG-IDENTIFIER-123456"] .ntip').textContent;
     result.view = "bounds";
     for (const text of card().querySelectorAll("text")) {
       const bounds = text.getBBox();
@@ -850,17 +856,31 @@ var viewJS = `(function () {
     }
     result.view = "full " + status();
     if (attr("height") !== (phone ? 95 : 82) || card().querySelectorAll(".ntitle").length !== 2 ||
-        status() !== "Waiting · 2 h") return;
-    for (const other of graph.querySelectorAll('.node:not([data-id="W1"]) .nstate')) {
+        !tip().endsWith("Waiting for an answer · 2 h")) return;
+    for (const other of graph.querySelectorAll('.node:not([data-id="LONG-IDENTIFIER-123456"]) .nstate')) {
       if (/·|NaN/.test(other.textContent)) return;
     }
     back();
     dialog.querySelector('[lang="ru"]').click();
     open();
-    if (!status().endsWith(" · 2 ч")) return;
+    if (!tip().endsWith(" · 2 ч")) return;
     back();
     dialog.querySelector('[lang="en"]').click();
     open();
+    // Which label fits depends on the fonts; the widest card has room for the time.
+    choose("cards", "l");
+    click('[data-dir="lr"]');
+    result.view = "label " + status();
+    if (!/^Waiting( for an answer)? · 2 h$/.test(status())) return;
+    // A size picked while the list is open must not leave a squeezed label.
+    choose("cards", "m");
+    const shown = status();
+    click('[data-tab="list"]');
+    choose("cards", "l");
+    choose("cards", "m");
+    click('[data-tab="graph"]');
+    result.view = "tab " + shown + " / " + status();
+    if (status() !== shown || document.querySelector('#graph [data-id="LONG-IDENTIFIER-123456"] .nstate[textLength]')) return;
     reset();
     result.view = "storage";
     const sync = (k, value) => {

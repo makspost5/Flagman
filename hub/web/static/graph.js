@@ -398,13 +398,13 @@
   // Titles are cut to measured width in fmCard; here the short labels that would overlap shrink.
   function sizeNodes() {
     if (!box.clientWidth) return;
-    const limits = { nid: 0.4, nmeta: 0.48 };
+    const limits = { nid: 0.45, nmeta: 0.55 }; // shares of the top row, between the paddings and a gap
     const changes = [];
     box.querySelectorAll("text[textLength]").forEach(function (t) { t.removeAttribute("textLength"); });
     box.querySelectorAll(".node").forEach(function (node) {
       const width = Number(node.querySelector(".box").getAttribute("width"));
       node.querySelectorAll(".nid, .nmeta").forEach(function (txt) {
-        const limit = txt.classList.contains("nstate") ? stateRoom(width) : width * limits[txt.classList[0]];
+        const limit = txt.classList.contains("nstate") ? stateRoom(width) : (width - 32) * limits[txt.classList[0]];
         if (txt.getComputedTextLength() > limit) changes.push([txt, limit]);
       });
     });
@@ -532,11 +532,11 @@
     for (const row of Array.isArray(G.history) ? G.history : []) {
       if (!row || typeof row.msg !== "string") continue;
       const at = typeof row.at === "string" ? Date.parse(row.at) : NaN;
-      const set = /^(?:set|start|done|ask|next) (\S+) (?:stage=.*? )?status=([\w-]+)/.exec(row.msg);
+      const set = /^(?:set|start|done|ask|next) (\S+) (?:stage=(?:(?! (?:summary|title|wait)=).)* )?status=([\w-]+)/.exec(row.msg);
       if (set) { note(set[1], set[2], at); continue; }
-      // A single sync may apply several moves from the hub.
+      // A single sync may apply several moves and answers from the hub.
       for (const move of row.msg.split("; ")) {
-        const moved = /^(\S+) (doing|review|wait-me|done|todo), stage .*: moved on the hub by @/.exec(move);
+        const moved = /^(\S+) (doing|review|wait-me|done|todo)(?:, stage .*: moved|: answered) on the hub by @/.exec(move);
         if (moved) note(moved[1], moved[2], at);
       }
     }
@@ -1771,6 +1771,7 @@
 
   // The state label of each node: it changes with entries (answered) without a new layout.
   function paintNodeStates() {
+    const widthOf = window.fmLabelWidth(cards);
     box.querySelectorAll(".node").forEach(function (n) {
       if (!own(byId, n.dataset.id)) return;
       const it = byId[n.dataset.id];
@@ -1786,9 +1787,8 @@
         }
         // The longest text that fits; the tooltip has the state and the time in full.
         const room = stateRoom(Number(n.querySelector(".box").getAttribute("width")));
-        label.removeAttribute("textLength");
-        label.textContent = texts.shift();
-        while (texts.length && label.getComputedTextLength() > room) label.textContent = texts.shift();
+        while (texts.length > 1 && widthOf(texts[0]) > room) texts.shift();
+        if (label.textContent !== texts[0]) label.textContent = texts[0];
       }
       n.querySelector(".ntip").textContent = [it.id + " · " + it.title + " — " + stateLabel(it) + age, subLabel(it), lagNote(it)].filter(Boolean).join(" · ");
     });

@@ -1181,7 +1181,7 @@ details.item .body { padding: 6px 0 10px; }
     if (view.moved) applyVB(); else fit();
   }
 
-  // Pan and zoom through the viewBox: wheel zooms around the cursor, drag moves, "Fit" shows the whole graph.
+  // Pan and zoom through the viewBox: wheel zooms around the cursor, drag moves, "Fit" goes no smaller than 60%.
   // Any pan or zoom sets view.moved, so a data reload keeps the user's view; fitting clears it.
   function applyVB() {
     $("scale").textContent = Math.round(box.clientWidth / vb.w * 100) + "%";

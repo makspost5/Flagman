@@ -60,7 +60,7 @@
     if (!probe) {
       const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
       svg.setAttribute("class", "diagram");
-      for (const cls of ["ntitle", "nsummary"]) {
+      for (const cls of ["ntitle", "nsummary", "nmeta nstate"]) {
         svg.append(document.createElementNS(svg.namespaceURI, "text"));
         svg.lastChild.setAttribute("class", cls);
       }
@@ -74,6 +74,12 @@
       return { size: parseFloat(style.fontSize), font: style.fontWeight + " " + style.fontSize + " " + style.fontFamily };
     });
   }
+
+  // Measures status labels without a layout, also while the graph is hidden.
+  window.fmLabelWidth = function (cards) {
+    const font = cardFonts(cards)[2].font;
+    return function (text) { pen.font = font; return pen.measureText(text).width; };
+  };
 
   // The size of a card and the baselines of its text, shared by the graph and the preview.
   // cards: the current choice, or "l" to compare with the largest card.
