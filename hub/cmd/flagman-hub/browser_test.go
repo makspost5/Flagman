@@ -704,6 +704,19 @@ var viewJS = `(function () {
     result.view = "reset";
     reset();
     if (!defaults() || localStorage.getItem(key) !== null) return;
+    result.view = "styles";
+    const style = selector => getComputedStyle(document.querySelector(selector));
+    const color = key => style("html").getPropertyValue("--" + key);
+    const done = color("done"), blocked = color("blocked");
+    choose("arrows", "thick");
+    choose("font", "l");
+    choose("contrast", "high");
+    choose("palette", "cvd");
+    const size = matchMedia("(max-width: 740px)").matches ? 18 : 13.5;
+    if (style(".edge").strokeWidth !== "2.4px" || Number(style(".edge").opacity) < 0.7 ||
+        Math.abs(parseFloat(style(".ntitle").fontSize) - size * 1.15) > 0.01 ||
+        color("done") === done || color("blocked") === blocked) return;
+    reset();
     result.view = "storage";
     const sync = (k, value) => {
       localStorage.setItem(k, value);

@@ -135,13 +135,43 @@ body.focus .top, body.focus .ghelp { display: none; }
   @keyframes appear { from { opacity: 0; } to { opacity: 1; } }
 }
 
+/* Graph view presets. The base colors above also work without saved preferences. */
+:root[data-palette="muted"] {
+  --done: #386954; --wait: #835723; --doing: #475f90; --review: #735783;
+  --ready: #406a73; --blocked: #636879;
+}
+:root[data-palette="muted"][data-theme="dark"] {
+  --done: #93c2ac; --wait: #d5bc8b; --doing: #a4b7df; --review: #c4aad6;
+  --ready: #95bec5; --blocked: #a5acba;
+}
+/* Blue and yellow accents inspired by Okabe–Ito, darkened on white for text. */
+:root[data-palette="cvd"] {
+  --done: #006698; --wait: #935400; --doing: #464ca3; --review: #953f73;
+  --ready: #006c71; --blocked: #5b5c62;
+}
+:root[data-palette="cvd"][data-theme="dark"] {
+  --done: #56b4e9; --wait: #f0ca47; --doing: #9baaff; --review: #e49bca;
+  --ready: #74d9ce; --blocked: #b7b7bd;
+}
+.diagram { --gf: 1; --edge-w: 1.5px; --edge-op: .38; --border-w: 1.2; }
+[data-gfont="s"] .diagram { --gf: .9; }
+[data-gfont="l"] .diagram { --gf: 1.15; }
+[data-arrows="thin"] .diagram { --edge-w: 1px; }
+[data-arrows="thick"] .diagram { --edge-w: 2.4px; }
+[data-contrast="soft"] .diagram { --edge-op: .25; --border-w: 1; --muted: #707789; }
+[data-contrast="high"] .diagram { --edge-op: .8; --border-w: 1.8; --muted: #404553; }
+[data-theme="dark"][data-contrast="soft"] .diagram { --muted: #989ead; }
+[data-theme="dark"][data-contrast="high"] .diagram { --muted: #d5d9e3; }
+[data-contrast="high"] .node.st-done .ntitle, [data-contrast="high"] .node.st-done .nid { fill: var(--text); }
+[data-contrast="high"] .node.st-done rect.box { stroke-opacity: 1; }
+
 /* Calmer graph. Keep in sync with the other graph page. */
 .diagram text { text-rendering: geometricPrecision; }
 .node.st-done .ntitle, .node.st-done .nid { fill: var(--muted); }
 .node.st-done rect.box { stroke-opacity: .45; }
 svg text { fill: var(--text); font-family: inherit; }
 .node, .cfl { cursor: pointer; }
-.node rect.box { fill: var(--node); stroke: var(--state); stroke-width: 1.2; }
+.node rect.box { fill: var(--node); stroke: var(--state); stroke-width: var(--border-w); }
 .node.sel rect.box, .node:hover rect.box, .node:focus-visible rect.box { stroke-width: 2.8; }
 .node.dim { opacity: .53; }
 .st-done { --state: var(--done); } .st-wait-me { --state: var(--wait); }
@@ -149,20 +179,20 @@ svg text { fill: var(--text); font-family: inherit; }
 .st-ready { --state: var(--ready); } .st-blocked { --state: var(--blocked); --tint: .05; }
 .node .tint { fill: var(--state); opacity: var(--tint); }
 .node.answered .box { stroke-dasharray: 6 3; }
-.nid { font: 600 11px ui-monospace, monospace; }
-.ntitle { font-weight: 600; font-size: 13.5px; }
-svg .nmeta { font-size: 11px; fill: var(--muted); }
+.nid { font: 600 calc(11px * var(--gf)) ui-monospace, monospace; }
+.ntitle { font-weight: 600; font-size: calc(13.5px * var(--gf)); }
+svg .nmeta { font-size: calc(11px * var(--gf)); fill: var(--muted); }
 svg .nstate { fill: var(--state); font-weight: 600; }
 @media (max-width: 740px) {
-  .diagram .ntitle { font-size: 18px; }
-  .diagram .nid, .diagram .nmeta { font-size: 14px; }
+  .diagram .ntitle { font-size: calc(18px * var(--gf)); }
+  .diagram .nid, .diagram .nmeta { font-size: calc(14px * var(--gf)); }
 }
 .sd { fill: var(--dot-off); }
 .sd.on { fill: var(--done); }
-.edge { fill: none; stroke-width: 1.5; opacity: .38; }
+.edge { fill: none; stroke-width: var(--edge-w); opacity: var(--edge-op); }
 .edge.met { stroke: var(--met); } .edge.unmet { stroke: var(--unmet); } .edge.part { stroke-dasharray: 2 3; }
 .edge.dim { opacity: .15; }
-.edge.hl { stroke-width: 2.6; opacity: 1; }
+.edge.hl { stroke-width: calc(var(--edge-w) + 1.1px); opacity: 1; }
 .halo { fill: none; stroke: var(--canvas); stroke-width: 6; }
 .cfl:not([data-live]) { display: none; }
 .cf { fill: none; stroke: var(--conflict); stroke-width: 2; stroke-dasharray: 5 4; }
@@ -382,7 +412,7 @@ button[aria-haspopup=dialog][aria-expanded=true] { box-shadow: 0 0 0 2px color-m
 }
 
 /* subgraphs */
-svg .submark { font-size: 10.5px; font-weight: 600; fill: var(--muted); }
+svg .submark { font-size: calc(10.5px * var(--gf)); font-weight: 600; fill: var(--muted); }
 .subl { color: var(--muted); font-size: 12px; }
 .subcard > * { margin: 2px 0; }
 .linkedStatus { display: inline-flex; align-items: center; gap: 7px; color: var(--tone); font-size: 13px; font-weight: 550; }
