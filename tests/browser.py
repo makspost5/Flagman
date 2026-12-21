@@ -66,10 +66,11 @@ def run_headless(args: list[str]) -> subprocess.CompletedProcess:
         _remove_tree(profile)
 
 
-def dump_dom(page: Path, query: str = "", budget_ms: int = 2000) -> str:
+def dump_dom(page: Path, query: str = "", budget_ms: int = 2000, window: str = "") -> str:
     """The page's DOM after budget_ms of virtual time; query is appended to the file URI."""
     uri = Path(page).resolve().as_uri() + query
-    res = run_headless(["--virtual-time-budget=%d" % budget_ms, "--dump-dom", uri])
+    args = ["--window-size=" + window] if window else []
+    res = run_headless(args + ["--virtual-time-budget=%d" % budget_ms, "--dump-dom", uri])
     out = res.stdout.decode("utf-8", errors="replace")
     if not out.strip():
         raise RuntimeError("browser printed no DOM (exit %s): %s"

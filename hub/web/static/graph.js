@@ -25,6 +25,7 @@
       title: "Граф", archived: "В архиве",
       state: { "wait-me": "Ждёт ответа", doing: "В работе", review: "На ревью", ready: "Можно начать", blocked: "Ждёт других", done: "Готово",
         todo: "Не начата" },
+      waits: "Ждёт",
       answered: "Ответ получен, ждёт агента",
       due: "срок",
       count: function (n) { return "пунктов " + n; },
@@ -46,7 +47,7 @@
       allGraphs: "Все графы", tabGraph: "Граф", tabList: "Список",
       dirLr: "→ Слева направо", dirLrTip: "Зависимости слева направо",
       dirTb: "↓ Сверху вниз", dirTbTip: "Зависимости сверху вниз",
-      zoomIn: "Приблизить", zoomOut: "Отдалить", fit: "Вписать", fitTip: "Показать весь граф",
+      zoomIn: "Приблизить", zoomOut: "Отдалить", fit: "Вписать", fitTip: "Вписать граф, не мельче 60%",
       help: "колесо — масштаб · зажать и тянуть — двигать · клик по пустому месту — снять выделение",
       empty: "Пунктов пока нет.",
       waiting: "Ждут ответа:", answeredList: "Ответ получен, ждут агента:", inReview: "На ревью:",
@@ -108,6 +109,7 @@
       title: "Graph", archived: "Archived",
       state: { "wait-me": "Waiting for an answer", doing: "In progress", review: "In review", ready: "Ready to start", blocked: "Waiting on others",
         done: "Done", todo: "Not started" },
+      waits: "Waiting",
       answered: "Answered, waiting for the agent",
       due: "due",
       count: function (n) { return n + " items"; },
@@ -129,7 +131,7 @@
       allGraphs: "All graphs", tabGraph: "Graph", tabList: "List",
       dirLr: "→ Left to right", dirLrTip: "Dependencies left to right",
       dirTb: "↓ Top to bottom", dirTbTip: "Dependencies top to bottom",
-      zoomIn: "Zoom in", zoomOut: "Zoom out", fit: "Fit", fitTip: "Show the whole graph",
+      zoomIn: "Zoom in", zoomOut: "Zoom out", fit: "Fit", fitTip: "Fit the graph, no smaller than 60%",
       help: "wheel — zoom · press and drag — move · click on empty space — clear selection",
       empty: "No items yet.",
       waiting: "Waiting for an answer:", answeredList: "Answered, waiting for the agent:", inReview: "In review:",
@@ -393,16 +395,16 @@
   });
 
   // SVG text does not ellipsize. Keep long ids, translations and stage counts inside their node.
-  // Measure labels together, then constrain the ones that would overlap.
+  // Titles are cut to measured width in fmCard; here the short labels that would overlap shrink.
   function sizeNodes() {
     if (!box.clientWidth) return;
-    const limits = { nid: 0.4, nmeta: 0.48, ntitle: 0.89, nstate: 0.54 };
+    const limits = { nid: 0.45, nmeta: 0.55 }; // shares of the top row, between the paddings and a gap
     const changes = [];
     box.querySelectorAll("text[textLength]").forEach(function (t) { t.removeAttribute("textLength"); });
     box.querySelectorAll(".node").forEach(function (node) {
       const width = Number(node.querySelector(".box").getAttribute("width"));
-      node.querySelectorAll("text").forEach(function (txt) {
-        const limit = width * limits[txt.classList.contains("nstate") ? "nstate" : txt.classList[0]];
+      node.querySelectorAll(".nid, .nmeta").forEach(function (txt) {
+        const limit = txt.classList.contains("nstate") ? stateRoom(width) : (width - 32) * limits[txt.classList[0]];
         if (txt.getComputedTextLength() > limit) changes.push([txt, limit]);
       });
     });
@@ -411,6 +413,9 @@
       pair[0].setAttribute("lengthAdjust", "spacingAndGlyphs");
     });
   }
+
+  // Between the stage markers and the right edge of the card.
+  function stateRoom(width) { return width - 32 - STAGES.length * window.fmStageStep(width, STAGES.length || 1, details === "full"); }
 
   function langOf() {
     return view.lang === "ru" ? "ru" : "en";
@@ -516,6 +521,35 @@
     return a;
   }
 
+  // When each item got its current status, by the snapshot's history (oldest first). A step to
+  // another stage within the same status keeps the time. fm writes local time without a zone.
+  function statusTimes() {
+    const times = new Map();
+    const note = function (id, status, at) {
+      const was = times.get(id);
+      if (!was || was.status !== status) times.set(id, { status, at });
+    };
+    for (const row of Array.isArray(G.history) ? G.history : []) {
+      if (!row || typeof row.msg !== "string") continue;
+      const at = typeof row.at === "string" ? Date.parse(row.at) : NaN;
+      const set = /^(?:set|start|done|ask|next) (\S+) (?:stage=(?:(?! (?:summary|title|wait)=).)* )?status=([\w-]+)/.exec(row.msg);
+      if (set) { note(set[1], set[2], at); continue; }
+      // A single sync may apply several moves and answers from the hub.
+      for (const move of row.msg.split("; ")) {
+        const moved = /^(\S+) (doing|review|wait-me|done|todo)(?:, stage .*: moved|: answered) on the hub by @/.exec(move);
+        if (moved) note(moved[1], moved[2], at);
+      }
+    }
+    return times;
+  }
+  // Minutes in the current status. "Ready" and "blocked" come from other items and an answer
+  // from the journal, so the history does not say when they began.
+  function statusAge(it) {
+    const since = it.sub == null && it.status !== "todo" && !it.answered ? it.since : null;
+    const age = since && since.status === it.status ? Math.floor((Date.now() - since.at) / 60000) : 0;
+    return age >= 1 ? " · " + tr.span(age) : "";
+  }
+
   function buildModel() {
     G.items = G.items || [];
     liveStatuses();
@@ -523,7 +557,11 @@
     byId = dict(); G.items.forEach(function (it, i) { it.idx = i; byId[it.id] = it; });
     sessById = dict(); (G.sessions || []).forEach(function (x) { sessById[x.id] = x; });
     groupIdx = dict(); (G.groups || []).forEach(function (g, i) { groupIdx[g.id] = i; });
-    G.items.forEach(function (it) { it.state = stateOf(it); });
+    const times = statusTimes();
+    G.items.forEach(function (it) {
+      it.state = stateOf(it);
+      it.since = times.get(it.id);
+    });
     (G.sessions || []).forEach(function (x) { x.state = sessionStateOf(x); });
     dependents = dict(); G.items.forEach(function (it) { (it.deps || []).forEach(function (d) { (dependents[d.id] = dependents[d.id] || []).push({ id: it.id, dep: d }); }); });
     counts = dict(); ORDER.forEach(function (x) { counts[x] = 0; }); G.items.forEach(function (it) { counts[it.state]++; });
@@ -1430,7 +1468,7 @@
   // ---- the graph (layout ported from plugin/page/taskgraph.html) ----
 
   const box = $("graph");
-  let natural = { w: 1, h: 1 }, vb = { x: 0, y: 0, w: 1, h: 1 };
+  let natural = { w: 1, h: 1, fitW: 1, fitH: 1 }, vb = { x: 0, y: 0, w: 1, h: 1 };
 
   // An orthogonal polyline through flow-coordinate points [u, v], corners rounded by up to R.
   function ortho(pts, xy, R) {
@@ -1471,16 +1509,42 @@
     return order.length;
   }
 
+  let cards, details, font;
+  window.addEventListener("fm-view", function () {
+    if (!G) return;
+    const prefs = document.documentElement.dataset;
+    if (cards !== prefs.cards || details !== prefs.fill) {
+      view.moved = false;
+      renderGraph(view.dir);
+      highlight(view.sel);
+    } else if (font !== prefs.gfont) {
+      renderGraph(view.dir);
+      highlight(view.sel);
+    }
+  });
+  // The phone layout has its own type sizes.
+  matchMedia("(max-width: 740px)").addEventListener("change", function () {
+    if (!G) return;
+    renderGraph(view.dir);
+    highlight(view.sel);
+  });
+
   function renderGraph(dir) {
+    cards = document.documentElement.dataset.cards;
+    details = document.documentElement.dataset.fill;
+    font = document.documentElement.dataset.gfont;
+    const brief = details === "brief";
     $("graphwrap").classList.toggle("empty", !G.items.length);
     if (!G.items.length) {
-      natural = { w: 1, h: 1 };
+      natural = { w: 1, h: 1, fitW: 1, fitH: 1 };
       fill(box, h("div", { class: "empty" }, tr.empty));
       return;
     }
     const TB = dir === "tb";
     // Layout runs in flow coordinates: u along the arrows, v across them; xy() turns them into screen x,y.
-    const FL = TB ? 78 : 212, CR = TB ? 194 : 78, NG = TB ? 22 : 24, LS = 12, PORT = 16;
+    const size = window.fmCard(cards, details, TB), top = size.top;
+    const FL = TB ? size.height : size.width, CR = TB ? size.width : size.height;
+    const NG = TB ? 22 : 24, LS = 12, PORT = 16;
     const PRE = 46, POST = 16, PV = 16, M = 18, TS = 12, MINGAP = TB ? 48 : 64;
     const xy = function (u, v) { return TB ? v + "," + u : u + "," + v; };
     // Each layer holds nodes plus one narrow lane per arrow that skips that layer.
@@ -1499,13 +1563,16 @@
         linkUp(prev, it.id); chain[d.id + ">" + it.id] = ids;
       });
     });
-    const sizeOf = function (x) {
+    const sizeOf = function (x, min = CR) {
       if (x.lane) return LS;
       const n = Math.max((up[x.id] || []).length, (dn[x.id] || []).length);
-      return Math.max(CR, (n - 1) * PORT + 24);
+      return Math.max(min, (n - 1) * PORT + 24);
     };
-    const spanOf = function (layer) { return layer.reduce(function (acc, x) { return acc + sizeOf(x); }, 0) + NG * Math.max(0, layer.length - 1); };
-    const maxSpan = Math.max.apply(null, L.map(spanOf));
+    const spanOf = function (layer, min) {
+      return layer.reduce((acc, x) => acc + sizeOf(x, min), 0) + NG * Math.max(0, layer.length - 1);
+    };
+    const widest = min => Math.max.apply(null, L.map(layer => spanOf(layer, min)));
+    const maxSpan = widest(CR);
     const pos = dict(), center = dict();
     const place = function (layer) {
       let c = PV + (maxSpan - spanOf(layer)) / 2;
@@ -1634,7 +1701,12 @@
 
     const routes = layout();
     const svgU = U[L.length - 1] + FL + POST, svgV = maxSpan + 2 * PV;
-    natural = TB ? { w: svgV, h: svgU } : { w: svgU, h: svgV };
+    // Fit against the same card size for all three choices. Otherwise smaller cards
+    // are zoomed back up and their text can even look larger than on a large card.
+    const large = window.fmCard("l", details, TB);
+    const fitU = svgU + L.length * ((TB ? large.height : large.width) - FL);
+    const fitV = widest(TB ? large.width : large.height) + 2 * PV;
+    natural = TB ? { w: svgV, h: svgU, fitW: fitV, fitH: fitU } : { w: svgU, h: svgV, fitW: fitU, fitH: fitV };
 
     const marker = function (id, cls) {
       return s("marker", { id: id, viewBox: "0 0 10 10", refX: "9.5", refY: "5", markerUnits: "userSpaceOnUse", markerWidth: "8", markerHeight: "8", orient: "auto" },
@@ -1674,11 +1746,15 @@
       const g = s("g", { class: "node st-" + it.state, "data-id": it.id, role: "button", tabindex: 0, transform: "translate(" + xy(p.u, p.v) + ")" },
         s("title", { class: "ntip" }),
         s("rect", { class: "box", width: w, height: ht, rx: 8 }), s("rect", { class: "tint", width: w, height: ht, rx: 8 }),
-        s("text", { class: "nid", x: 10, y: 16 }, it.id, cf ? s("tspan", { class: "cfmark", dx: 5 }, "⚠" + (cf > 1 ? cf : "")) : null,
-          it.sub != null ? s("tspan", { class: "submark", dx: 5 }, subMark(it)) : null),
-        s("text", { class: "nmeta", x: w - 8, y: 15, "text-anchor": "end" }, [it.group, it.session].filter(Boolean).join(" · ")),
-        s("text", { class: "ntitle", x: 12, y: 42 }, trunc(it.title, TB ? 23 : 25)));
-      const step = Math.min(12, (w * .36) / STAGES.length);
+        s("text", { class: "nid", x: 12, y: top }, it.id, cf ? s("tspan", { class: "cfmark", dx: 5 }, "⚠" + (cf > 1 ? cf : "")) : null,
+          it.sub != null ? s("tspan", { class: "submark", dx: 5 }, subMark(it)) : null));
+      for (const line of size.lines(it.title, it.summary, ht)) {
+        g.append(s("text", { class: line.cls, x: 12, y: line.y }, line.text));
+      }
+      svg.append(g);
+      if (brief) return;
+      g.append(s("text", { class: "nmeta", x: w - 12, y: top, "text-anchor": "end" }, [it.group, it.session].filter(Boolean).join(" · ")));
+      const step = window.fmStageStep(w, STAGES.length, details === "full");
       STAGES.forEach(function (x, i) {
         // the recorded stage is stale while a linked item's live status differs from the recorded one
         const stale = it.recorded !== it.status;
@@ -1687,7 +1763,6 @@
         g.append(s("rect", { class: "sd" + (on ? " on" : active ? " active" : ""), x: 12 + i * step, y: ht - 16, width: step * .78, height: 4, rx: 2 }, s("title", null, x)));
       });
       g.append(s("text", { class: "nmeta nstate", x: w - 12, y: ht - 11, "text-anchor": "end" }));
-      svg.append(g);
     });
     fill(box, svg);
     paintNodeStates();
@@ -1696,14 +1771,26 @@
 
   // The state label of each node: it changes with entries (answered) without a new layout.
   function paintNodeStates() {
+    const widthOf = window.fmLabelWidth(cards);
     box.querySelectorAll(".node").forEach(function (n) {
       if (!own(byId, n.dataset.id)) return;
       const it = byId[n.dataset.id];
       n.classList.toggle("answered", !!it.answered);
       const pending = !!it.move && it.move.pending;
       n.classList.toggle("pending", pending);
-      n.querySelector(".nstate").textContent = (pending ? "⇢ " : "") + stateLabel(it);
-      n.querySelector(".ntip").textContent = [it.id + " · " + it.title + " — " + stateLabel(it), subLabel(it), lagNote(it)].filter(Boolean).join(" · ");
+      const label = n.querySelector(".nstate"), age = statusAge(it);
+      if (label) {
+        const mark = pending ? "⇢ " : "", texts = [mark + stateLabel(it)];
+        if (details === "full" && age) {
+          if (it.state === "wait-me") texts.unshift(mark + tr.waits + age);
+          texts.unshift(mark + stateLabel(it) + age);
+        }
+        // The longest text that fits; the tooltip has the state and the time in full.
+        const room = stateRoom(Number(n.querySelector(".box").getAttribute("width")));
+        while (texts.length > 1 && widthOf(texts[0]) > room) texts.shift();
+        if (label.textContent !== texts[0]) label.textContent = texts[0];
+      }
+      n.querySelector(".ntip").textContent = [it.id + " · " + it.title + " — " + stateLabel(it) + age, subLabel(it), lagNote(it)].filter(Boolean).join(" · ");
     });
     sizeNodes();
   }
@@ -1717,11 +1804,12 @@
     view.moved = false;
     const bw = box.clientWidth, bh = box.clientHeight;
     if (!bw || !bh) { vb = { x: 0, y: 0, w: natural.w, h: natural.h }; applyVB(); return; }
-    const k = Math.min(bw / natural.w, Math.max(1, bh - 56) / natural.h, 1.65);
+    // Keep cards readable and start at the beginning of oversized graphs.
+    const k = Math.max(0.6, Math.min(bw / natural.fitW, Math.max(1, bh - 56) / natural.fitH, 1.65));
     vb = { w: bw / k, h: bh / k, x: 0, y: 0 };
-    vb.x = (natural.w - vb.w) / 2;
+    vb.x = natural.w > vb.w ? -8 : (natural.w - vb.w) / 2;
     // Leave space below a short graph for the mobile card, even while the card is closed.
-    vb.y = (natural.h - vb.h + 56 / k) * (bw <= 740 ? 0.15 : 0.5);
+    vb.y = natural.h > vb.h - 56 / k ? -8 : (natural.h - vb.h + 56 / k) * (bw <= 740 ? 0.15 : 0.5);
     applyVB();
   }
   function zoomAt(mx, my, f) {
@@ -2043,7 +2131,10 @@
   setTab(view.tab);
   setDir(view.dir);
   paintHeader();
-  setInterval(function () { paintHeader(); }, 30000);
+  setInterval(function () {
+    paintHeader();
+    if (details === "full") paintNodeStates();
+  }, 30000);
   if (!graphId) { showError(tr.gone); return; }
   // A restored page may have been opened by the previous signed-in person.
   window.addEventListener("pageshow", function (e) { if (e.persisted) location.reload(); });

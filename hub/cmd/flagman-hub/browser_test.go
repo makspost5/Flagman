@@ -155,13 +155,14 @@ func TestGraphPageInBrowser(t *testing.T) {
 	}
 
 	// Ivan publishes a graph with markup in every text a person writes, ids included.
+	long := "LONG-IDENTIFIER-123456"
 	odd := `B"><img src=/xss-hit?id>` // an item id, which ends up in attributes
 	snapshot := map[string]any{
 		"version": 1, "lang": "en",
 		"task":     map[string]any{"key": "T-1", "title": "Task " + xss("task"), "links": []any{map[string]any{"label": xss("tasklink"), "href": "https://tracker.example.com/T-1"}}},
 		"stages":   []any{"plan", "code <img src=/xss-hit?stage onerror=fetch('/xss-hit?stage-js')>", "review", "done"},
-		"groups":   []any{map[string]any{"id": "G", "title": xss("group")}},
-		"sessions": []any{map[string]any{"id": "S1", "name": "one " + xss("session"), "note": xss("note"), "queue": []any{"A1"}}},
+		"groups":   []any{map[string]any{"id": "G", "title": xss("group")}, map[string]any{"id": "payments-team", "title": "Payments"}},
+		"sessions": []any{map[string]any{"id": "S1", "name": "one " + xss("session"), "note": xss("note"), "queue": []any{"A1"}}, map[string]any{"id": "session-long-01", "name": "two", "note": "", "queue": []any{}}},
 		"items": []any{
 			map[string]any{"id": "A1", "title": "First " + xss("title"), "group": "G", "session": "S1", "stage": 0, "status": "wait-me",
 				"wait": "Which way? " + xss("wait"), "summary": xss("summary"), "details": []any{xss("details")},
@@ -171,13 +172,28 @@ func TestGraphPageInBrowser(t *testing.T) {
 			map[string]any{"id": odd, "title": "Second", "stage": -1, "status": "todo",
 				"deps": []any{map[string]any{"id": "A1", "note": xss("dep")}}},
 			// another cycle, which the hub accepts too, and ids that are names of Object's own properties
-			map[string]any{"id": "constructor", "title": "Cycle one", "stage": -1, "status": "todo",
+			map[string]any{"id": "constructor", "title": "Cycle one", "summary": "Check imports", "stage": -1, "status": "todo",
 				"deps": []any{map[string]any{"id": "__proto__"}}},
 			map[string]any{"id": "__proto__", "title": "Cycle two", "stage": -1, "status": "todo",
 				"deps": []any{map[string]any{"id": "constructor"}}},
+			map[string]any{"id": long, "title": "Asks", "group": "payments-team", "session": "session-long-01", "stage": 1, "status": "wait-me", "wait": "Now?",
+				"deps": []any{map[string]any{"id": "constructor"}}},
 		},
 		"conflicts": []any{map[string]any{"a": "A1", "b": odd, "why": xss("why")}},
-		"history":   []any{map[string]any{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add " + xss("history")}},
+		"history": []any{
+			map[string]any{"rev": 1, "at": "2000-01-01T10:00:00", "msg": "added A1 'First'"},
+			map[string]any{"rev": 2, "at": time.Now().Add(-125 * time.Minute).Format("2006-01-02T15:04:05"), "msg": "set A1 stage=plan status=wait-me"},
+			map[string]any{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add " + xss("history")},
+			map[string]any{"rev": 4, "at": "broken", "msg": "start constructor status=doing"},
+			map[string]any{"rev": 5, "at": "2999-12-31T12:00:00", "msg": "added __proto__ 'Cycle two'"},
+			map[string]any{"rev": 6, "at": time.Now().Add(-9 * time.Hour).Format("2006-01-02T15:04:05"), "msg": "ask " + long + " status=wait-me wait=Before?"},
+			map[string]any{"rev": 6, "at": time.Now().Add(-4 * time.Hour).Format("2006-01-02T15:04:05"), "msg": long + " doing: answered on the hub by @maria"},
+			map[string]any{"rev": 6, "at": time.Now().Add(-125 * time.Minute).Format("2006-01-02T15:04:05"), "msg": "ask " + long + " status=wait-me wait=Now?"},
+			// a stage step within the same status does not restart its clock
+			map[string]any{"rev": 7, "at": time.Now().Add(-5 * time.Minute).Format("2006-01-02T15:04:05"), "msg": "set " + long + " stage=in review status=wait-me"},
+			// "ready" and "blocked" are derived from other items: their age is unknown
+			map[string]any{"rev": 8, "at": time.Now().Add(-125 * time.Minute).Format("2006-01-02T15:04:05"), "msg": "added constructor 'Cycle one'"},
+		},
 	}
 	code, out := as("ivan", "POST", "/api/v1/graphs", map[string]any{"snapshot": snapshot})
 	if code != http.StatusCreated {
@@ -234,6 +250,7 @@ func TestGraphPageInBrowser(t *testing.T) {
 		if r.URL.Path == "/drive.js" {
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 			io.WriteString(w, profileJS)
+			io.WriteString(w, viewJS)
 			io.WriteString(w, catalogJS)
 			io.WriteString(w, draftsJS)
 			if driving {
@@ -352,7 +369,7 @@ func TestGraphPageInBrowser(t *testing.T) {
 	for _, want := range []string{
 		`data-rev="1"`,
 		`data-language="profile"`,
-		`id="completed">0 / 4`, `id="remaining">Remaining 4`, `id="percentage">0%`,
+		`id="completed">0 / 5`, `id="remaining">Remaining 5`, `id="percentage">0%`,
 		`class="diagram"`, `id="infoBar"`,
 		"Answered, waiting for the agent",
 		"Which way? &lt;img src=/xss-hit?wait",     // the question, as text
@@ -436,14 +453,21 @@ func TestGraphPageInBrowser(t *testing.T) {
 			t.Errorf("with nothing picked the page lacks %q", want)
 		}
 	}
+	page += "?checkView=1"
+	for _, width := range []string{"1100", "375"} {
+		graph, _ := runBrowser("--window-size="+width+",760", "--dump-dom")
+		if !strings.Contains(graph, `data-view="ok"`) {
+			t.Fatalf("graph view at %s: %s", width, regexp.MustCompile(`data-view="[^"]*"`).FindString(graph))
+		}
+	}
 	// An item that waits for nothing: its comment box is a button until asked for.
 	page = base + "/g/" + g.ID + "#constructor"
 	quiet, _ := runBrowser("--dump-dom")
 	if !strings.Contains(quiet, `class="itemNotes"`) || strings.Contains(quiet, `data-move="stage"`) || strings.Contains(quiet, `class="recent"`) || strings.Contains(quiet, `<div class="write"><textarea`) {
 		t.Error("expected compact task notes without a stage selector, empty history or open editor")
 	}
-	if n := strings.Count(html, `<g class="node `); n != 4 {
-		t.Errorf("%d nodes in the graph, want 4", n)
+	if n := strings.Count(html, `<g class="node `); n != 5 {
+		t.Errorf("%d nodes in the graph, want 5", n)
 	}
 	if t.Failed() {
 		t.Logf("page:\n%s\nbrowser:\n%s", html, stderr)
@@ -604,8 +628,8 @@ var catalogJS = `(function () {
   function check() {
     var card = document.querySelector("#listing.maps .project");
     if (!card) { setTimeout(check, 50); return; }
-    var sample = card.querySelectorAll(".mini g").length === 4 && card.querySelector(".miniEdge") &&
-      card.querySelector(".numbers").textContent === "0 / 4";
+    var sample = card.querySelectorAll(".mini g").length === 5 && card.querySelector(".miniEdge") &&
+      card.querySelector(".numbers").textContent === "0 / 5";
     document.querySelector('#layouts [value="table"]').click();
     var table = document.querySelector("#listing.table .project");
     var lists = performance.getEntriesByType("resource").filter(function (e) {
@@ -662,6 +686,234 @@ var draftsJS = `(function () {
 `
 
 // Use the account menu so the test is independent of the browser's locale.
+var viewJS = `(function () {
+  "use strict";
+  if (!location.search.includes("checkView")) return;
+  function check() {
+    if (!document.body.dataset.language || !document.querySelector(".node")) { setTimeout(check, 50); return; }
+    const root = document.documentElement.dataset, result = document.body.dataset;
+    const key = Object.keys(localStorage).find(k => k.startsWith("fm-lang:")).replace("fm-lang:", "fm-view:");
+    const bad = ["[1,2]", '{"font":"xxl"}'];
+    const phase = Number(sessionStorage.getItem("phase"));
+    result.view = "defaults " + phase;
+    const defaults = () => root.gfont === "m" && root.fill === "normal" && root.contrast === "normal" &&
+      root.cards === "m" && root.arrows === "normal" && root.palette === "standard";
+    if (!defaults()) return;
+    if (phase < bad.length) {
+      localStorage.setItem(key, bad[phase]);
+      sessionStorage.setItem("phase", phase + 1);
+      location.reload();
+      return;
+    }
+    const dialog = document.getElementById("preferences");
+    document.getElementById("profile").click();
+    result.view = "appearance";
+    const open = () => dialog.querySelector(".openAppearance").click();
+    const back = () => dialog.querySelector(".backProfile").click();
+    const visible = selector => dialog.querySelector(selector).getBoundingClientRect().width > 0;
+    if (visible(".graphView") || !visible(".openAppearance")) return;
+    open();
+    if (visible(".profileName") || !visible(".viewSample") || !visible(".graphView")) return;
+    back();
+    if (visible(".graphView") || !visible(".profileName")) return;
+    open();
+    const choose = (group, value) => dialog.querySelector('[data-view-key="' + group + '"] [value="' + value + '"]').click();
+    const reset = () => dialog.querySelector(".resetView").click();
+    result.view = "choices";
+    let last;
+    window.addEventListener("fm-view", e => { last = e.detail; });
+    choose("font", "l");
+    choose("fill", "full");
+    const saved = JSON.parse(localStorage.getItem(key));
+    if (root.gfont !== "l" || root.fill !== "full" || saved.font !== "l" || saved.fill !== "full" ||
+        last.font !== "l" || window.fmView().fill !== "full" || dialog.querySelectorAll("[data-view-key] [aria-pressed=true]").length !== 6) return;
+    result.view = "reset";
+    reset();
+    if (!defaults() || localStorage.getItem(key) !== null) return;
+    result.view = "styles";
+    const style = selector => getComputedStyle(document.querySelector(selector));
+    const color = key => style("html").getPropertyValue("--" + key);
+    const done = color("done"), blocked = color("blocked");
+    choose("arrows", "thick");
+    choose("font", "l");
+    choose("contrast", "high");
+    choose("palette", "cvd");
+    const size = matchMedia("(max-width: 740px)").matches ? 18 : 13.5;
+    if (style(".edge").strokeWidth !== "2.4px" || Number(style(".edge").opacity) < 0.7 ||
+        Math.abs(parseFloat(style(".ntitle").fontSize) - size * 1.15) > 0.01 ||
+        color("done") === done || color("blocked") === blocked) return;
+    reset();
+    result.view = "preview";
+    const sample = () => dialog.querySelector(".viewSample .box");
+    if (!sample() || dialog.scrollWidth > dialog.clientWidth) return;
+    const options = dialog.querySelector(".appearanceOptions");
+    const top = sample().getBoundingClientRect().top;
+    options.scrollTop = options.scrollHeight;
+    if (sample().getBoundingClientRect().top !== top || options.scrollWidth > options.clientWidth) return;
+    choose("arrows", "thick");
+    choose("font", "l");
+    if (style(".viewSample .edge").strokeWidth !== style("#graph .edge").strokeWidth ||
+        style(".viewSample .ntitle").fontSize !== style("#graph .ntitle").fontSize) return;
+    const thickness = () => Number.parseFloat(style("#graph .box").strokeWidth);
+    choose("contrast", "soft");
+    const soft = thickness();
+    choose("contrast", "high");
+    if (thickness() < 2 * soft || Number(style("#graph .edge").opacity) < 0.8) return;
+    reset();
+    result.view = "cards";
+    const click = selector => document.querySelector(selector).click();
+    const card = () => document.querySelector('.node[data-id="A1"]');
+    const attr = name => Number(card().querySelector(".box").getAttribute(name));
+    const vb = () => document.querySelector(".diagram").getAttribute("viewBox");
+    click('[data-dir="lr"]');
+    result.view = "visible card sizes";
+    choose("cards", "s");
+    const small = card().querySelector(".box").getBoundingClientRect().width;
+    const preview = sample().getBoundingClientRect().width;
+    choose("cards", "m");
+    const medium = card().querySelector(".box").getBoundingClientRect().width;
+    const titleSize = () => parseFloat(style("#graph .ntitle").fontSize);
+    const labelSize = () => parseFloat(style("#graph .nstate").fontSize);
+    const titleText = () => Array.from(card().querySelectorAll(".ntitle"), t => t.textContent).join(" ");
+    const mediumTitle = titleSize(), mediumLabel = labelSize(), mediumText = titleText();
+    choose("cards", "l");
+    const large = card().querySelector(".box").getBoundingClientRect().width;
+    if (medium < small * 1.12 || large < medium * 1.12 || sample().getBoundingClientRect().width < preview * 1.3) return;
+    result.view = "large card text";
+    const note = () => document.querySelector('#graph [data-id="constructor"] .nsummary');
+    if (titleSize() < mediumTitle * 1.1 || labelSize() <= mediumLabel ||
+        titleText().length <= mediumText.length || card().querySelectorAll(".ntitle").length !== 2 ||
+        !note() || note().textContent !== "Check imports" ||
+        style(".viewSample .ntitle").fontSize !== style("#graph .ntitle").fontSize ||
+        dialog.querySelectorAll(".viewSample .ntitle, .viewSample .nsummary").length !== 2) return;
+    const twoLines = titleText();
+    choose("fill", "brief");
+    if (note() || titleText() !== twoLines) return;
+    choose("fill", "full");
+    if (card().querySelectorAll(".ntitle").length !== 3 || titleText().length <= twoLines.length) return;
+    const largerTitle = titleSize();
+    choose("font", "l");
+    if (titleSize() <= largerTitle || !note()) return;
+    for (const dir of ["tb", "lr"]) {
+      click('[data-dir="' + dir + '"]');
+      const box = card().querySelector(".box").getBBox();
+      for (const t of card().querySelectorAll("text")) {
+        const b = t.getBBox();
+        if (b.y < 0 || b.y + b.height > box.height || b.x < 0 || b.x + b.width > box.width) return;
+      }
+    }
+    reset();
+    const ink = t => { const b = t.getBBox(); return [b.x, b.y + b.height * .22, b.x + b.width, b.y + b.height * .84]; };
+    for (const dir of ["tb", "lr"]) {
+      click('[data-dir="' + dir + '"]');
+      for (const size of ["s", "m", "l"]) for (const fill of ["brief", "normal", "full"]) for (const font of ["s", "m", "l"]) {
+        choose("cards", size); choose("fill", fill); choose("font", font);
+        result.view = ["overlap", dir, size, fill, font].join(" ");
+        if (document.querySelector("#graph .ntitle[textLength], #graph .nsummary[textLength], .viewSample .ntitle[textLength]")) return;
+        for (const node of document.querySelectorAll("#graph .node")) {
+        const marks = Array.from(node.querySelectorAll("text, .sd"), ink);
+        for (let i = 0; i < marks.length; i++) for (let j = 0; j < i; j++) {
+          const a = marks[i], b = marks[j];
+          if (a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]) return;
+        }
+        }
+      }
+    }
+    reset();
+    result.view = "cards";
+    click('[data-zoom="in"]');
+    const graph = document.getElementById("graph");
+    graph.dispatchEvent(new PointerEvent("pointerdown", { clientX: 30, clientY: 40 }));
+    dispatchEvent(new PointerEvent("pointermove", { clientX: 80, clientY: 100 }));
+    dispatchEvent(new PointerEvent("pointerup"));
+    const moved = vb();
+    choose("font", "l");
+    if (vb() !== moved) return;
+    choose("font", "m");
+    const phone = matchMedia("(max-width: 740px)").matches;
+    choose("cards", "l");
+    const fitted = vb();
+    click('[data-zoom="fit"]');
+    if (attr("width") !== 248 || attr("height") !== (phone ? 102 : 92) || fitted === moved || fitted !== vb()) return;
+    result.view = "brief";
+    choose("cards", "m");
+    choose("fill", "brief");
+    if (attr("height") !== 60 || graph.querySelector(".nmeta, .sd, .nstate") ||
+        dialog.querySelector(".viewSample .nmeta")) return;
+    choose("cards", "s");
+    const title = card().querySelector(".ntitle").getBBox();
+    if (attr("width") !== 176 || attr("height") !== (phone ? 55 : 46) || title.y + title.height > attr("height")) return;
+    click('[data-dir="tb"]');
+    if (attr("width") !== 160 || attr("height") !== (phone ? 55 : 46)) return;
+    result.view = "full";
+    choose("fill", "full");
+    const status = () => document.querySelector('#graph [data-id="LONG-IDENTIFIER-123456"] .nstate').textContent;
+    const tip = () => document.querySelector('#graph [data-id="LONG-IDENTIFIER-123456"] .ntip').textContent;
+    result.view = "bounds";
+    for (const text of card().querySelectorAll("text")) {
+      const bounds = text.getBBox();
+      if (bounds.y < 0 || bounds.y + bounds.height > attr("height")) return;
+    }
+    result.view = "full " + status();
+    if (attr("height") !== (phone ? 95 : 82) || card().querySelectorAll(".ntitle").length !== 2 ||
+        !tip().endsWith("Waiting for an answer · 2 h")) return;
+    for (const other of graph.querySelectorAll('.node:not([data-id="LONG-IDENTIFIER-123456"]) .nstate')) {
+      if (/·|NaN/.test(other.textContent)) return;
+    }
+    back();
+    dialog.querySelector('[lang="ru"]').click();
+    open();
+    if (!tip().endsWith(" · 2 ч")) return;
+    back();
+    dialog.querySelector('[lang="en"]').click();
+    open();
+    // Which label fits depends on the fonts; the widest card has room for the time.
+    choose("cards", "l");
+    click('[data-dir="lr"]');
+    result.view = "label " + status();
+    if (!/^Waiting( for an answer)? · 2 h$/.test(status())) return;
+    // A size picked while the list is open must not leave a squeezed label.
+    choose("cards", "m");
+    const shown = status();
+    click('[data-tab="list"]');
+    choose("cards", "l");
+    choose("cards", "m");
+    click('[data-tab="graph"]');
+    result.view = "tab " + shown + " / " + status();
+    if (status() !== shown || document.querySelector('#graph [data-id="LONG-IDENTIFIER-123456"] .nstate[textLength]')) return;
+    reset();
+    result.view = "storage";
+    const sync = (k, value) => {
+      localStorage.setItem(k, value);
+      dispatchEvent(new StorageEvent("storage", { key: k, newValue: value }));
+    };
+    sync(key + "other", JSON.stringify(saved));
+    if (!defaults()) return;
+    sync(key, JSON.stringify(saved));
+    if (root.gfont !== "l" || root.fill !== "full") return;
+    for (const invalid of ["{", "null", '{"extra":1}', '{"fill":"?"}']) {
+      sync(key, invalid);
+      if (!defaults()) return;
+    }
+    // one unknown choice, say from a newer hub, does not drop the others
+    sync(key, '{"font":"l","fill":"?","extra":1}');
+    if (root.gfont !== "l" || root.fill !== "normal") return;
+    reset();
+    result.view = "private";
+    const descriptor = Object.getOwnPropertyDescriptor(window, "localStorage");
+    Object.defineProperty(window, "localStorage", { get() { throw new Error("disabled"); } });
+    choose("font", "s");
+    if (root.gfont !== "s" || window.fmView().font !== "s") return;
+    reset();
+    Object.defineProperty(window, "localStorage", descriptor);
+    if (!defaults()) return;
+    dialog.close();
+    result.view = "ok";
+  }
+  check();
+})();
+`
+
 var profileJS = `(function () {
   "use strict";
   function choose() {

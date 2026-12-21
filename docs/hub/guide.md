@@ -93,7 +93,33 @@ machine is under [What leaves the machine](../../README.md#team-hub).
 graph as a small dependency diagram. **Table** compares progress, owners and notes. Filter by
 yours or by items waiting for an answer, or search by key, title or owner.
 
-Open a graph, then an item. Its card has:
+Click your initial in the top right and open **Appearance**. Choose a light or dark theme.
+Under **Graph view**, choose contrast, palette, font size, card size, arrow width and card
+details. The sample stays visible as you scroll through the choices. Both the sample and
+the open graph update immediately.
+
+Changing card size or details fits the graph again. **Fit** reserves space for large cards
+so you can see the size difference. It keeps the scale at 60% or higher. Pan or zoom out
+to see the rest of a large graph.
+
+- **Brief** shows the item ID and title. The border color indicates status.
+- **Normal** adds the group, session, stage markers and status label.
+- **Full** allows two title lines by default and shows how long the item has been in progress,
+  in review, waiting for an answer or done, when a recent snapshot history entry records it.
+  If the time does not fit, point at the card to see it. Items that wait for others or are
+  ready to start, answered questions and linked subgraphs have no time. The owner's timestamps
+  have no time zone, so the browser reads them as local time. Estimates can differ across
+  time zones, and come out short when the entry that started the status is no longer in the history.
+
+**Large** cards use larger text at every font setting. They fit two title lines in **Brief**
+and **Normal**, or three in **Full**. In **Normal** and **Full**, spare lines show the
+item summary when available. Cards grow taller when a larger font needs the room.
+
+Your choices apply to this account in this browser. If browser storage is disabled, they
+last until you reload. **Reset** restores the graph defaults and leaves language and theme
+alone.
+
+Click an item. Its card has:
 
 - **Status.** Choose a status, say when you merged a PR yourself. You have a
   few seconds to undo it; the owner's `fm` applies it at its next sync, unless the item changed

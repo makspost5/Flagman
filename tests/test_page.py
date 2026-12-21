@@ -102,16 +102,31 @@ class BrowserPresenceTest(unittest.TestCase):
 
 @unittest.skipIf(find_browser() is None, "no Chromium-based browser (set TASKGRAPH_BROWSER)")
 class PageTests(unittest.TestCase):
-    def _open(self, data_js: str, query: str = "", budget_ms: int = 2000) -> _Dom:
+    def _open(self, data_js: str, query: str = "", budget_ms: int = 2000, window: str = "") -> _Dom:
         folder = Path(tempfile.mkdtemp(prefix="fm-page-"))
         self.addCleanup(shutil.rmtree, folder, True)
         shutil.copyfile(PAGE, folder / "taskgraph.html")
         with open(folder / "taskgraph.js", "w", encoding="utf-8", newline="\n") as fh:
             fh.write(data_js)
-        return _Dom(dump_dom(folder / "taskgraph.html", query, budget_ms))
+        return _Dom(dump_dom(folder / "taskgraph.html", query, budget_ms, window))
 
     def _open_graph(self, graph: dict, query: str = "", budget_ms: int = 2000) -> _Dom:
         return self._open(model.dump(graph), query, budget_ms)
+
+    def test_page_fit_never_below_readable_scale(self):
+        graph = make_graph()
+        graph["items"] = [_item(str(i), [str(i - 1)] if i > 1 else []) for i in range(1, 41)]
+        script = """
+        window.addEventListener("load", () => {
+          const first = document.querySelector('.node[data-id="1"]').getBoundingClientRect();
+          document.body.dataset.scale = parseInt(document.getElementById("scale").textContent, 10);
+          document.body.dataset.left = first.left;
+        });
+        """
+        dom = self._open(model.dump(graph) + script, "?tab=graph", window="1000,700")
+        self.assertGreaterEqual(int(dom.first("body")["data-scale"]), 60)
+        self.assertGreaterEqual(float(dom.first("body")["data-left"]), 0)
+        self.assertLess(float(dom.first("body")["data-left"]), 1000)
 
     def test_page_renders_items(self):
         g = make_graph()
