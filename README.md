@@ -46,19 +46,40 @@ To run a task with several parallel sessions from plan to finish, follow the
 [workflow guide](docs/workflow.md): the architect session, the worker prompts, answering
 questions, finishing.
 
-To see all your graphs in one place, or to share them, set up a hub:
-
-```
-/flagman:setup
-```
-
-It installs a hub for you on this machine, or connects you to your team's hub. Coming from
-1.0: your graphs open unchanged, and `/flagman:migrate` publishes them in one go (see
-[Team hub](#team-hub)).
-
 > Requirements: Python 3.9+ (standard library only), bash (Git Bash on Windows), a browser.
 > Tested on Windows, macOS and Linux. The local hub runs on Windows x64, Linux x64 and arm64,
 > and macOS on Apple silicon.
+
+## The hub in five steps
+
+New in 2.0, optional. In a Claude Code session (or run the `fm` lines in a terminal):
+
+1. **Set up a hub.** `/flagman:setup` asks whether it is for you or your team's. A hub for
+   yourself runs on this computer, without Docker:
+
+   ```
+   fm hub install --local
+   fm hub open
+   ```
+
+   For your team's hub: `fm hub install --team URL`, then `! fm hub login URL`.
+2. **Move your 1.0 graphs.** `/flagman:migrate`, or:
+
+   ```
+   fm hub migrate D:/work --dry-run
+   fm hub migrate D:/work
+   ```
+
+3. **Publish a new task.** Ask the session to publish it, or `fm hub publish SHOP-1`; it
+   prints the graph's link. Every `fm` change is sent from then on.
+4. **Follow it in the browser.** All graphs on one page; in a graph, change an item's status,
+   answer its question or leave a comment. The session is told on its next prompt.
+5. **Keep it safe.** `fm hub backup` copies the local hub's database, `fm hub install --local`
+   updates the hub, `fm hub status` shows what is synced.
+
+The whole way, with what to do when something is off: **[Using the hub](docs/hub/guide.md)**.
+Details: [Team hub](#team-hub), [a local hub](docs/hub/local.md),
+[installing a team hub](docs/hub/install.md).
 
 ## What you get
 
@@ -152,7 +173,7 @@ nothing changes: `fm` works only with local files as in 1.0, and nothing leaves 
 **A hub for yourself** runs on your own computer, without Docker: type `/flagman:setup` in a
 Claude Code session or run `fm hub install --local`, then `fm hub open`. See
 [A local hub for yourself](docs/hub/local.md). A hub for the team is a server: see
-**Running a hub** below.
+**Running a hub** below. Step by step, from setup to backups: [Using the hub](docs/hub/guide.md).
 
 **What leaves the machine.** A published graph is sent as a snapshot after each change:
 

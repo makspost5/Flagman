@@ -1,0 +1,156 @@
+# Using the hub
+
+This guide goes through the hub from the first install to everyday work: set it up, move your
+1.0 graphs to it, publish a new task, follow it in the browser, and keep the hub's data safe.
+In a Claude Code session you can ask for each step in your own words; the commands below are
+what the session runs, and you can run them yourself in a terminal.
+
+## 1. Choose a hub
+
+| | A hub for yourself | Your team's hub |
+|---|---|---|
+| Where it runs | your computer, on `127.0.0.1` only | a server your team runs |
+| Who sees the graphs | only you | everyone who signs in to it |
+| Sign-in | none: `fm` signs you in with the owner's key | your company's SSO or a sign-in proxy |
+| Install | `fm hub install --local` ([details](local.md)) | an admin installs it ([Install the hub](install.md)) |
+
+A hub for yourself is the quickest way to see every graph you have in one place. You can
+switch to a team hub later; the graphs you published on the local hub stay there.
+
+## 2. Set it up
+
+In a Claude Code session:
+
+```
+/flagman:setup
+```
+
+It asks whether the hub is for you or your team's, then does the rest. The same by hand:
+
+```
+fm hub install --local       # a hub for yourself: download, check the signature, start, sign in
+fm hub open                  # open its pages in the browser, signed in
+```
+
+For a team hub, with the address your admin gave you:
+
+```
+fm hub install --team https://hub.example.com
+! fm hub login https://hub.example.com
+```
+
+`fm hub login` shows a code; open the page it names, check the code and confirm. Type it with
+`!` in the session (or run it in your terminal): the agent never signs in for you.
+
+Check the result at any time:
+
+```
+fm hub status
+```
+
+It shows the hub, who is signed in, and for every published graph its link and when it last
+synced.
+
+## 3. Move your 1.0 graphs
+
+Graphs made with 1.0 open in 2.0 as they are. To publish all of them at once:
+
+```
+/flagman:migrate
+```
+
+The session searches the tasks folder from the settings (or the folders you name), shows the
+list of what it would publish and publishes after you say yes. By hand:
+
+```
+fm hub migrate D:/work --dry-run     # only the list
+fm hub migrate D:/work               # publish what the hub does not have yet
+```
+
+Run it again whenever you like: it skips what is already on the hub. A graph with a field that
+looks like a secret (a token, a password in a link) stays local and is named in the summary;
+change that text and run the command again.
+
+## 4. Publish a new task
+
+Create the graph as before (`/flagman:graph create a graph for this task`), then ask the
+session to publish it, or:
+
+```
+fm hub publish SHOP-1        # prints the graph's link
+fm hub link SHOP-1           # prints it again
+```
+
+From then on every `fm` change is sent to the hub in the background. Nothing else in your work
+changes: sessions update their items with `fm` as before. What is sent and what stays on your
+machine is under [What leaves the machine](../../README.md#team-hub).
+
+## 5. In the browser
+
+`fm hub open` (a hub for yourself) or the hub's address (a team hub) opens **Overview**: every
+graph as a small dependency diagram. **Table** compares progress, owners and notes. Filter by
+yours or by items waiting for an answer, or search by key, title or owner.
+
+Open a graph, then an item:
+
+- **Status.** Choose a status in the item card, say when you merged a PR yourself. You have a
+  few seconds to undo it; the owner's `fm` applies it at its next sync, unless the item changed
+  there meanwhile.
+- **Answer.** An item that waits on you shows its question; your answer clears "waiting on you".
+- **Comment.** Leave a comment for the session on any item or on the whole graph.
+- **History.** Who changed the item and when.
+
+A finished graph goes to **Archive** with the icon next to its note count; it keeps working there
+and can be brought back at any time. Clear **Show completed** to hide graphs where every item is
+done.
+
+## 6. Back in the session
+
+Answers and comments from the hub reach the session on its next prompt: it is told which items
+got them, and `fm SHOP-1 show C1` shows the text. The session writes short notes back to the
+hub journal: decisions, questions, handoffs, blockers. By default each note is a draft that the
+session shows you first and sends only after you say yes; `fm hub config notes=agent` sends them
+right away. See [Notes](../../README.md#team-hub).
+
+## 7. Another computer
+
+On a second computer, sign in to the same hub (a team hub), then take the graph from it:
+
+```
+fm hub pull https://hub.example.com/g/abc123 D:/work/.tasks/SHOP-1
+```
+
+That folder syncs with the hub from then on. Let one computer write a graph at a time: before
+you go on with it on the other one, run `fm hub pull SHOP-1`.
+
+A hub for yourself is only on its own computer. To move it to another one, back it up there and
+restore it here (below).
+
+## 8. Keep the data safe
+
+For a hub for yourself:
+
+```
+fm hub backup                    # a copy of the database into ~/.flagman/hub/data/backups
+fm hub backup D:/backups         # or into a folder of yours
+fm hub restore D:/backups/hub-20261218-101500.db
+fm hub install --local           # update the hub to the plugin's version (backs up first)
+fm hub stop / fm hub start
+```
+
+Moving from a hub you ran in Docker: back it up there and restore the copy with `--from` and
+that hub's address, see [Moving from a Docker hub](local.md#moving-from-a-docker-hub). A team
+hub is backed up by its admin ([Operating the hub](operations.md)).
+
+## When something is off
+
+- `fm hub status` first: whether the hub answers, who is signed in, which graphs did not sync
+  and why.
+- A graph says the hub holds another version: someone (or another computer) changed it there.
+  `fm hub pull SHOP-1` takes the hub's version, `fm hub publish SHOP-1 --overwrite` sends yours.
+- Stop publishing a graph: `fm hub unpublish SHOP-1`; with `--delete` it is also deleted on
+  the hub.
+- Turn the hub off for `fm` completely: delete `~/.flagman/config.json`. Your graphs stay where
+  they are.
+
+All commands are in the [command table](../../README.md#team-hub).
