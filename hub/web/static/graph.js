@@ -1717,11 +1717,12 @@
     view.moved = false;
     const bw = box.clientWidth, bh = box.clientHeight;
     if (!bw || !bh) { vb = { x: 0, y: 0, w: natural.w, h: natural.h }; applyVB(); return; }
-    const k = Math.min(bw / natural.w, Math.max(1, bh - 56) / natural.h, 1.65);
+    // Keep cards readable and start at the beginning of oversized graphs.
+    const k = Math.max(0.6, Math.min(bw / natural.w, Math.max(1, bh - 56) / natural.h, 1.65));
     vb = { w: bw / k, h: bh / k, x: 0, y: 0 };
-    vb.x = (natural.w - vb.w) / 2;
+    vb.x = natural.w > vb.w ? -8 : (natural.w - vb.w) / 2;
     // Leave space below a short graph for the mobile card, even while the card is closed.
-    vb.y = (natural.h - vb.h + 56 / k) * (bw <= 740 ? 0.15 : 0.5);
+    vb.y = natural.h > vb.h - 56 / k ? -8 : (natural.h - vb.h + 56 / k) * (bw <= 740 ? 0.15 : 0.5);
     applyVB();
   }
   function zoomAt(mx, my, f) {
