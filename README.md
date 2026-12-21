@@ -19,7 +19,7 @@ New in 2.0: the [team hub](#team-hub). Publish a graph to it, and people who do 
 agent follow the task in their browser, answer its questions and leave comments that reach the
 session. Run a hub for yourself on your own computer, without Docker, to see all your graphs in
 one place, or run one for the team on a server. The hub is optional: without it everything
-stays in local files, as in 1.0.
+stays in local files, as in 1.0. The tour: [What's new in 2.0](docs/whats-new-2.0.md).
 
 The name: a flagman is the road worker with a flag who decides who goes now and who waits.
 
