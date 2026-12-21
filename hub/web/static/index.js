@@ -2,6 +2,9 @@
 // sample of the topology. Only opening a graph fetches its full snapshot.
 "use strict";
 (function () {
+  // Where the hub's pages live: "" on the hub; a copy served under a folder (the live demo)
+  // sets data-root on <html>.
+  const ROOT = document.documentElement.dataset.root || "";
   const labels = {
     ru: {
       archive: "Архив", archiveEmpty: "В архиве пока нет графов", showDone: "Показывать завершённые",
@@ -126,7 +129,7 @@
         h("span", "ongoing", tr.ongoing);
     const title = g.title || g.key || tr.untitled;
     const link = h("a", "openGraph", title);
-    link.href = "/g/" + encodeURIComponent(g.id);
+    link.href = ROOT + "/g/" + encodeURIComponent(g.id);
     const key = h("span", "key", g.title ? g.key : "");
     const heading = h("h2", "", link);
     const bar = h("i");
@@ -174,7 +177,7 @@
     notice.hidden = true;
     $("workspace").classList.add("moving");
     try {
-      const response = await fetch("/api/v1/graphs/" + encodeURIComponent(g.id) + "/archive", {
+      const response = await fetch(ROOT + "/api/v1/graphs/" + encodeURIComponent(g.id) + "/archive", {
         method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ archived: target })
       });
@@ -283,7 +286,7 @@
     if (archived) params.set("archived", "1");
     if (!completed.checked) params.set("show_completed", "0");
     if (search.value.trim()) params.set("q", search.value.trim());
-    const path = "/api/v1/graphs?" + params;
+    const path = ROOT + "/api/v1/graphs?" + params;
     $("clear").hidden = !search.value;
     $("more").disabled = true;
     $("err").hidden = true;
@@ -374,7 +377,7 @@
   narrow.addEventListener("change", searchHint);
 
   async function start() {
-    const response = await fetch("/api/v1/me", { cache: "no-store", credentials: "same-origin" });
+    const response = await fetch(ROOT + "/api/v1/me", { cache: "no-store", credentials: "same-origin" });
     if (response.status === 401) { guest(); return; }
     if (!response.ok) throw Error("HTTP " + response.status);
     const me = await response.json();
@@ -391,7 +394,7 @@
       document.title = $("pageTitle").textContent + " · Flagman";
       $("completedLabel").textContent = tr.showDone;
       const link = $("archiveLink");
-      link.href = archived ? "/" : "/?archived=1";
+      link.href = ROOT + (archived ? "/" : "/?archived=1");
       link.title = archived ? tr.title : tr.archive;
       link.setAttribute("aria-label", link.title);
       link.replaceChildren(icon(archived ? "back" : "archive"), h("span", "", link.title));
@@ -406,7 +409,7 @@
   }
   window.addEventListener("pageshow", function (event) {
     if (!event.persisted) return;
-    fetch("/api/v1/me", { cache: "no-store" }).then(r => r.ok ? r.json() : null).then(function (me) {
+    fetch(ROOT + "/api/v1/me", { cache: "no-store" }).then(r => r.ok ? r.json() : null).then(function (me) {
       if (!me || me.id !== account) location.reload();
       else load();
     }).catch(e => fail(e.message));
