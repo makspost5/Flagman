@@ -49,7 +49,7 @@ k create secret tls flagman-hub-tls --cert=hub.crt --key=hub.key
 step "apply"
 # the published image is not there yet: use the local one
 # kind's pod network is 10.244.0.0/16
-sed -e "s#image: ghcr.io/makspost5/flagman-hub:2.0#image: $FLAGMAN_HUB_IMAGE#" \
+sed -e "s#image: ghcr.io/makspost5/flagman-hub:[0-9.]*$#image: $FLAGMAN_HUB_IMAGE#" \
     -e "s#SET-THE-INGRESS-CONTROLLER-POD-RANGE#10.244.0.0/16#" "$k8s/flagman-hub.yaml" > hub.yaml
 grep -q 'REVERSE_PROXIES, value: "10.244.0.0/16"' hub.yaml
 k apply -f hub.yaml
@@ -111,7 +111,7 @@ test "$(created_at fresh.db)" != "$original"
 step "restore, as operations.md tells"
 k scale deploy/flagman-hub --replicas 0
 k wait --for=delete pod -l app.kubernetes.io/name=flagman-hub --timeout 120s
-sed -e "s#image: ghcr.io/makspost5/flagman-hub:2.0#image: $FLAGMAN_HUB_IMAGE#" "$k8s/restore-job.yaml" > restore-job.yaml
+sed -e "s#image: ghcr.io/makspost5/flagman-hub:[0-9.]*$#image: $FLAGMAN_HUB_IMAGE#" "$k8s/restore-job.yaml" > restore-job.yaml
 k apply -f restore-job.yaml
 pod=
 for i in $(seq 60); do

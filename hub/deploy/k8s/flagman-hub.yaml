@@ -45,7 +45,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: hub
-          image: ghcr.io/makspost5/flagman-hub:2.0
+          image: ghcr.io/makspost5/flagman-hub:2.1
           args: [serve]
           ports:
             - {name: http, containerPort: 8080}
