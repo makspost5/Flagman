@@ -74,8 +74,8 @@ New in 2.0, optional. In a Claude Code session (or run the `fm` lines in a termi
    prints the graph's link. Every `fm` change is sent from then on.
 4. **Follow it in the browser.** All graphs on one page; in a graph, change an item's status,
    answer its question or leave a comment. The session is told on its next prompt.
-5. **Keep it safe.** `fm hub backup` copies the local hub's database, `fm hub install --local`
-   updates the hub, `fm hub status` shows what is synced.
+5. **Keep it safe.** For a hub for yourself, `fm hub backup` copies its database and
+   `fm hub install --local` updates it. `fm hub status` shows what is synced.
 
 The whole way, with what to do when something is off: **[Using the hub](docs/hub/guide.md)**.
 Details: [Team hub](#team-hub), [a local hub](docs/hub/local.md),

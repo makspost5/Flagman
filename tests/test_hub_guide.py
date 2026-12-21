@@ -1,4 +1,5 @@
-"""The hub commands that the README and docs/hub/guide.md show exist, with the flags they use."""
+"""The `fm hub` commands in the code blocks and inline code of the README and docs/hub/guide.md
+name real subcommands, and every flag they use is one some hub command takes."""
 from __future__ import annotations
 
 import re

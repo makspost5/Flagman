@@ -15,7 +15,8 @@ what the session runs, and you can run them yourself in a terminal.
 | Install | `fm hub install --local` ([details](local.md)) | an admin installs it ([Install the hub](install.md)) |
 
 A hub for yourself is the quickest way to see every graph you have in one place. You can
-switch to a team hub later; the graphs you published on the local hub stay there.
+switch to a team hub later; the graphs you published on the local hub stay there, and moving
+them to a team hub is not part of 2.0 (`fm hub migrate` skips them as published elsewhere).
 
 ## 2. Set it up
 
@@ -59,7 +60,8 @@ Graphs made with 1.0 open in 2.0 as they are. To publish all of them at once:
 /flagman:migrate
 ```
 
-The session searches the tasks folder from the settings (or the folders you name), shows the
+The session searches the folders you name, or the tasks folder from the settings and the
+current folder (not a whole home folder or drive), shows the
 list of what it would publish and publishes after you say yes. By hand:
 
 ```
@@ -91,18 +93,19 @@ machine is under [What leaves the machine](../../README.md#team-hub).
 graph as a small dependency diagram. **Table** compares progress, owners and notes. Filter by
 yours or by items waiting for an answer, or search by key, title or owner.
 
-Open a graph, then an item:
+Open a graph, then an item. Its card has:
 
-- **Status.** Choose a status in the item card, say when you merged a PR yourself. You have a
+- **Status.** Choose a status, say when you merged a PR yourself. You have a
   few seconds to undo it; the owner's `fm` applies it at its next sync, unless the item changed
   there meanwhile.
 - **Answer.** An item that waits on you shows its question; your answer clears "waiting on you".
-- **Comment.** Leave a comment for the session on any item or on the whole graph.
+- **Comment.** Leave a comment for the session on the item. For a comment on the whole graph,
+  open the notes panel and set **Attach note** to **Whole graph**.
 - **History.** Who changed the item and when.
 
-A finished graph goes to **Archive** with the icon next to its note count; it keeps working there
-and can be brought back at any time. Clear **Show completed** to hide graphs where every item is
-done.
+Its owner (or a web admin) moves a finished graph to **Archive** with the icon next to its note
+count; it keeps working there, and they can bring it back at any time. Clear **Show completed**
+to hide graphs where every item is done.
 
 ## 6. Back in the session
 
@@ -123,8 +126,7 @@ fm hub pull https://hub.example.com/g/abc123 D:/work/.tasks/SHOP-1
 That folder syncs with the hub from then on. Let one computer write a graph at a time: before
 you go on with it on the other one, run `fm hub pull SHOP-1`.
 
-A hub for yourself is only on its own computer. To move it to another one, back it up there and
-restore it here (below).
+A hub for yourself lives only on its own computer: open it there; another computer cannot reach it.
 
 ## 8. Keep the data safe
 
@@ -134,9 +136,13 @@ For a hub for yourself:
 fm hub backup                    # a copy of the database into ~/.flagman/hub/data/backups
 fm hub backup D:/backups         # or into a folder of yours
 fm hub restore D:/backups/hub-20261218-101500.db
-fm hub install --local           # update the hub to the plugin's version (backs up first)
-fm hub stop / fm hub start
+fm hub install --local           # update the hub to the plugin's version
+fm hub stop
+fm hub start
 ```
+
+`fm hub install --local` backs the database up before an update when the hub runs; when it is
+stopped, run `fm hub backup` first.
 
 Moving from a hub you ran in Docker: back it up there and restore the copy with `--from` and
 that hub's address, see [Moving from a Docker hub](local.md#moving-from-a-docker-hub). A team
@@ -144,10 +150,11 @@ hub is backed up by its admin ([Operating the hub](operations.md)).
 
 ## When something is off
 
-- `fm hub status` first: whether the hub answers, who is signed in, which graphs did not sync
-  and why.
+- `fm hub status` first: the hub, who is signed in, whether a local hub runs, and which graphs
+  did not sync and why.
 - A graph says the hub holds another version: someone (or another computer) changed it there.
-  `fm hub pull SHOP-1` takes the hub's version, `fm hub publish SHOP-1 --overwrite` sends yours.
+  `fm hub pull SHOP-1 --overwrite` takes the hub's version (yours stays in `taskgraph.js.bak`),
+  `fm hub publish SHOP-1 --overwrite` sends yours.
 - Stop publishing a graph: `fm hub unpublish SHOP-1`; with `--delete` it is also deleted on
   the hub.
 - Turn the hub off for `fm` completely: delete `~/.flagman/config.json`. Your graphs stay where
