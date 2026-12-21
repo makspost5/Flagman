@@ -234,6 +234,7 @@ func TestGraphPageInBrowser(t *testing.T) {
 		if r.URL.Path == "/drive.js" {
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 			io.WriteString(w, profileJS)
+			io.WriteString(w, viewJS)
 			io.WriteString(w, catalogJS)
 			io.WriteString(w, draftsJS)
 			if driving {
@@ -434,6 +435,13 @@ func TestGraphPageInBrowser(t *testing.T) {
 	for _, want := range []string{`<div class="main nodetail">`, `<aside class="detail" id="detail" hidden`} {
 		if !strings.Contains(closed, want) {
 			t.Errorf("with nothing picked the page lacks %q", want)
+		}
+	}
+	page += "?checkView=1"
+	for _, width := range []string{"1100", "375"} {
+		graph, _ := runBrowser("--window-size="+width+",760", "--dump-dom")
+		if !strings.Contains(graph, `data-view="ok"`) {
+			t.Fatalf("graph view at %s: %s", width, regexp.MustCompile(`data-view="[^"]*"`).FindString(graph))
 		}
 	}
 	// An item that waits for nothing: its comment box is a button until asked for.
@@ -662,6 +670,69 @@ var draftsJS = `(function () {
 `
 
 // Use the account menu so the test is independent of the browser's locale.
+var viewJS = `(function () {
+  "use strict";
+  if (!location.search.includes("checkView")) return;
+  function check() {
+    if (!document.body.dataset.language || !document.querySelector(".node")) { setTimeout(check, 50); return; }
+    const root = document.documentElement.dataset, result = document.body.dataset;
+    const key = Object.keys(localStorage).find(k => k.startsWith("fm-lang:")).replace("fm-lang:", "fm-view:");
+    const bad = ["[1,2]", '{"font":"xxl"}'];
+    const phase = Number(sessionStorage.getItem("phase"));
+    result.view = "defaults " + phase;
+    const defaults = () => root.gfont === "m" && root.fill === "normal" && root.contrast === "normal" &&
+      root.cards === "m" && root.arrows === "normal" && root.palette === "standard";
+    if (!defaults()) return;
+    if (phase < bad.length) {
+      localStorage.setItem(key, bad[phase]);
+      sessionStorage.setItem("phase", phase + 1);
+      location.reload();
+      return;
+    }
+    const dialog = document.getElementById("preferences");
+    document.getElementById("profile").click();
+    const choose = (group, value) => dialog.querySelector('[data-view-key="' + group + '"] [value="' + value + '"]').click();
+    const reset = () => dialog.querySelector(".resetView").click();
+    result.view = "choices";
+    let last;
+    window.addEventListener("fm-view", e => { last = e.detail; });
+    choose("font", "l");
+    choose("fill", "full");
+    const saved = JSON.parse(localStorage.getItem(key));
+    if (root.gfont !== "l" || root.fill !== "full" || saved.font !== "l" || saved.fill !== "full" ||
+        last.font !== "l" || window.fmView().fill !== "full" || dialog.querySelectorAll("[data-view-key] [aria-pressed=true]").length !== 6) return;
+    result.view = "reset";
+    reset();
+    if (!defaults() || localStorage.getItem(key) !== null) return;
+    result.view = "storage";
+    const sync = (k, value) => {
+      localStorage.setItem(k, value);
+      dispatchEvent(new StorageEvent("storage", { key: k, newValue: value }));
+    };
+    sync(key + "other", JSON.stringify(saved));
+    if (!defaults()) return;
+    sync(key, JSON.stringify(saved));
+    if (root.gfont !== "l" || root.fill !== "full") return;
+    for (const invalid of ["{", "null", '{"font":"l","extra":1}', '{"font":"l","fill":"?"}']) {
+      sync(key, invalid);
+      if (!defaults()) return;
+    }
+    reset();
+    result.view = "private";
+    const descriptor = Object.getOwnPropertyDescriptor(window, "localStorage");
+    Object.defineProperty(window, "localStorage", { get() { throw new Error("disabled"); } });
+    choose("font", "s");
+    if (root.gfont !== "s" || window.fmView().font !== "s") return;
+    reset();
+    Object.defineProperty(window, "localStorage", descriptor);
+    if (!defaults()) return;
+    dialog.close();
+    result.view = "ok";
+  }
+  check();
+})();
+`
+
 var profileJS = `(function () {
   "use strict";
   function choose() {

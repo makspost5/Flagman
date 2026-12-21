@@ -6,7 +6,7 @@
 #profile:hover { background: #4854b0; }
 #profile[hidden] { display: none; }
 .preferences {
-  box-sizing: border-box; width: min(370px, calc(100vw - 28px)); padding: 21px;
+  box-sizing: border-box; width: min(450px, calc(100vw - 28px)); padding: 21px;
   max-height: 90dvh; border: 1px solid var(--line); border-radius: 16px;
   color: inherit; background: var(--surface, var(--bg)); font: 14px/1.5 system-ui, sans-serif;
   box-shadow: 0 16px 70px #080a1933;
@@ -20,6 +20,22 @@
 .preferences > span { display: block; margin: 14px 0 5px; }
 .choices { display: flex; padding: 3px; border-radius: 9px; background: var(--canvas); border: 1px solid var(--line); }
 .choices button { flex: 1; }
+.graphView {
+  display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 8px 12px;
+  margin-top: 18px; padding: 12px 0 16px; border-block: 1px solid var(--line); font-size: 13px;
+}
+.viewHeader { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; }
+.viewHeader h3 { margin: 0; font-size: 15px; }
+.viewHeader button { color: var(--doing, inherit); }
+.viewHeader button:hover { text-decoration: underline; }
+.graphView > span { color: var(--muted); }
+.graphView button { padding: 5px 4px; }
+@media (max-width: 470px) {
+  .preferences { padding: 14px; }
+  .graphView { grid-template-columns: 1fr; gap: 4px; }
+  .graphView > span { margin-top: 5px; }
+  .graphView button { min-width: 0; overflow-wrap: anywhere; }
+}
 .choices button[aria-pressed=true] { background: var(--surface, var(--bg)); font-weight: 600; box-shadow: 0 1px 5px #090a1b22; }
 .preferences > a { display: block; text-decoration: none; padding: 6px 0; }
 .preferences > a:first-of-type { margin-top: 16px; }

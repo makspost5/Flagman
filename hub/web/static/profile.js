@@ -33,6 +33,25 @@
     } catch (e) { /* storage disabled */ }
   });
 
+  const defaults = { contrast: "normal", palette: "standard", font: "m", cards: "m", arrows: "normal", fill: "normal" };
+  const sections = [
+    ["contrast", ["soft", "normal", "high"], ["Контраст", "Мягкий", "Обычный", "Высокий"], ["Contrast", "Soft", "Normal", "High"]],
+    ["palette", ["standard", "muted", "cvd"], ["Гамма", "Стандарт", "Сдержанная", "Сине-жёлтая"], ["Palette", "Standard", "Muted", "Blue–yellow"]],
+    ["font", ["s", "m", "l"], ["Шрифт", "Мелкий", "Средний", "Крупный"], ["Font size", "Small", "Medium", "Large"]],
+    ["cards", ["s", "m", "l"], ["Карточки", "Малые", "Средние", "Большие"], ["Cards", "Small", "Medium", "Large"]],
+    ["arrows", ["thin", "normal", "thick"], ["Стрелки", "Тонкие", "Обычные", "Толстые"], ["Arrows", "Thin", "Normal", "Thick"]],
+    ["fill", ["brief", "normal", "full"], ["Наполнение", "Кратко", "Обычно", "Подробно"], ["Card details", "Brief", "Normal", "Full"]]
+  ];
+  function parseView(raw) {
+    let v;
+    try { v = JSON.parse(raw); } catch (e) { return defaults; }
+    if (!v || typeof v !== "object" || Array.isArray(v)) return defaults;
+    for (const key of Object.keys(v)) {
+      if (!sections.some(([name, values]) => name === key && values.includes(v[key]))) return defaults;
+    }
+    return { ...defaults, ...v };
+  }
+
   window.setupProfile = function (me, onLanguage) {
     const langKey = "fm-lang:" + me.id;
     const themeKey = "fm-theme:" + me.id;
@@ -67,7 +86,46 @@
     const out = element("button");
     out.type = "submit";
     form.append(out);
-    dialog.append(close, heading, name, langLabel, langs, themeLabel, themes, tokens, device, form);
+    const viewKey = "fm-view:" + me.id;
+    let current = defaults;
+    window.fmView = () => ({ ...current });
+    const panel = element("section", "", "graphView");
+    const header = element("div", "", "viewHeader");
+    const title = element("h3"), reset = element("button", "", "resetView");
+    header.append(title, reset);
+    panel.append(header);
+    const rows = sections.map(function ([key, values, ru, en]) {
+      const label = element("span"), group = element("div", "", "choices");
+      label.id = "view-" + key;
+      group.dataset.viewKey = key;
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-labelledby", label.id);
+      const buttons = values.map(function (value) {
+        const button = option(group, value, function () {
+          const next = { ...current, [key]: value };
+          save(viewKey, JSON.stringify(next));
+          applyView(next);
+        });
+        button.value = value;
+        return button;
+      });
+      panel.append(label, group);
+      return { key, label, buttons, ru, en };
+    });
+    function applyView(next) {
+      current = next;
+      for (const row of rows) {
+        const value = next[row.key];
+        root.dataset[row.key === "font" ? "gfont" : row.key] = value;
+        row.buttons.forEach(b => b.setAttribute("aria-pressed", String(b.value === value)));
+      }
+      window.dispatchEvent(new CustomEvent("fm-view", { detail: window.fmView() }));
+    }
+    reset.addEventListener("click", function () {
+      try { localStorage.removeItem(viewKey); } catch (e) { /* private browsing */ }
+      applyView(defaults);
+    });
+    dialog.append(close, heading, name, langLabel, langs, themeLabel, themes, panel, tokens, device, form);
     document.body.append(dialog);
     trigger.hidden = false;
     trigger.textContent = Array.from((me.name || "").trim() || me.login || "?")[0].toUpperCase();
@@ -103,9 +161,17 @@
       tokens.textContent = ru ? "Мои входы fm" : "My fm sign-ins";
       device.textContent = ru ? "Подключить устройство" : "Connect a device";
       out.textContent = ru ? "Выйти" : "Sign out";
+      title.textContent = ru ? "Вид графа" : "Graph view";
+      reset.textContent = ru ? "Сбросить" : "Reset";
+      for (const row of rows) {
+        const labels = ru ? row.ru : row.en;
+        row.label.textContent = labels[0];
+        row.buttons.forEach((b, i) => { b.textContent = labels[i + 1]; });
+      }
       onLanguage(lang);
     }
     function sync() {
+      applyView(parseView(read(viewKey)));
       paintTheme(read(themeKey));
       paint(read(langKey));
     }
@@ -113,6 +179,7 @@
     if (quick) quick.addEventListener("click", function () { theme(root.dataset.theme === "dark" ? "light" : "dark"); });
     system.addEventListener("change", function () { paintTheme(read(themeKey)); });
     window.addEventListener("storage", function (e) {
+      if (e.key === viewKey || e.key === null) applyView(parseView(read(viewKey)));
       if (e.key === langKey || e.key === null) paint(read(langKey));
       if (e.key === themeKey || e.key === null) paintTheme(read(themeKey));
     });
