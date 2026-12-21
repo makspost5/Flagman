@@ -6,7 +6,7 @@
     {
       "name": "flagman",
       "source": "./plugin",
-      "description": "A live map of a big task: its items, their stages and statuses, what waits on you and what can run in parallel, in a local web page."
+      "description": "A live map of a big task: its items, their stages and statuses, what waits on you and what can run in parallel, in a local web page or on a team hub."
     }
   ]
 }

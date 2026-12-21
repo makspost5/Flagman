@@ -241,6 +241,9 @@ with `fm hub pull SHOP-1` before you go on. If both changed it, `fm SHOP-1 show`
 holds another version; `fm hub pull SHOP-1 --overwrite` takes the hub's (yours stays in
 `taskgraph.js.bak`) and `fm hub publish SHOP-1 --overwrite` sends yours.
 
+Setting up the hub, moving 1.0 graphs to it and keeping its data safe are in
+[Using the hub](hub/guide.md).
+
 ## 6. Finishing
 
 The task is finished when `fm SHOP-1 show` says `done 9/9` and every session is `done`.

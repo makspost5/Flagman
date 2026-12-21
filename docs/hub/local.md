@@ -45,7 +45,7 @@ Intel Macs have no hub binary in the release: build the hub from source
 | `fm hub open [--print]` | open the hub's pages signed in (`--print`: only print the link) |
 | `fm hub status` | whether the local hub runs, its address, version and data folder, and the sync state |
 | `fm hub start` / `fm hub stop` | start or stop the hub |
-| `fm hub install --local` | update the hub to the plugin's version: a backup of the database first, then the new binary; the data and the port stay |
+| `fm hub install --local` | update the hub to the plugin's version: a backup of the database first when the hub runs (when it is stopped, run `fm hub backup` first), then the new binary; the data and the port stay |
 | `fm hub install --local --new-key` | make a new owner key; every sign-in made with the old one ends |
 | `fm hub uninstall [--purge]` | stop and remove the hub; its data stays unless `--purge` (asks first; `--yes` skips the question) |
 | `fm hub backup [PATH]` / `fm hub restore FILE [--from URL]` | copy the database / put a copy back ([below](#backup-and-restore)) |
