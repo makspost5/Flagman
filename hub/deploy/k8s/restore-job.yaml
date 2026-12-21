@@ -36,7 +36,7 @@ spec:
             capabilities: {drop: [ALL]}
       containers:
         - name: restore
-          image: ghcr.io/makspost5/flagman-hub:2.1
+          image: ghcr.io/makspost5/flagman-hub:2.2
           args: [restore, /data/restore.db]
           env:
             - {name: FLAGMAN_HUB_DATA_DIR, value: /data}
