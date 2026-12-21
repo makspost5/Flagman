@@ -5,6 +5,21 @@ All notable changes to Flagman are listed here. The format follows
 [Semantic Versioning](https://semver.org/): what stays stable within a major version is under
 [Compatibility](README.md#compatibility) in the README.
 
+## [Unreleased]
+
+### Added
+
+- A live demo of the hub's pages (#128), next to the demo of the local page:
+  `https://makspost5.github.io/Flagman/hub/`. The hub's own pages run on sample graphs from
+  `examples/hub-demo/hub.txt`, built with the real `fm`; `tools/demo_hub.js` answers their API
+  in the browser and plays the owner's `fm` taking a move or an answer. `docs/hub-demo.gif` in
+  the README is recorded from it (`tools/demo_hub_gif.py`).
+
+### Changed
+
+- The hub's pages build every path they ask for under one root, `data-root` on `<html>`
+  (empty on the hub), so a copy served under a folder works.
+
 ## [2.0.0] - 2026-12-21
 
 The team hub: publish a graph and follow it in the browser, answer its questions and leave
@@ -352,5 +367,6 @@ The baseline before 1.0.0, not tagged.
 - The `/flagman:graph` skill and the hook that reminds a session to update the graph when it
   edits `plan.md` or `status.md`.
 
+[Unreleased]: https://github.com/makspost5/Flagman/compare/v2.0.0...HEAD
 [2.0.0]: https://github.com/makspost5/Flagman/releases/tag/v2.0.0
 [1.0.0]: https://github.com/makspost5/Flagman/releases/tag/v1.0.0

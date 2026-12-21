@@ -1,6 +1,9 @@
 // The same account menu on the hub's pages. Preferences stay in this browser.
 "use strict";
 (function () {
+  // Where the hub's pages live: "" on the hub; a copy served under a folder (the live demo)
+  // sets data-root on <html>.
+  const ROOT = document.documentElement.dataset.root || "";
   const root = document.documentElement;
   const system = matchMedia("(prefers-color-scheme: dark)");
   const read = function (key) { try { return localStorage.getItem(key); } catch (e) { return null; } };
@@ -21,7 +24,7 @@
 
   // Covers the settings menu and the sign-out form on the sign-in page.
   document.addEventListener("submit", function (e) {
-    if (!e.target.matches('form[action="/auth/signout"]')) return;
+    if (e.target.getAttribute("action") !== ROOT + "/auth/signout") return;
     try {
       sessionStorage.removeItem("fm-catalog-v1");
       for (const key of Object.keys(sessionStorage)) {
@@ -57,10 +60,10 @@
     themes.setAttribute("aria-labelledby", themeLabel.id);
     const name = element("div", "", "profileName");
     name.append(element("strong", me.name || me.login), element("span", "@" + me.login));
-    const tokens = link("/tokens"), device = link("/device");
+    const tokens = link(ROOT + "/tokens"), device = link(ROOT + "/device");
     const form = element("form");
     form.method = "post";
-    form.action = "/auth/signout";
+    form.setAttribute("action", ROOT + "/auth/signout");
     const out = element("button");
     out.type = "submit";
     form.append(out);
@@ -128,7 +131,7 @@
   translate(browser);
   const authPage = document.querySelector("main.signin");
   if (authPage) {
-    fetch("/api/v1/me", { cache: "no-store", credentials: "same-origin" })
+    fetch(ROOT + "/api/v1/me", { cache: "no-store", credentials: "same-origin" })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (me) { if (me) window.setupProfile(me, translate); })
       .catch(function () { /* keep the original form available */ });

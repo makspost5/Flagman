@@ -14,6 +14,10 @@
 (function () {
   "use strict";
 
+  // Where the hub's pages live: "" on the hub; a copy served under a folder (the live demo)
+  // sets data-root on <html>.
+  const ROOT = document.documentElement.dataset.root || "";
+
   const I18N = {
     ru: {
       overview: "Сводка графа", theme: "Сменить тему", full: "Во весь экран (F)", left: "Осталось",
@@ -257,9 +261,10 @@
 
   // ---- state ----
 
-  const m = /^\/g\/([a-z0-9]{1,64})\/?$/.exec(location.pathname);
+  const m = location.pathname.startsWith(ROOT + "/") ?
+    /^\/g\/([a-z0-9]{1,64})\/?$/.exec(location.pathname.slice(ROOT.length)) : null;
   const graphId = m ? m[1] : null;
-  const api = function (rest) { return "/api/v1/graphs/" + graphId + (rest || ""); };
+  const api = function (rest) { return ROOT + "/api/v1/graphs/" + graphId + (rest || ""); };
   let hash = ""; try { hash = decodeURIComponent(location.hash.slice(1)); } catch (e) { }
   const view = {
     lang: document.documentElement.lang,
@@ -507,7 +512,7 @@
   // A link to another graph of this hub; the id is data, so it is encoded.
   function graphLink(id, label) {
     const a = h("a", null, label);
-    a.href = "/g/" + encodeURIComponent(id);
+    a.href = ROOT + "/g/" + encodeURIComponent(id);
     return a;
   }
 
@@ -679,7 +684,7 @@
       const login = input.value.trim().replace(/^@/, "");
       if (!login) return;
       submit.disabled = true;
-      call("POST", "/api/v1/graphs/" + encodeURIComponent(graphId) + "/owner", { login: login }).then(function (r) {
+      call("POST", ROOT + "/api/v1/graphs/" + encodeURIComponent(graphId) + "/owner", { login: login }).then(function (r) {
         submit.disabled = false;
         if (r.status === 200 && r.data && r.data.owner) {
           meta = r.data;
@@ -1871,7 +1876,7 @@
     try { last = +sessionStorage.getItem("fm-signin") || 0; } catch (e) { }
     if (Date.now() - last < 60000) { showError(tr.failed("401 unauthorized")); return; }
     try { sessionStorage.setItem("fm-signin", String(Date.now())); } catch (e) { }
-    location.assign("/signin?next=" + encodeURIComponent(location.pathname + location.hash));
+    location.assign(ROOT + "/signin?next=" + encodeURIComponent(location.pathname.slice(ROOT.length) + location.hash));
   }
   function graphGone() {
     gone = true;
@@ -2042,7 +2047,7 @@
   if (!graphId) { showError(tr.gone); return; }
   // A restored page may have been opened by the previous signed-in person.
   window.addEventListener("pageshow", function (e) { if (e.persisted) location.reload(); });
-  call("GET", "/api/v1/me").then(function (r) {
+  call("GET", ROOT + "/api/v1/me").then(function (r) {
     if (r.status === 401) { signIn(); return; }
     if (r.status === 200 && r.data && r.data.id) {
       isAdmin = r.data.role === "admin";
