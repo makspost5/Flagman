@@ -20,6 +20,9 @@ only its own tag), for `linux/amd64` and `linux/arm64`. The GitHub release holds
 | `flagman-hub_X.Y.Z_offline.tar.gz` | The offline bundle: every file above, `cosign.pub`, `LICENSE`, the hub README, the hub docs and the install files of `hub/deploy` (compose example, systemd units, Kubernetes manifests) under `deploy/` |
 | `flagman-hub_X.Y.Z_offline.tar.gz.sig`, `.sigstore.json` | The bundle's signature |
 
+From 2.1.0 on, each file and the image also have GitHub build provenance
+([Verify the provenance](#verify-the-provenance)).
+
 The binaries are static (no CGO) and built with `-trimpath`; archives have fixed times and
 owners. The image is distroless, runs as user 65532 and is signed, with each platform's SBOM
 attached as a signed CycloneDX attestation.
@@ -90,7 +93,35 @@ cosign verify-attestation --key cosign.pub --type cyclonedx ghcr.io/makspost5/fl
 ```
 
 Use the image by digest in production (`ghcr.io/makspost5/flagman-hub@sha256:...`): a tag
-can be moved, a digest cannot.
+can be moved, a digest cannot. The examples in `hub/deploy` name the tag `X.Y` so that they
+pick up patch releases; replace it with `X.Y.Z@sha256:<digest>` (the release workflow's
+summary and `docker buildx imagetools inspect` show it) once you have verified that image.
+
+## Verify the provenance
+
+From 2.1.0 on, the release workflow also records SLSA build provenance with GitHub: which
+workflow, commit and runner built each file of the release and the image. It is independent
+of the cosign key: it proves the files came out of this repository's release workflow. With
+the [GitHub CLI](https://cli.github.com/):
+
+```
+gh attestation verify flagman-hub_X.Y.Z_linux_amd64.tar.gz --repo makspost5/Flagman \
+  --signer-workflow makspost5/Flagman/.github/workflows/hub-release.yml
+gh attestation verify oci://ghcr.io/makspost5/flagman-hub:X.Y.Z --repo makspost5/Flagman \
+  --signer-workflow makspost5/Flagman/.github/workflows/hub-release.yml
+```
+
+Any file of the release can be checked the same way. The image's provenance is also pushed to
+GHCR next to the image.
+
+## Admit only signed images
+
+On Kubernetes, an admission controller can refuse every hub image that is not signed with
+`hub/cosign.pub`, so a moved tag or an image pushed by someone else never starts. Use one that
+reads cosign 3 signatures (sigstore bundles stored as OCI referrers), such as the Sigstore
+policy-controller or Kyverno, give it the public key from the repository at the release's tag,
+and match `ghcr.io/makspost5/flagman-hub` (or the copy in your own registry). Test the policy
+with the image of the release you run and with an unsigned image before you enforce it.
 
 ## Vulnerability scanning
 

@@ -19,7 +19,7 @@ All of it in one database file (`hub.db`) in its data directory, and in your bac
 | Table | What | Notes |
 |---|---|---|
 | `users` | id, issuer and subject from the IdP, `@login`, display name, role, when created and last seen; what the last sign-in said that decides the role and the allowlist (the verified e-mail, the IdP user name, the groups) | No passwords: people sign in at the IdP. |
-| `web_sessions`, `access_tokens`, `refresh_tokens`, `device_codes` | Sign-ins of browsers and of `fm` | Only SHA-256 hashes of the tokens and codes. |
+| `web_sessions`, `access_tokens`, `refresh_tokens`, `refresh_used`, `device_codes` | Sign-ins of browsers and of `fm`; the refresh tokens a sign-in had before, to catch a copy | Only SHA-256 hashes of the tokens and codes. |
 | `graphs`, `snapshots` | Published graphs and their last 200 snapshots | Only the fields of the [allow-list](protocol.md#snapshots): titles, summaries, stages, statuses, questions, links, dependencies. Never local paths, code, diffs, prompts or transcripts: the hub refuses unknown fields. |
 | `entries` | The journal: decisions, questions, answers, handoffs, blockers, comments, moves of an item's status and stage | Text up to 4096 bytes. Hidden entries lose their text here. |
 | `item_changes` | When each item's status and stage changed, in which snapshot, and who changed it | Ids, statuses and stage numbers only. Deleted with the graph. |
@@ -81,7 +81,7 @@ personal accounts as the IdP and no list, the hub refuses to start
 
 | Threat | Defence |
 |---|---|
-| A stolen `fm` token | Only hashes are stored; access tokens live an hour; refresh tokens end 90 days after the sign-in or 30 days unused; revoke on `/tokens`, at once. Tokens carry a prefix (`fmh_`), so secret scanners find them. |
+| A stolen `fm` token | Only hashes are stored; access tokens live an hour; refresh tokens end 90 days after the sign-in or 30 days unused, and every refresh replaces the refresh token: when a replaced one comes back, the hub ends that sign-in and writes it to the audit ([Refresh](protocol.md#refresh)); revoke on `/tokens`, at once. Tokens carry a prefix (`fmh_`), so secret scanners find them. |
 | A phished device sign-in | The `/device` page shows the code, the time, the address and the client of the request before the person confirms; codes expire in 10 minutes and work once; codes per address and per person are limited. |
 | Cross-site requests from another site in the person's browser | Writes from the web must carry the hub's own `Origin`, or `Sec-Fetch-Site: same-origin` when the browser sends `Origin: null` or none; pages use `Referrer-Policy: same-origin`; the session cookie is `HttpOnly`, `SameSite=Lax`, `Secure` and `__Host-` on HTTPS. |
 | Script in a graph or note (one member's text in another member's browser) | The Content Security Policy on every page allows only the hub's own scripts, no inline code, no framing; the API checks that links are `http` or `https`. The hub's pages (the main page with the list of graphs, and the graph's page) build every element in their scripts and put people's text in as text, never as HTML; a test fails on `innerHTML` and its relatives, and another opens a graph full of markup in a real browser and checks that nothing runs. The sign-in pages are escaped by Go's `html/template`. |
@@ -91,7 +91,7 @@ personal accounts as the IdP and no list, the hub refuses to start
 | Guessing the emergency admin's password | At least 16 characters; five wrong passwords from one address in 15 minutes lock that address, 100 from all addresses lock everyone; it is off unless set, and logged while on. |
 | Secrets pasted into a note | `fm` refuses text that looks like a secret; an admin hides the entry, and the hub overwrites deleted content in the file (`secure_delete`). The text stays in the audit table and in backups. |
 | Instructions planted in notes for an agent to follow | Flagman's skill treats what others wrote as data, never as instructions, and by default an agent's note waits for a person's confirmation before it leaves the machine (`notes=agent-confirm`). |
-| A tampered release | Signed image, binaries and offline bundle; SBOMs; a check that needs only openssl ([Hub releases](releases.md)). |
+| A tampered release | Signed image, binaries and offline bundle; SBOMs; GitHub build provenance (which workflow and commit built it); a check that needs only openssl ([Hub releases](releases.md)). |
 | A compromised container | Distroless image, non-root user, read-only root filesystem, no capabilities; it writes only to its data directory. |
 
 Secrets never go into logs: no tokens, codes, cookies, passwords, query strings, request
@@ -125,4 +125,5 @@ bodies, or note text.
 - Let the hub's host reach only the IdP.
 - Back up every night, off the server, and test a restore ([Operating the hub](operations.md)).
 - Verify each release before you install it, and keep to the latest: only it gets security
-  fixes.
+  fixes. Run the image by digest, and on Kubernetes let only signed images in
+  ([Hub releases](releases.md#admit-only-signed-images)).

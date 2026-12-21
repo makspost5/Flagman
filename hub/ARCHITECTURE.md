@@ -29,6 +29,7 @@ net/http server (cmd/flagman-hub)
 | `internal/api` | base | The protocol's common ground: reading JSON bodies by the protocol's rules, and writing answers and errors. |
 | `internal/store` | base | Opening SQLite, migrations, `InTx` (`tx.go`), the time format (`time.go`), the audit log (`audit.go`). |
 | `internal/config` | base | Settings from the environment, checked at start. |
+| `internal/fsperm` | base | Keeps the data directory and the local owner's key to the hub's user on Windows, where file modes mean nothing (an access list of its own). A no-op elsewhere. |
 | `web` | web pages | The pages and their scripts and styles, built into the binary (`embed`). `graph.js` is the graph's page, `/g/{id}`: it reads the graph through the protocol like any client. |
 | `internal/metrics` | base | Counters for `/metrics`, written in the Prometheus text format without a library. A nil `*Metrics` counts nothing: a feature that counts (the event streams, #61) takes one through its `Config`, and its tests pass none. |
 

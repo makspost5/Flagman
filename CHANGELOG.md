@@ -5,6 +5,24 @@ All notable changes to Flagman are listed here. The format follows
 [Semantic Versioning](https://semver.org/): what stays stable within a major version is under
 [Compatibility](README.md#compatibility) in the README.
 
+## [Unreleased]
+
+### Security
+
+- The hub rotates refresh tokens: every refresh gives `fm` a new one and the old one stops
+  working. A replaced token that comes back more than a minute later ends that sign-in, with
+  its access tokens, and is written to the audit as `access_removed` with
+  `"reason":"refresh_reused"`; within the minute it is only refused, and `fm` goes on with the
+  token another `fm` on the machine saved meanwhile. `fm` 2.0 already keeps a rotated token.
+- On Windows the hub limits its data directory and the local owner's key
+  (`local-owner.key`) to the hub's user, SYSTEM and Administrators at every start. Before, they
+  took the access list of the folders above, which could let another account of the machine
+  read the key and act as the owner.
+- Hub releases carry GitHub build provenance for every file and the image
+  (`gh attestation verify`, see [Hub releases](docs/hub/releases.md#verify-the-provenance)).
+- CI runs CodeQL on the hub, `fm` and the workflows, and staticcheck on the hub; Dependabot
+  waits 7 days before it proposes a new release of a dependency.
+
 ## [2.0.0] - 2026-12-21
 
 The team hub: publish a graph and follow it in the browser, answer its questions and leave

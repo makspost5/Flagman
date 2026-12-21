@@ -147,13 +147,17 @@ func (s *Service) Token(w http.ResponseWriter, r *http.Request) {
 			api.Invalid(w, "refresh_token", "refresh_token is required")
 			return
 		}
-		g, ok, err := s.tokens.refresh(r.Context(), *req.RefreshToken)
+		g, res, err := s.tokens.refresh(r.Context(), *req.RefreshToken)
 		if err != nil {
 			s.log.Error("refresh", "err", err)
 			api.Error(w, http.StatusInternalServerError, "internal", "the hub could not check the token")
 			return
 		}
-		if !ok {
+		if res == refreshReused {
+			s.audit("access_removed", "user", g.User.ID, "token", g.RefreshID, "reason", "refresh_reused",
+				"remote", s.clientAddr(r))
+		}
+		if res != refreshOK {
 			api.Error(w, http.StatusBadRequest, "invalid_grant", "the refresh token is revoked or expired; sign in again")
 			return
 		}

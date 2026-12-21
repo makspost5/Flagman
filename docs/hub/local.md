@@ -128,7 +128,11 @@ The hub runs in its [local mode](../../hub/README.md#local-mode):
 - it answers only requests addressed to `127.0.0.1:PORT`, so a web page that points its own
   name at your computer gets nothing;
 - you are its only person, the owner, and you prove it with the key in `data/local-owner.key`,
-  which only your user can read.
+  which only your user can read. The key is the owner's password: whoever reads it can do on
+  the hub all you can. On Windows, where file modes mean nothing, the hub gives `data` and the
+  key their own access list at every start: you, SYSTEM and Administrators, not the entries
+  the folders above them pass on (another account or a tool's sandbox account may have one
+  on your profile).
 
 The key does not protect the hub from programs that run as your user: they can read the key as
 they can read your other files.

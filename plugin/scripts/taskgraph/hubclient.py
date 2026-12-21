@@ -262,15 +262,48 @@ class Session:
             token, refreshed = self._refresh(), True
 
     def _refresh(self) -> str:
+        # The hub replaces the refresh token on every refresh. Another fm may have done one
+        # since this one read credentials.json: take its tokens instead of sending the old
+        # refresh token (the hub refuses it, and a minute later it ends the sign-in).
+        access = self._take_newer()
+        if access:
+            return access
         try:
-            body = self.client.request("POST", "/api/v1/token", {
-                "grant_type": "refresh_token",
-                "refresh_token": self.creds["refresh_token"]})[1] or {}
+            return self._refresh_with(self.creds["refresh_token"])
         except HubError as exc:
-            if exc.code == "invalid_grant":
-                raise NotSignedIn("your sign-in has expired or was revoked; run: fm hub login") \
-                    from None
-            raise
+            if exc.code != "invalid_grant":
+                raise
+        # Refused: another fm refreshed at the same moment and saved first.
+        access = self._take_newer()
+        if access:
+            return access
+        if access is not None:
+            try:
+                return self._refresh_with(self.creds["refresh_token"])
+            except HubError as exc:
+                if exc.code != "invalid_grant":
+                    raise
+        raise NotSignedIn("your sign-in has expired or was revoked; run: fm hub login") from None
+
+    def _take_newer(self) -> str | None:
+        """Adopt credentials.json when another fm saved a newer refresh token for this hub.
+        Returns its access token if it is still usable, "" if only the refresh token is new,
+        None when there is nothing newer."""
+        try:
+            disk = hubhome.load_credentials()
+        except hubhome.HomeError:
+            return None
+        if not disk or disk.get("hub") != self.creds.get("hub") or \
+                disk["refresh_token"] == self.creds["refresh_token"]:
+            return None
+        self.creds.update(disk)
+        if disk["access_token"] and disk["access_expires_at"] > time.time():
+            return disk["access_token"]
+        return ""
+
+    def _refresh_with(self, refresh_token: str) -> str:
+        body = self.client.request("POST", "/api/v1/token", {
+            "grant_type": "refresh_token", "refresh_token": refresh_token})[1] or {}
         access = check_token(body.get("access_token"), "access token")
         refresh = body.get("refresh_token")
         if refresh is not None:  # the hub rotates refresh tokens: keep the new one

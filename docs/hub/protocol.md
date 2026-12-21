@@ -256,10 +256,18 @@ A device code works once: a second successful poll gets `400 invalid_grant`.
 ```
 
 `200` with `access_token`, `token_type`, `expires_in` and `user`. If the answer also has a
-`refresh_token`, the client must store it in place of the old one (version 1 of the hub
-does not rotate refresh tokens, but clients must be ready for it). A revoked or expired
-refresh token gets `400 invalid_grant`: the client stops syncing and tells the person to run
-`fm hub login` again.
+`refresh_token`, the client must store it in place of the old one. Hub 2.1.0 and later
+rotate: every refresh answers with a new `refresh_token`, and the old one stops working (hub
+2.0.x answers without one). A revoked or expired refresh token gets `400 invalid_grant`: the
+client stops syncing and tells the person to run `fm hub login` again.
+
+A replaced refresh token that comes back gets `400 invalid_grant` as well. Within a minute of
+its refresh that is all: two clients sharing one credentials file refreshed at the same
+moment, and the one that lost reads the file again and goes on with the token the other
+saved (`fm` also reads the file before every refresh). Later than that, two copies of the
+sign-in exist, one of them probably stolen: the hub ends the sign-in, with every access
+token from it, and writes `access_removed` with `"reason":"refresh_reused"` to its audit
+log. The person runs `fm hub login` again.
 
 Access tokens live one hour. A refresh token stops working 90 days after the sign-in, after
 30 days without use, or when it is revoked, whichever comes first; the person then runs

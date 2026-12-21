@@ -30,6 +30,7 @@ import (
 
 	"github.com/makspost5/Flagman/hub/internal/auth"
 	"github.com/makspost5/Flagman/hub/internal/config"
+	"github.com/makspost5/Flagman/hub/internal/fsperm"
 	"github.com/makspost5/Flagman/hub/internal/graphs"
 	"github.com/makspost5/Flagman/hub/internal/metrics"
 	"github.com/makspost5/Flagman/hub/internal/server"
@@ -149,6 +150,13 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, onListen fu
 		tlsConfig = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}}
 	}
 
+	// On Windows file modes mean nothing: the data directory's ACL keeps the database and the
+	// owner's key from other users of the machine. store.Open reports a failed MkdirAll.
+	if os.MkdirAll(cfg.DataDir, 0o700) == nil {
+		if err := fsperm.PrivateDir(cfg.DataDir); err != nil {
+			log.Warn("the data directory may be readable by other users of this machine", "err", err)
+		}
+	}
 	st, err := store.Open(ctx, cfg.DataDir)
 	if err != nil {
 		return err

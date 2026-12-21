@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -212,10 +213,11 @@ func TestDeviceFlow(t *testing.T) {
 		t.Fatal("an access token works as a refresh token")
 	}
 
-	// refresh: a new access token, no new refresh token (no rotation in version 1)
+	// refresh: a new access token and a new refresh token (rotation)
 	rec, r1 := h.refreshWith(g.RefreshToken)
-	if rec.Code != 200 || r1.AccessToken == "" || r1.AccessToken == g.AccessToken || r1.RefreshToken != "" ||
-		r1.User.Login != "ivan" || strings.Contains(rec.Body.String(), "refresh_token") {
+	if rec.Code != 200 || r1.AccessToken == "" || r1.AccessToken == g.AccessToken ||
+		!strings.HasPrefix(r1.RefreshToken, prefixRefresh) || r1.RefreshToken == g.RefreshToken ||
+		r1.User.Login != "ivan" {
 		t.Fatalf("refresh: %d %s", rec.Code, rec.Body)
 	}
 	if h.whoami(bearer(r1.AccessToken)).Kind != Bearer || h.whoami(bearer(g.AccessToken)).Kind != Bearer {
@@ -223,7 +225,7 @@ func TestDeviceFlow(t *testing.T) {
 	}
 
 	// revoke: the refresh token and every access token from it stop working
-	if rec := h.apiCall("POST", "/api/v1/token/revoke", `{"token":"`+g.RefreshToken+`"}`); rec.Code != http.StatusNoContent ||
+	if rec := h.apiCall("POST", "/api/v1/token/revoke", `{"token":"`+r1.RefreshToken+`"}`); rec.Code != http.StatusNoContent ||
 		rec.Body.Len() != 0 {
 		t.Fatalf("revoke: %d %s", rec.Code, rec.Body)
 	}
@@ -232,11 +234,11 @@ func TestDeviceFlow(t *testing.T) {
 			t.Fatalf("access token after revoke: %+v", w)
 		}
 	}
-	if rec, _ := h.refreshWith(g.RefreshToken); rec.Code != 400 || errCode(t, rec) != "invalid_grant" {
+	if rec, _ := h.refreshWith(r1.RefreshToken); rec.Code != 400 || errCode(t, rec) != "invalid_grant" {
 		t.Fatalf("refresh after revoke: %d %s", rec.Code, rec.Body)
 	}
 	// revoking again, or an unknown token, is still 204
-	for _, tok := range []string{g.RefreshToken, "fmh_rt_nothing", "whatever"} {
+	for _, tok := range []string{r1.RefreshToken, g.RefreshToken, "fmh_rt_nothing", "whatever"} {
 		if rec := h.apiCall("POST", "/api/v1/token/revoke", `{"token":"`+tok+`"}`); rec.Code != http.StatusNoContent {
 			t.Fatalf("revoke %q: %d", tok, rec.Code)
 		}
@@ -252,7 +254,8 @@ func TestDeviceFlow(t *testing.T) {
 	err := h.svc.users.db.QueryRow("SELECT group_concat(event, ' '), group_concat(details, ' ') FROM audit WHERE user_id = ?",
 		g.User.ID).Scan(&events, &details)
 	if err != nil || events != "sign_in device_approved token_issued token_revoked" ||
-		strings.Contains(details, g.RefreshToken) || strings.Contains(details, g.AccessToken) {
+		strings.Contains(details, g.RefreshToken) || strings.Contains(details, g.AccessToken) ||
+		strings.Contains(details, r1.RefreshToken) {
 		t.Fatalf("audit: %q %q %v", events, details, err)
 	}
 }
@@ -343,27 +346,82 @@ func TestTokenLifetimes(t *testing.T) {
 
 	// 30 days without use end the sign-in
 	h.clock.add(RefreshIdleTTL - time.Minute)
-	if rec, _ := h.refreshWith(g.RefreshToken); rec.Code != 200 {
+	rec, r = h.refreshWith(r.RefreshToken)
+	if rec.Code != 200 {
 		t.Fatal("refresh within 30 days")
 	}
 	h.clock.add(RefreshIdleTTL)
-	if rec, _ := h.refreshWith(g.RefreshToken); errCode(t, rec) != "invalid_grant" {
+	if rec, _ := h.refreshWith(r.RefreshToken); errCode(t, rec) != "invalid_grant" {
 		t.Fatal("refresh after 30 idle days")
 	}
 }
 
 func TestTokenHardLimit(t *testing.T) {
 	h := newHub(t, newIdP(t), nil)
-	g := h.signInFm(h.mustSignIn(nil))
+	refresh := h.signInFm(h.mustSignIn(nil)).RefreshToken
 	for d := time.Duration(0); d < RefreshTokenTTL-20*24*time.Hour; d += 20 * 24 * time.Hour {
 		h.clock.add(20 * 24 * time.Hour)
-		if rec, _ := h.refreshWith(g.RefreshToken); rec.Code != 200 {
+		rec, r := h.refreshWith(refresh)
+		if rec.Code != 200 {
 			t.Fatalf("refresh on day %d: %s", d/(24*time.Hour)+20, rec.Body)
 		}
+		refresh = r.RefreshToken
 	}
 	h.clock.add(20 * 24 * time.Hour) // day 100
-	if rec, _ := h.refreshWith(g.RefreshToken); errCode(t, rec) != "invalid_grant" {
+	if rec, _ := h.refreshWith(refresh); errCode(t, rec) != "invalid_grant" {
 		t.Fatal("refresh after 90 days")
+	}
+}
+
+// Every refresh replaces the refresh token. The old one is refused; soon after its refresh that
+// is all (a second fm raced the first), later it ends the sign-in (someone else has a copy).
+func TestRefreshRotation(t *testing.T) {
+	h := newHub(t, newIdP(t), nil)
+	g := h.signInFm(h.mustSignIn(nil))
+	other := h.signInFm(h.mustSignIn(nil)) // a second sign-in of the same person
+
+	rec, r1 := h.refreshWith(g.RefreshToken)
+	if rec.Code != 200 || r1.RefreshToken == "" || r1.RefreshToken == g.RefreshToken {
+		t.Fatalf("refresh: %d %s", rec.Code, rec.Body)
+	}
+	// the race: the old token right after its refresh is refused, the sign-in lives on
+	h.clock.add(RefreshReuseGrace - time.Second)
+	if rec, _ := h.refreshWith(g.RefreshToken); errCode(t, rec) != "invalid_grant" {
+		t.Fatalf("the replaced token still works: %s", rec.Body)
+	}
+	rec, r2 := h.refreshWith(r1.RefreshToken)
+	if rec.Code != 200 || h.whoami(bearer(r2.AccessToken)).Kind != Bearer {
+		t.Fatalf("a late copy within the grace ended the sign-in: %d %s", rec.Code, rec.Body)
+	}
+
+	// later, any token the sign-in had before ends it, with every access token from it
+	h.clock.add(RefreshReuseGrace + time.Second)
+	if rec, _ := h.refreshWith(g.RefreshToken); errCode(t, rec) != "invalid_grant" {
+		t.Fatalf("reuse: %s", rec.Body)
+	}
+	if h.whoami(bearer(r2.AccessToken)).Kind != Anonymous {
+		t.Fatal("the access token survived the reuse of a replaced refresh token")
+	}
+	if rec, _ := h.refreshWith(r2.RefreshToken); errCode(t, rec) != "invalid_grant" {
+		t.Fatal("the current refresh token survived the reuse")
+	}
+	// the person's other sign-in is not touched
+	if h.whoami(bearer(other.AccessToken)).Kind != Bearer {
+		t.Fatal("the reuse ended another sign-in")
+	}
+	var n int
+	err := h.svc.users.db.QueryRow(`SELECT count(*) FROM audit WHERE event = 'access_removed'
+		AND user_id = ? AND details LIKE '%refresh_reused%'`, g.User.ID).Scan(&n)
+	if err != nil || n != 1 {
+		t.Fatalf("audit of the reuse: %d %v", n, err)
+	}
+	// the ended sign-in's old tokens are gone with it: no second audit record
+	if rec, _ := h.refreshWith(r1.RefreshToken); errCode(t, rec) != "invalid_grant" {
+		t.Fatal("an old token after the end")
+	}
+	var used int
+	if err := h.svc.users.db.QueryRow("SELECT count(*) FROM refresh_used").Scan(&used); err != nil || used != 0 {
+		t.Fatalf("refresh_used keeps %d rows of ended sign-ins (%v)", used, err)
 	}
 }
 
@@ -380,7 +438,7 @@ func TestTokensStoredHashed(t *testing.T) {
 	_, g := h.poll(s.DeviceCode)
 	_, r := h.refreshWith(g.RefreshToken)
 
-	for _, table := range []string{"device_codes", "refresh_tokens", "access_tokens"} {
+	for _, table := range []string{"device_codes", "refresh_tokens", "refresh_used", "access_tokens"} {
 		rows, err := st.DB.Query("SELECT * FROM " + table)
 		if err != nil {
 			t.Fatal(err)
@@ -403,7 +461,7 @@ func TestTokensStoredHashed(t *testing.T) {
 				case []byte:
 					b = v
 				}
-				for _, secret := range []string{s.DeviceCode, g.AccessToken, g.RefreshToken, r.AccessToken} {
+				for _, secret := range []string{s.DeviceCode, g.AccessToken, g.RefreshToken, r.AccessToken, r.RefreshToken} {
 					if bytes.Contains(b, []byte(secret)) || bytes.Contains(b, []byte(strings.SplitN(secret, "_", 3)[2])) {
 						t.Fatalf("%s stores a token in the clear", table)
 					}
@@ -687,8 +745,12 @@ func TestNormalizeUserCode(t *testing.T) {
 func TestLimiter(t *testing.T) {
 	l := newLimiter(2, time.Minute)
 	now := time.Now()
-	if !l.allow("a", now) || !l.allow("a", now) || l.allow("a", now) || !l.allow("b", now) {
-		t.Fatal("counts")
+	var got []bool
+	for _, key := range []string{"a", "a", "a", "b"} {
+		got = append(got, l.allow(key, now))
+	}
+	if !slices.Equal(got, []bool{true, true, false, true}) {
+		t.Fatalf("counts: %v", got)
 	}
 	if !l.allow("a", now.Add(time.Minute)) {
 		t.Fatal("window")
