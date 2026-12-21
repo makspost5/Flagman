@@ -211,15 +211,17 @@
   }
   function now(it) { return { status: it.status, stage: typeof it.stage === "number" ? it.stage : -1 }; }
   function same(a, b) { return a.status === b.status && a.stage === b.stage; }
-  // The owner's fm takes a change: a new revision, a line in the item's history. A move is
-  // taken only while it is the item's newest and the item is still as the mover saw it
+  // The owner's fm takes a change: a new revision, a line in the item's history. It takes a
+  // change only while the item is as it was when the change was asked for (fm reads the
+  // journal in order), and a move only while it is the item's newest and still open
   // (protocol, "What the owner's fm does"); any other change ends an open move.
   function ownerTakes(id, itemId, to, moveSeq, by, seen) {
     setTimeout(function () {
       var g = graph(id), it = g && item(g, itemId);
       if (!it) return;
       var from = now(it), open = g.moves[itemId];
-      if (moveSeq != null && (!open || open.seq !== moveSeq || !same(from, seen))) return;
+      if (!same(from, seen)) return;
+      if (moveSeq != null && (!open || !open.open || open.seq !== moveSeq)) return;
       if (same(from, to)) return;
       it.status = to.status;
       it.stage = to.stage;
@@ -254,7 +256,7 @@
       var e = addEntry(g, { item: it ? it.id : null, kind: body.kind, body: body.body, author: me, via: "web",
         reply_to: body.reply_to == null ? null : body.reply_to });
       if (body.kind === "answer" && it && it.status === "wait-me" && e.seq > (g.wait_since[it.id] || 0)) {
-        ownerTakes(g.id, it.id, { status: "doing", stage: now(it).stage }, null, owner(g));
+        ownerTakes(g.id, it.id, { status: "doing", stage: now(it).stage }, null, owner(g), now(it));
       }
       return [201, e];
     }
@@ -262,9 +264,10 @@
     if (body.base_rev !== g.rev) return [409, { error: { code: "rev_conflict", message: "the graph changed", details: { rev: g.rev } } }];
     if (it.sub) return [409, { error: { code: "subgraph_status", message: "the item follows its subgraph", field: "item" } }];
     var from = now(it);
-    var to = { status: body.status || from.status, stage: typeof body.stage === "number" ? body.stage : from.stage };
+    // absent and null are "not set" (protocol, Conventions); "" is a wrong value
+    var to = { status: body.status == null ? from.status : body.status, stage: body.stage == null ? from.stage : body.stage };
     if (["todo", "doing", "wait-me", "review", "done"].indexOf(to.status) < 0) return bad("status");
-    if (to.stage !== Math.floor(to.stage) || to.stage < -1 || to.stage >= g.snapshot.stages.length) return bad("stage");
+    if (typeof to.stage !== "number" || to.stage !== Math.floor(to.stage) || to.stage < -1 || to.stage >= g.snapshot.stages.length) return bad("stage");
     if (same(from, to)) return bad("status");
     if (to.status === "wait-me" && !textOf(body.body).trim()) return bad("body");
     var m = addEntry(g, { item: it.id, kind: "move", body: textOf(body.body).trim() ? body.body : null, author: me, via: "web",

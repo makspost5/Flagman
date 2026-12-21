@@ -101,6 +101,11 @@ class DataTests(unittest.TestCase):
         g = demo_hub.build_data(frames(), text)["graphs"][0]
         self.assertEqual(g["wait_since"], {"A": 5, "B": 3})  # left wait-me and came back
 
+    def test_an_empty_question_is_no_question(self):
+        self.assertEqual(demo_hub._wait({"wait": ""}), demo_hub._wait({}))
+        self.assertEqual(demo_hub._wait({"wait": None}), demo_hub._wait(None))
+        self.assertNotEqual(demo_hub._wait({"wait": "Now?"}), demo_hub._wait({}))
+
     def test_the_demo_shows_what_the_hub_is_for(self):
         graphs = self.data["graphs"]
         self.assertTrue(any(g["archived"] for g in graphs), "a graph in the archive")
@@ -192,6 +197,7 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(lines["restore my graph"], "204")
         self.assertEqual(lines["second move"], "201 6")
         self.assertEqual(lines["after the owner's fm"], "O2 doing, C1 done, rev 10")
+        self.assertEqual(lines["moved, then answered"], "done, rev 3")
         self.assertEqual(lines["history of C1"], "2 changes, newest by alex, move 6")
         self.assertIn("ops9", lines["active"])
         self.assertEqual(lines["stream"], "graph,snapshot,entry")
@@ -234,11 +240,20 @@ j("GET", "graphs?preview=1&scope=waiting").then(function (r) {
   return j("PUT", "graphs/ops9/archive", { archived: false });
 }).then(function (r) {
   say("restore my graph", r.s);
+  // a move out of wait-me, then an answer to the old question: the answer changes nothing
+  // (both wait the same delay and run in order, as fm reads the journal in order)
+  return j("POST", "graphs/docs4/entries", { kind: "move", item: "D3", status: "done", base_rev: 2 });
+}).then(function (r) {
+  return j("POST", "graphs/docs4/entries", { kind: "answer", item: "D3", body: "link to it" });
+}).then(function (r) {
   setTimeout(function () {
     j("GET", "graphs/shop1/snapshot").then(function (r) {
       var st = {};
       r.d.snapshot.items.forEach(function (i) { st[i.id] = i.status; });
       say("after the owner's fm", "O2 " + st.O2 + ", C1 " + st.C1 + ", rev " + r.d.rev);
+      return j("GET", "graphs/docs4/snapshot");
+    }).then(function (r) {
+      say("moved, then answered", r.d.snapshot.items.filter(function (i) { return i.id === "D3"; })[0].status + ", rev " + r.d.rev);
       return j("GET", "graphs/shop1/items/C1/history");
     }).then(function (r) {
       say("history of C1", r.d.changes.length + " changes, newest by " + r.d.changes[0].by.login + ", move " + r.d.changes[0].move_seq);

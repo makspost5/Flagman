@@ -122,6 +122,11 @@ def _snapshots(g: dict, demo_frames: list[dict]) -> list[dict]:
     return snaps
 
 
+def _wait(item: dict | None) -> str:
+    """The question of an item: absent, null and empty are the same text (protocol)."""
+    return (item or {}).get("wait") or ""
+
+
 def _state(item: dict) -> dict:
     return {"status": item["status"], "stage": item.get("stage", -1)}
 
@@ -153,7 +158,7 @@ def build_data(demo_frames: list[dict], text: str | None = None) -> dict:
             for iid, it in items.items():
                 if it["status"] != "wait-me":
                     wait_since.pop(iid, None)
-                elif iid not in wait_since or (prev.get(iid, {}).get("wait") or "") != (it.get("wait") or "") \
+                elif iid not in wait_since or _wait(prev.get(iid)) != _wait(it) \
                         or prev.get(iid, {}).get("status") != "wait-me":
                     wait_since[iid] = len(entries)
             revs.append({"rev": number, "ago": ago})
