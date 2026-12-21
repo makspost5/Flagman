@@ -4,7 +4,8 @@
 </picture>
 
 [![tests](https://github.com/makspost5/Flagman/actions/workflows/tests.yml/badge.svg)](https://github.com/makspost5/Flagman/actions/workflows/tests.yml)
-**[Live demo](https://makspost5.github.io/Flagman/)**: the page in your browser, no install.
+**[Live demo](https://makspost5.github.io/Flagman/)**: the page in your browser, no install;
+**[hub demo](https://makspost5.github.io/Flagman/hub/)**: the team hub's pages.
 
 <img src="docs/brand/mascot.png" width="240" align="right" alt="The Flagman mascot: a robot in a cap with a flag">
 
@@ -52,7 +53,8 @@ questions, finishing.
 
 ## The hub in five steps
 
-New in 2.0, optional. In a Claude Code session (or run the `fm` lines in a terminal):
+New in 2.0, optional. See it first in the [hub demo](https://makspost5.github.io/Flagman/hub/).
+In a Claude Code session (or run the `fm` lines in a terminal):
 
 1. **Set up a hub.** `/flagman:setup` asks whether it is for you or your team's. A hub for
    yourself runs on this computer, without Docker:
@@ -114,8 +116,14 @@ Details: [Team hub](#team-hub), [a local hub](docs/hub/local.md),
 
 Open the [live demo](https://makspost5.github.io/Flagman/): the demo task `SHOP-1` plays out by
 itself, step by step, as in the [workflow guide](docs/workflow.md). Click an item to see its
-details; add `?step=8` to the address to stay on one step. The demo shows the local page; the
-hub's pages are described under [Team hub](#team-hub).
+details; add `?step=8` to the address to stay on one step.
+
+The [hub demo](https://makspost5.github.io/Flagman/hub/) is the team hub's own pages on sample
+graphs: every graph on one page, a graph with its journal, an item's card and history. Answer
+the question that waits on you or change an item's status, and a few seconds later the owner's
+`fm` "syncs" it, as on a real hub. What you change stays in your browser.
+
+[![The hub demo: every graph on one page, a graph, an item that waits on you, the journal, a subgraph](docs/hub-demo.gif)](https://makspost5.github.io/Flagman/hub/)
 
 Or run it locally, only a clone needed:
 
