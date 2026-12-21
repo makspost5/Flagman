@@ -5,7 +5,7 @@ All notable changes to Flagman are listed here. The format follows
 [Semantic Versioning](https://semver.org/): what stays stable within a major version is under
 [Compatibility](README.md#compatibility) in the README.
 
-## [2.0.0] - 2026-12-18
+## [2.0.0] - 2026-12-21
 
 The team hub: publish a graph and follow it in the browser, answer its questions and leave
 notes there, without running an agent. The hub is optional: without it `fm` works with local
