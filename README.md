@@ -4,8 +4,10 @@
 </picture>
 
 [![tests](https://github.com/makspost5/Flagman/actions/workflows/tests.yml/badge.svg)](https://github.com/makspost5/Flagman/actions/workflows/tests.yml)
-**[Live demo](https://makspost5.github.io/Flagman/)**: the page in your browser, no install;
-**[hub demo](https://makspost5.github.io/Flagman/hub/)**: the team hub's pages.
+**Demos, no install:**<br>
+[The team hub](https://makspost5.github.io/Flagman/hub/), new in 2.0: all of a team's graphs, for
+people without an agent. Try answering a question.<br>
+[A task's graph page](https://makspost5.github.io/Flagman/): what `fm open` shows. It plays by itself.
 
 <img src="docs/brand/mascot.png" width="240" align="right" alt="The Flagman mascot: a robot in a cap with a flag">
 
