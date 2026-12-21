@@ -1,7 +1,7 @@
 name: codeql
 
-# Static analysis of the hub (Go), fm (Python) and the workflows themselves. Findings go to
-# Security -> Code scanning. Runs on every pull request, on main, and weekly for new queries.
+# Static analysis of the hub (Go), its pages (JavaScript), fm (Python) and the workflows.
+# Findings go to Security -> Code scanning. Runs on every pull request, on main, and weekly for new queries.
 on:
   push:
     branches: [main]
@@ -32,6 +32,8 @@ jobs:
           - language: go
             build-mode: manual
           - language: python
+            build-mode: none
+          - language: javascript-typescript  # the hub's pages (hub/web/static)
             build-mode: none
           - language: actions
             build-mode: none

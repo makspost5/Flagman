@@ -109,7 +109,8 @@ this section is what the hub does.
   `admin`) and the key file `local-owner.key` in the data directory, mode `0600`. On Windows,
   where the mode means nothing, the hub replaces the access list of the data directory (at
   every start, in any mode) and of the key with its own: the hub's user, SYSTEM and
-  Administrators, nothing inherited from the folders above. The key stays
+  Administrators, nothing inherited from the folders above (a backup account outside
+  Administrators reads it through the Backup Operators privilege). The key stays
   across restarts. Removing the file and starting the hub makes a new key and ends every
   sign-in made with the old one.
 - `fm` reads the key and signs in with it (`/api/v1/local/token`), gets a one-time link that

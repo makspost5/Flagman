@@ -26,6 +26,7 @@ from . import hubhome
 
 API = 1
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+REFRESH_SETTLE = 0.3  # seconds to let another fm finish saving a rotated refresh token
 # what the protocol forbids in strings, C1 controls, bidi marks, overrides and isolates:
 _UNSAFE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 _BREAKS = re.compile("[\t\n\r\u2028\u2029]+")  # one line out, so no fake "ok:" lines
@@ -273,8 +274,11 @@ class Session:
         except HubError as exc:
             if exc.code != "invalid_grant":
                 raise
-        # Refused: another fm refreshed at the same moment and saved first.
+        # Refused: another fm refreshed at the same moment and saved first (or is saving).
         access = self._take_newer()
+        if access is None:
+            time.sleep(REFRESH_SETTLE)
+            access = self._take_newer()
         if access:
             return access
         if access is not None:

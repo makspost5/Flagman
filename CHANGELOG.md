@@ -13,7 +13,9 @@ All notable changes to Flagman are listed here. The format follows
   working. A replaced token that comes back more than a minute later ends that sign-in, with
   its access tokens, and is written to the audit as `access_removed` with
   `"reason":"refresh_reused"`; within the minute it is only refused, and `fm` goes on with the
-  token another `fm` on the machine saved meanwhile. `fm` 2.0 already keeps a rotated token.
+  token another `fm` on the machine saved meanwhile. `fm` 2.0 already keeps a rotated token,
+  but two `fm` 2.0 running at once may see "sign-in expired": update `fm` with the hub. After
+  a restore of the hub, people whose `fm` refreshed since the backup run `fm hub login` again.
 - On Windows the hub limits its data directory and the local owner's key
   (`local-owner.key`) to the hub's user, SYSTEM and Administrators at every start. Before, they
   took the access list of the folders above, which could let another account of the machine

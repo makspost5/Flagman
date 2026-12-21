@@ -425,6 +425,48 @@ func TestRefreshRotation(t *testing.T) {
 	}
 }
 
+// fm hub logout may hold a refresh token another fm has just replaced: it still ends the sign-in.
+func TestRevokeWithAReplacedRefreshToken(t *testing.T) {
+	h := newHub(t, newIdP(t), nil)
+	g := h.signInFm(h.mustSignIn(nil))
+	_, r1 := h.refreshWith(g.RefreshToken)
+	if rec := h.apiCall("POST", "/api/v1/token/revoke", `{"token":"`+g.RefreshToken+`"}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("revoke: %d %s", rec.Code, rec.Body)
+	}
+	if h.whoami(bearer(r1.AccessToken)).Kind != Anonymous {
+		t.Fatal("the sign-in survived revoking its replaced refresh token")
+	}
+	if rec, _ := h.refreshWith(r1.RefreshToken); errCode(t, rec) != "invalid_grant" {
+		t.Fatal("the current refresh token survived")
+	}
+}
+
+// A client refreshing in a loop keeps only keepReplaced old hashes; an older copy is refused
+// without ending the sign-in.
+func TestReplacedTokensAreCapped(t *testing.T) {
+	h := newHub(t, newIdP(t), nil)
+	first := h.signInFm(h.mustSignIn(nil)).RefreshToken
+	refresh := first
+	for i := 0; i < keepReplaced+5; i++ {
+		rec, r := h.refreshWith(refresh)
+		if rec.Code != 200 {
+			t.Fatalf("refresh %d: %s", i, rec.Body)
+		}
+		refresh = r.RefreshToken
+	}
+	var n int
+	if err := h.svc.users.db.QueryRow("SELECT count(*) FROM refresh_used").Scan(&n); err != nil || n != keepReplaced {
+		t.Fatalf("refresh_used keeps %d rows, want %d (%v)", n, keepReplaced, err)
+	}
+	h.clock.add(RefreshReuseGrace + time.Second)
+	if rec, _ := h.refreshWith(first); errCode(t, rec) != "invalid_grant" {
+		t.Fatal("the oldest token works")
+	}
+	if rec, _ := h.refreshWith(refresh); rec.Code != 200 {
+		t.Fatalf("a copy older than the cap ended the sign-in: %s", rec.Body)
+	}
+}
+
 func TestTokensStoredHashed(t *testing.T) {
 	st, err := store.Open(context.Background(), t.TempDir())
 	if err != nil {

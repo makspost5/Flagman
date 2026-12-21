@@ -267,7 +267,15 @@ moment, and the one that lost reads the file again and goes on with the token th
 saved (`fm` also reads the file before every refresh). Later than that, two copies of the
 sign-in exist, one of them probably stolen: the hub ends the sign-in, with every access
 token from it, and writes `access_removed` with `"reason":"refresh_reused"` to its audit
-log. The person runs `fm hub login` again.
+log. The person runs `fm hub login` again. Revoking a replaced refresh token revokes its
+sign-in too. The hub keeps the last 50 replaced tokens of a sign-in; an older one is only
+refused.
+
+Strict rotation has a cost: when the hub has replaced the token but its answer never reaches
+the client (a dropped connection, a timeout, the client killed before it saved), the client
+still holds the old token. Within the minute it is refused, later it ends the sign-in and
+leaves the same audit record as a copy would. So `refresh_reused` means "check with the
+person", not always theft; the person runs `fm hub login` again either way.
 
 Access tokens live one hour. A refresh token stops working 90 days after the sign-in, after
 30 days without use, or when it is revoked, whichever comes first; the person then runs
