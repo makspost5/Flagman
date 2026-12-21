@@ -5,7 +5,10 @@ All notable changes to Flagman are listed here. The format follows
 [Semantic Versioning](https://semver.org/): what stays stable within a major version is under
 [Compatibility](README.md#compatibility) in the README.
 
-## [Unreleased]
+## [2.1.0] - 2026-12-21
+
+Security hardening of the hub and its releases, and a live demo of the hub's pages. Nothing
+changes in `taskgraph.js` or the protocol's endpoints; update `fm` together with the hub.
 
 ### Added
 
@@ -385,6 +388,6 @@ The baseline before 1.0.0, not tagged.
 - The `/flagman:graph` skill and the hook that reminds a session to update the graph when it
   edits `plan.md` or `status.md`.
 
-[Unreleased]: https://github.com/makspost5/Flagman/compare/v2.0.0...HEAD
+[2.1.0]: https://github.com/makspost5/Flagman/releases/tag/v2.1.0
 [2.0.0]: https://github.com/makspost5/Flagman/releases/tag/v2.0.0
 [1.0.0]: https://github.com/makspost5/Flagman/releases/tag/v1.0.0
