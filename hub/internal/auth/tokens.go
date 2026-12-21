@@ -18,6 +18,14 @@ const (
 	AccessTokenTTL  = time.Hour
 	RefreshTokenTTL = 90 * 24 * time.Hour
 	RefreshIdleTTL  = 30 * 24 * time.Hour
+	// RefreshReuseGrace: a replaced refresh token that comes back this soon is a second fm
+	// that read it before the first saved the new one: invalid_grant, the sign-in lives on.
+	// Later it means a copy of the sign-in is in other hands, and the hub ends the sign-in.
+	RefreshReuseGrace = time.Minute
+	// keepReplaced: how many replaced refresh tokens of a sign-in are kept to catch a copy.
+	// An older copy is only refused; the cap keeps a client that refreshes in a loop from
+	// filling the database.
+	keepReplaced = 50
 
 	slowDownStep    = 5 * time.Second
 	pollTolerance   = time.Second // a poll this much early is still in time (network jitter)
@@ -133,7 +141,7 @@ func (t *tokens) decideDevice(ctx context.Context, userCode, userID string, appr
 // tokenGrant is what the token endpoint answers on success.
 type tokenGrant struct {
 	Access    string
-	Refresh   string // empty on refresh: version 1 does not rotate refresh tokens
+	Refresh   string // a new one on every refresh too (rotation)
 	RefreshID string
 	User      User
 }
@@ -269,45 +277,93 @@ func (t *tokens) issue(ctx context.Context, userID, client, addr string) (g toke
 	return g, err
 }
 
-// refresh gives a new access token for a live refresh token. false: the refresh token is
-// unknown, revoked, expired or idle too long (invalid_grant).
-func (t *tokens) refresh(ctx context.Context, refresh string) (g tokenGrant, ok bool, err error) {
+// refreshResult is what a refresh token got.
+type refreshResult int
+
+const (
+	refreshOK      refreshResult = iota
+	refreshInvalid               // unknown, revoked, expired, idle too long or replaced just now
+	refreshReused                // replaced a while ago: the sign-in is ended (g.RefreshID, g.User.ID)
+)
+
+// refresh gives a new access token and a new refresh token for a live refresh token; the old
+// refresh token stops working.
+func (t *tokens) refresh(ctx context.Context, refresh string) (g tokenGrant, res refreshResult, err error) {
 	if !strings.HasPrefix(refresh, prefixRefresh) {
-		return tokenGrant{}, false, nil
+		return tokenGrant{}, refreshInvalid, nil
 	}
-	if ok, err := t.exists(ctx, "SELECT 1 FROM refresh_tokens WHERE token_hash = ?", refresh); err != nil || !ok {
-		return tokenGrant{}, false, err
+	if ok, err := t.exists(ctx, `SELECT 1 FROM refresh_tokens WHERE token_hash = ?1
+		UNION ALL SELECT 1 FROM refresh_used WHERE token_hash = ?1`, refresh); err != nil || !ok {
+		return tokenGrant{}, refreshInvalid, err
 	}
 	now := t.now()
+	old := hashToken(refresh)
+	res = refreshInvalid
 	err = store.InTx(ctx, t.db, func(tx *sql.Tx) error {
 		var userID string
 		err := tx.QueryRowContext(ctx, `SELECT r.id, r.user_id FROM refresh_tokens r JOIN users u ON u.id = r.user_id
 			WHERE r.token_hash = ? AND r.expires_at > ? AND r.last_used_at > ? AND u.issuer <> ?`,
-			hashToken(refresh), store.Stamp(now), store.Stamp(now.Add(-RefreshIdleTTL)), issuerLocal).
+			old, store.Stamp(now), store.Stamp(now.Add(-RefreshIdleTTL)), issuerLocal).
 			Scan(&g.RefreshID, &userID)
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil
+			res, err = t.replaced(ctx, tx, old, now, &g)
+			return err
 		}
 		if err != nil {
 			return err
 		}
+		var ok bool
 		if g.User, ok, err = userByID(ctx, tx, userID); err != nil || !ok {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE refresh_tokens SET last_used_at = ? WHERE id = ?",
-			store.Stamp(now), g.RefreshID); err != nil {
+		g.Refresh = prefixRefresh + randomToken()
+		if _, err := tx.ExecContext(ctx, "UPDATE refresh_tokens SET token_hash = ?, last_used_at = ? WHERE id = ?",
+			hashToken(g.Refresh), store.Stamp(now), g.RefreshID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO refresh_used (token_hash, refresh_id, used_at) VALUES (?, ?, ?)",
+			old, g.RefreshID, store.Stamp(now)); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM refresh_used WHERE refresh_id = ?1 AND token_hash NOT IN
+			(SELECT token_hash FROM refresh_used WHERE refresh_id = ?1 ORDER BY used_at DESC, rowid DESC LIMIT ?2)`,
+			g.RefreshID, keepReplaced); err != nil {
 			return err
 		}
 		if err := t.sweep(ctx, tx, now); err != nil {
 			return err
 		}
-		g.Access, err = t.newAccess(ctx, tx, g.RefreshID, now)
-		return err
+		if g.Access, err = t.newAccess(ctx, tx, g.RefreshID, now); err != nil {
+			return err
+		}
+		res = refreshOK
+		return nil
 	})
-	if err != nil || !ok {
-		return tokenGrant{}, false, err
+	if err != nil || res == refreshInvalid {
+		return tokenGrant{}, refreshInvalid, err
 	}
-	return g, true, nil
+	return g, res, nil
+}
+
+// replaced handles a refresh token the sign-in had before (hash old): within RefreshReuseGrace
+// of its refresh it is only refused; later the sign-in is ended.
+func (t *tokens) replaced(ctx context.Context, tx *sql.Tx, old []byte, now time.Time, g *tokenGrant) (refreshResult, error) {
+	var recent bool
+	err := tx.QueryRowContext(ctx, `SELECT u.refresh_id, r.user_id, u.used_at > ?
+		FROM refresh_used u JOIN refresh_tokens r ON r.id = u.refresh_id
+		WHERE u.token_hash = ? AND r.expires_at > ? AND r.last_used_at > ?`,
+		store.Stamp(now.Add(-RefreshReuseGrace)), old, store.Stamp(now), store.Stamp(now.Add(-RefreshIdleTTL))).
+		Scan(&g.RefreshID, &g.User.ID, &recent)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && recent) {
+		return refreshInvalid, nil
+	}
+	if err != nil {
+		return refreshInvalid, err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM refresh_tokens WHERE id = ?", g.RefreshID); err != nil {
+		return refreshInvalid, err
+	}
+	return refreshReused, nil
 }
 
 // exists runs a lookup by the hash of secret outside any transaction.
@@ -362,12 +418,16 @@ func (t *tokens) accessUser(ctx context.Context, access string) (User, bool, err
 }
 
 // revokeToken revokes the sign-in a refresh or access token belongs to: the refresh token
-// and every access token issued from it. It returns whose sign-in it was ("" when unknown).
+// and every access token issued from it. A refresh token the sign-in had before (rotation)
+// revokes it too: fm hub logout may hold one while another fm rotates. It returns whose
+// sign-in it was ("" when unknown).
 func (t *tokens) revokeToken(ctx context.Context, token string) (string, error) {
 	var query string
 	switch {
 	case strings.HasPrefix(token, prefixRefresh):
-		query = "SELECT id, user_id FROM refresh_tokens WHERE token_hash = ?"
+		query = `SELECT id, user_id FROM refresh_tokens WHERE token_hash = ?1
+			UNION ALL SELECT r.id, r.user_id FROM refresh_used u JOIN refresh_tokens r ON r.id = u.refresh_id
+			WHERE u.token_hash = ?1`
 	case strings.HasPrefix(token, prefixAccess):
 		query = `SELECT r.id, r.user_id FROM access_tokens a JOIN refresh_tokens r ON r.id = a.refresh_id
 			WHERE a.token_hash = ?`

@@ -159,6 +159,9 @@ A restore takes the hub back to the moment of the backup, for everyone:
 - Graphs handed over or archived since the backup are back with their previous owner and
   state: hand them over or archive them again.
 - Snapshots and entries written since then are gone from the hub.
+- `fm` sign-ins that refreshed since the backup hold a refresh token the restored database does
+  not know (the hub replaces it on every refresh): those people run `fm hub login` again. On
+  the local hub, `fm hub restore` signs `fm` in again itself.
 - The machine that publishes a graph stops sending it, with "the hub holds another version
   of this graph". Every machine with the graph keeps the journal entries it pulled, the
   removed ones too, and never pulls the entries the hub writes under numbers it already had.

@@ -106,7 +106,11 @@ this section is what the hub does.
 - It answers `421` to every request whose `Host` is not that address, before anything else, so
   a web page that makes its own name resolve to 127.0.0.1 gets nothing.
 - At its first start it makes the owner (login: the person's user name on the machine, role
-  `admin`) and the key file `local-owner.key` in the data directory, mode `0600`. The key stays
+  `admin`) and the key file `local-owner.key` in the data directory, mode `0600`. On Windows,
+  where the mode means nothing, the hub replaces the access list of the data directory (at
+  every start, in any mode) and of the key with its own: the hub's user, SYSTEM and
+  Administrators, nothing inherited from the folders above (a backup account outside
+  Administrators reads it through the Backup Operators privilege). The key stays
   across restarts. Removing the file and starting the hub makes a new key and ends every
   sign-in made with the old one.
 - `fm` reads the key and signs in with it (`/api/v1/local/token`), gets a one-time link that
@@ -309,7 +313,9 @@ grow with it. `sign_in_refused` (the allowlist turned someone away) has the e-ma
 `@domain` when the IdP did not verify it), whether the IdP verified it, the client's address, and the person if the hub knew them; it needs an
 account at the IdP, so the table keeps it, but at most 100 an hour (more go to stdout only),
 and in the trusted header mode at most one a minute per person. `access_removed` is written at
-start for each person whose sessions and `fm` sign-ins the allowlist ended.
+start for each person whose sessions and `fm` sign-ins the allowlist ended, and with
+`"reason":"refresh_reused"` when a refresh token that was already replaced came back and the
+hub ended that `fm` sign-in (see [Refresh](../docs/hub/protocol.md#refresh)).
 
 When an entry is hidden, its text and the reason are kept in the audit table only (column
 `private`), never on stdout, so that a secret pasted into the journal does not spread into

@@ -18,6 +18,7 @@ const module = "github.com/makspost5/Flagman/hub/"
 var kinds = map[string]string{
 	"api":     "base",
 	"config":  "base",
+	"fsperm":  "base",
 	"metrics": "base",
 	"store":   "base",
 	"auth":    "feature",

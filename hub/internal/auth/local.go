@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/makspost5/Flagman/hub/internal/api"
+	"github.com/makspost5/Flagman/hub/internal/fsperm"
 )
 
 // LocalConfig turns the local mode on.
@@ -70,6 +71,10 @@ func (s *Service) startLocal(ctx context.Context) error {
 		return err
 	}
 	s.local.key = key
+	// The key is the owner's password; on Windows the file's mode does not keep others out.
+	if err := fsperm.PrivateFile(s.cfg.Local.KeyFile); err != nil {
+		s.log.Warn("the owner key may be readable by other users of this machine", "err", err)
+	}
 	name := strings.TrimSpace(s.cfg.Local.Owner)
 	if name == "" {
 		name = "owner"
@@ -94,7 +99,8 @@ func (s *Service) startLocal(ctx context.Context) error {
 	return nil
 }
 
-// ownerKey reads the key file, or makes it (mode 0600) when there is none. made: it is new.
+// ownerKey reads the key file, or makes it (mode 0600; on Windows startLocal narrows its
+// ACL) when there is none. made: it is new.
 func ownerKey(path string) (key string, made bool, err error) {
 	b, err := os.ReadFile(path)
 	if err == nil {

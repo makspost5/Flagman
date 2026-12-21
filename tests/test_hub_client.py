@@ -414,7 +414,9 @@ class SessionTests(HubTestCase):
         self.assertNotIn("Authorization", hub.requests[0]["headers"])
         self.assertEqual(hub.requests[1]["headers"]["Authorization"], "Bearer " + REFRESHED)
         saved = hubhome.load_credentials()
-        self.assertEqual((saved["access_token"], saved["refresh_token"]), (REFRESHED, TOKENS[1]))
+        rotated = example("POST /api/v1/token (refresh)")[1]["refresh_token"]
+        self.assertNotEqual(rotated, TOKENS[1])
+        self.assertEqual((saved["access_token"], saved["refresh_token"]), (REFRESHED, rotated))
 
     def test_refreshes_once_on_401_and_keeps_a_rotated_refresh_token(self):
         hub = self.hub()
@@ -443,6 +445,62 @@ class SessionTests(HubTestCase):
         with self.assertRaises(hubclient.NotSignedIn):
             self.session(hub).request("GET", "/api/v1/me")
         self.assertEqual(len(hub.requests), 3)
+
+    def test_takes_the_tokens_another_fm_saved_instead_of_refreshing(self):
+        # The hub rotates refresh tokens: the one this session read is already replaced.
+        hub = self.hub()
+        session = self.session(hub, expired=True)
+        hubhome.save_credentials(hub.url, None, "fmh_rt_savedByAnotherFm00000000000",
+                                 "fmh_at_savedByAnotherFm00000000000", time.time() + 3000)
+        session.request("GET", "/api/v1/me")
+        self.assertEqual(hub.routes(), ["GET /api/v1/me"])
+        self.assertEqual(hub.requests[0]["headers"]["Authorization"],
+                         "Bearer fmh_at_savedByAnotherFm00000000000")
+
+    def test_refreshes_with_the_token_another_fm_saved_meanwhile(self):
+        # Two fm refreshed at once; the other saved first and the hub refused this one.
+        hub = self.hub()
+        refused = example("POST /api/v1/token (revoked)")
+
+        def other_fm_saves_first(handler, body):
+            hubhome.save_credentials(hub.url, None, "fmh_rt_savedByAnotherFm00000000000",
+                                     None, 0)
+            return refused
+
+        hub.answer("POST /api/v1/token", other_fm_saves_first,
+                   example("POST /api/v1/token (refresh)"))
+        self.session(hub, expired=True).request("GET", "/api/v1/me")
+        self.assertEqual(hub.routes(), ["POST /api/v1/token", "POST /api/v1/token",
+                                        "GET /api/v1/me"])
+        self.assertEqual([r["body"]["refresh_token"] for r in hub.requests[:2]],
+                         [TOKENS[1], "fmh_rt_savedByAnotherFm00000000000"])
+        self.assertEqual(hubhome.load_credentials()["refresh_token"],
+                         example("POST /api/v1/token (refresh)")[1]["refresh_token"])
+
+    def test_refused_twice_is_final(self):
+        hub = self.hub()
+        refused = example("POST /api/v1/token (revoked)")
+
+        def other_fm_saves_first(handler, body):
+            hubhome.save_credentials(hub.url, None, "fmh_rt_savedByAnotherFm00000000000",
+                                     None, 0)
+            return refused
+
+        hub.answer("POST /api/v1/token", other_fm_saves_first, refused)
+        with self.assertRaises(hubclient.NotSignedIn):
+            self.session(hub, expired=True).request("GET", "/api/v1/me")
+        self.assertEqual(hub.routes(), ["POST /api/v1/token", "POST /api/v1/token"])
+
+    def test_credentials_of_another_hub_are_not_taken(self):
+        hub = self.hub()
+        hub.answer("POST /api/v1/token", example("POST /api/v1/token (revoked)"))
+        session = self.session(hub, expired=True)
+        hubhome.save_credentials("https://other.example", None,
+                                 "fmh_rt_savedByAnotherFm00000000000",
+                                 "fmh_at_savedByAnotherFm00000000000", time.time() + 3000)
+        with self.assertRaises(hubclient.NotSignedIn):
+            session.request("GET", "/api/v1/me")
+        self.assertEqual(hub.routes(), ["POST /api/v1/token"])
 
     def test_revoked_refresh_token(self):
         hub = self.hub()

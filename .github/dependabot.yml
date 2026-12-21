@@ -1,4 +1,6 @@
-# Actions and base images are pinned by digest; Dependabot proposes the updates.
+# Actions and base images are pinned by digest; Dependabot proposes the updates. A release
+# waits 7 days before it is proposed (cooldown): a compromised release is usually caught and
+# pulled by then. Security updates do not wait.
 # Not covered, update by hand: the registry service image in hub-release.yml, the Keycloak
 # image in hub.yml and the buildkit image in .github/actions/hub-release-tools.
 version: 2
@@ -7,6 +9,8 @@ updates:
     directories: ["/", "/.github/actions/hub-release-tools"]
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns: ["*"]
@@ -15,13 +19,19 @@ updates:
     directory: /hub
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
 
   - package-ecosystem: docker-compose
     directory: /hub/deploy/compose
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
 
   - package-ecosystem: gomod
     directory: /hub
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
