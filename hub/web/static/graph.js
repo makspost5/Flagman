@@ -516,6 +516,27 @@
     return a;
   }
 
+  // Snapshot history is oldest first. fm writes local wall time without a zone.
+  function statusTimes() {
+    const times = new Map();
+    for (const row of Array.isArray(G.history) ? G.history : []) {
+      if (!row || typeof row.msg !== "string") continue;
+      const at = typeof row.at === "string" ? Date.parse(row.at) : NaN;
+      const [action, id] = row.msg.split(/\s+/, 2);
+      if (["start", "done", "ask", "next", "added"].includes(action) ||
+          /^set \S+ (?:stage=\S+ )?status=\S+/.test(row.msg)) {
+        times.set(id, at);
+      } else {
+        // A single sync may apply several moves from the hub.
+        for (const move of row.msg.split("; ")) {
+          const match = /^(\S+) (?:doing|review|wait-me|done|todo), stage .*: moved on the hub by @/.exec(move);
+          if (match) times.set(match[1], at);
+        }
+      }
+    }
+    return times;
+  }
+
   function buildModel() {
     G.items = G.items || [];
     liveStatuses();
@@ -523,7 +544,11 @@
     byId = dict(); G.items.forEach(function (it, i) { it.idx = i; byId[it.id] = it; });
     sessById = dict(); (G.sessions || []).forEach(function (x) { sessById[x.id] = x; });
     groupIdx = dict(); (G.groups || []).forEach(function (g, i) { groupIdx[g.id] = i; });
-    G.items.forEach(function (it) { it.state = stateOf(it); });
+    const times = statusTimes();
+    G.items.forEach(function (it) {
+      it.state = stateOf(it);
+      it.since = it.sub == null ? times.get(it.id) : undefined;
+    });
     (G.sessions || []).forEach(function (x) { x.state = sessionStateOf(x); });
     dependents = dict(); G.items.forEach(function (it) { (it.deps || []).forEach(function (d) { (dependents[d.id] = dependents[d.id] || []).push({ id: it.id, dep: d }); }); });
     counts = dict(); ORDER.forEach(function (x) { counts[x] = 0; }); G.items.forEach(function (it) { counts[it.state]++; });
@@ -1471,7 +1496,34 @@
     return order.length;
   }
 
+  // Wrap at a word boundary when possible. sizeNodes fits both lines to the actual font.
+  function titleLines(title, width) {
+    const chars = Array.from(String(title || "").trim().replace(/\s+/g, " "));
+    const limit = Math.floor((width - 24) / 7.5);
+    if (chars.length <= limit) return [chars.join("")];
+    const space = chars.lastIndexOf(" ", limit);
+    const cut = space > 0 ? space : limit;
+    const rest = chars.slice(cut + (space > 0 ? 1 : 0));
+    return [chars.slice(0, cut).join(""), rest.length > limit ? rest.slice(0, limit - 1).join("") + "…" : rest.join("")];
+  }
+
+  let cards, details;
+  window.addEventListener("fm-view", function () {
+    if (!G) return;
+    const prefs = document.documentElement.dataset;
+    if (cards !== prefs.cards || details !== prefs.fill) {
+      view.moved = false;
+      renderGraph(view.dir);
+      highlight(view.sel);
+    } else {
+      sizeNodes();
+    }
+  });
+
   function renderGraph(dir) {
+    cards = document.documentElement.dataset.cards;
+    details = document.documentElement.dataset.fill;
+    const brief = details === "brief", full = details === "full";
     $("graphwrap").classList.toggle("empty", !G.items.length);
     if (!G.items.length) {
       natural = { w: 1, h: 1 };
@@ -1480,7 +1532,10 @@
     }
     const TB = dir === "tb";
     // Layout runs in flow coordinates: u along the arrows, v across them; xy() turns them into screen x,y.
-    const FL = TB ? 78 : 212, CR = TB ? 194 : 78, NG = TB ? 22 : 24, LS = 12, PORT = 16;
+    const delta = cards === "s" ? -1 : cards === "l" ? 1 : 0;
+    const height = 78 + 14 * delta + (brief ? -18 : full ? 18 : 0);
+    const FL = TB ? height : 212 + 36 * delta, CR = TB ? 194 + 34 * delta : height;
+    const NG = TB ? 22 : 24, LS = 12, PORT = 16;
     const PRE = 46, POST = 16, PV = 16, M = 18, TS = 12, MINGAP = TB ? 48 : 64;
     const xy = function (u, v) { return TB ? v + "," + u : u + "," + v; };
     // Each layer holds nodes plus one narrow lane per arrow that skips that layer.
@@ -1674,10 +1729,16 @@
       const g = s("g", { class: "node st-" + it.state, "data-id": it.id, role: "button", tabindex: 0, transform: "translate(" + xy(p.u, p.v) + ")" },
         s("title", { class: "ntip" }),
         s("rect", { class: "box", width: w, height: ht, rx: 8 }), s("rect", { class: "tint", width: w, height: ht, rx: 8 }),
-        s("text", { class: "nid", x: 10, y: 16 }, it.id, cf ? s("tspan", { class: "cfmark", dx: 5 }, "⚠" + (cf > 1 ? cf : "")) : null,
-          it.sub != null ? s("tspan", { class: "submark", dx: 5 }, subMark(it)) : null),
-        s("text", { class: "nmeta", x: w - 8, y: 15, "text-anchor": "end" }, [it.group, it.session].filter(Boolean).join(" · ")),
-        s("text", { class: "ntitle", x: 12, y: 42 }, trunc(it.title, TB ? 23 : 25)));
+        s("text", { class: "nid", x: 10, y: 18 }, it.id, cf ? s("tspan", { class: "cfmark", dx: 5 }, "⚠" + (cf > 1 ? cf : "")) : null,
+          it.sub != null ? s("tspan", { class: "submark", dx: 5 }, subMark(it)) : null));
+      const lines = full ? titleLines(it.title, w) : [trunc(it.title, TB ? 23 : 25)];
+      const y = brief ? ht / 2 + 14 : ht / 2 + 3 - (lines.length - 1) * 10;
+      lines.forEach(function (line, i) {
+        g.append(s("text", { class: "ntitle", x: 12, y: y + i * 20 }, line));
+      });
+      svg.append(g);
+      if (brief) return;
+      g.append(s("text", { class: "nmeta", x: w - 8, y: 18, "text-anchor": "end" }, [it.group, it.session].filter(Boolean).join(" · ")));
       const step = Math.min(12, (w * .36) / STAGES.length);
       STAGES.forEach(function (x, i) {
         // the recorded stage is stale while a linked item's live status differs from the recorded one
@@ -1687,7 +1748,6 @@
         g.append(s("rect", { class: "sd" + (on ? " on" : active ? " active" : ""), x: 12 + i * step, y: ht - 16, width: step * .78, height: 4, rx: 2 }, s("title", null, x)));
       });
       g.append(s("text", { class: "nmeta nstate", x: w - 12, y: ht - 11, "text-anchor": "end" }));
-      svg.append(g);
     });
     fill(box, svg);
     paintNodeStates();
@@ -1702,7 +1762,12 @@
       n.classList.toggle("answered", !!it.answered);
       const pending = !!it.move && it.move.pending;
       n.classList.toggle("pending", pending);
-      n.querySelector(".nstate").textContent = (pending ? "⇢ " : "") + stateLabel(it);
+      const label = n.querySelector(".nstate");
+      if (label) {
+        const elapsed = details === "full" ? Date.now() - it.since : NaN;
+        const age = elapsed >= 0 ? " · " + tr.span(Math.floor(elapsed / 60000)) : "";
+        label.textContent = (pending ? "⇢ " : "") + stateLabel(it) + age;
+      }
       n.querySelector(".ntip").textContent = [it.id + " · " + it.title + " — " + stateLabel(it), subLabel(it), lagNote(it)].filter(Boolean).join(" · ");
     });
     sizeNodes();
@@ -2044,7 +2109,10 @@
   setTab(view.tab);
   setDir(view.dir);
   paintHeader();
-  setInterval(function () { paintHeader(); }, 30000);
+  setInterval(function () {
+    paintHeader();
+    if (details === "full") paintNodeStates();
+  }, 30000);
   if (!graphId) { showError(tr.gone); return; }
   // A restored page may have been opened by the previous signed-in person.
   window.addEventListener("pageshow", function (e) { if (e.persisted) location.reload(); });

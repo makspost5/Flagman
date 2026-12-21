@@ -177,7 +177,14 @@ func TestGraphPageInBrowser(t *testing.T) {
 				"deps": []any{map[string]any{"id": "constructor"}}},
 		},
 		"conflicts": []any{map[string]any{"a": "A1", "b": odd, "why": xss("why")}},
-		"history":   []any{map[string]any{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add " + xss("history")}},
+		"history": []any{
+			map[string]any{"rev": 1, "at": "2000-01-01T10:00:00", "msg": "added A1 'First'"},
+			map[string]any{"rev": 2, "at": time.Now().Add(-125 * time.Minute).Format("2006-01-02T15:04:05"), "msg": "set A1 stage=plan status=wait-me"},
+			map[string]any{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add " + xss("history")},
+			map[string]any{"rev": 4, "at": "broken", "msg": "start constructor status=doing"},
+			map[string]any{"rev": 5, "at": "2999-12-31T12:00:00", "msg": "added __proto__ 'Cycle two'"},
+			map[string]any{"rev": 6, "at": "2001-01-01T00:00:00", "msg": "set A1 summary=updated"},
+		},
 	}
 	code, out := as("ivan", "POST", "/api/v1/graphs", map[string]any{"snapshot": snapshot})
 	if code != http.StatusCreated {
@@ -716,6 +723,50 @@ var viewJS = `(function () {
     if (style(".edge").strokeWidth !== "2.4px" || Number(style(".edge").opacity) < 0.7 ||
         Math.abs(parseFloat(style(".ntitle").fontSize) - size * 1.15) > 0.01 ||
         color("done") === done || color("blocked") === blocked) return;
+    reset();
+    result.view = "cards";
+    const click = selector => document.querySelector(selector).click();
+    const card = () => document.querySelector('.node[data-id="A1"]');
+    const attr = name => Number(card().querySelector(".box").getAttribute(name));
+    const vb = () => document.querySelector(".diagram").getAttribute("viewBox");
+    click('[data-dir="lr"]');
+    click('[data-zoom="in"]');
+    const graph = document.getElementById("graph");
+    graph.dispatchEvent(new PointerEvent("pointerdown", { clientX: 30, clientY: 40 }));
+    dispatchEvent(new PointerEvent("pointermove", { clientX: 80, clientY: 100 }));
+    dispatchEvent(new PointerEvent("pointerup"));
+    const moved = vb();
+    choose("font", "l");
+    if (vb() !== moved) return;
+    choose("cards", "l");
+    const fitted = vb();
+    click('[data-zoom="fit"]');
+    if (attr("width") !== 248 || attr("height") !== 92 || fitted === moved || fitted !== vb()) return;
+    result.view = "brief";
+    choose("cards", "m");
+    choose("fill", "brief");
+    if (attr("height") !== 60 || graph.querySelector(".nmeta, .sd, .nstate")) return;
+    choose("cards", "s");
+    const title = card().querySelector(".ntitle").getBBox();
+    if (attr("width") !== 176 || attr("height") !== 46 || title.y + title.height > 46) return;
+    click('[data-dir="tb"]');
+    if (attr("width") !== 160 || attr("height") !== 46) return;
+    result.view = "full";
+    choose("fill", "full");
+    result.view = "bounds";
+    for (const text of card().querySelectorAll("text")) {
+      const bounds = text.getBBox();
+      if (bounds.y < 0 || bounds.y + bounds.height > attr("height")) return;
+    }
+    result.view = "full";
+    if (attr("height") !== 82 || card().querySelectorAll(".ntitle").length !== 2 ||
+        !card().querySelector(".nstate").textContent.endsWith(" · 2 h")) return;
+    for (const other of graph.querySelectorAll('.node:not([data-id="A1"]) .nstate')) {
+      if (/·|NaN/.test(other.textContent)) return;
+    }
+    dialog.querySelector('[lang="ru"]').click();
+    if (!card().querySelector(".nstate").textContent.endsWith(" · 2 ч")) return;
+    dialog.querySelector('[lang="en"]').click();
     reset();
     result.view = "storage";
     const sync = (k, value) => {
