@@ -9,6 +9,10 @@ All notable changes to Flagman are listed here. The format follows
 
 ### Added
 
+- **Graph view** in the hub's user settings lets you choose contrast, colors, font size,
+  card size, arrow width and card details. The hub remembers your choices in this browser.
+  Both graph pages now use lighter arrows and quieter colors for finished items. **Fit**
+  starts large graphs at the beginning and keeps the scale at 60% or higher.
 - [What's new in 2.0](docs/whats-new-2.0.md): a tour of the team hub and the rest of 2.0 for
   people coming from 1.0, linked from the README.
 

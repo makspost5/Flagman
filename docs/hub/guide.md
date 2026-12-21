@@ -93,7 +93,23 @@ machine is under [What leaves the machine](../../README.md#team-hub).
 graph as a small dependency diagram. **Table** compares progress, owners and notes. Filter by
 yours or by items waiting for an answer, or search by key, title or owner.
 
-Open a graph, then an item. Its card has:
+Open a graph and click your initial in the top right. Under **User settings → Graph view**,
+choose contrast, palette, font size, card size, arrow width and card details. The graph
+updates immediately. Changing card size or details also fits the graph again. **Fit** keeps
+the scale at 60% or higher. Pan or zoom out to see the rest of a large graph.
+
+- **Brief** shows the item ID and title. The border color indicates status.
+- **Normal** adds the group, session, stage markers and status label.
+- **Full** allows two title lines and shows time in the current status when a recent
+  snapshot history entry records it. Linked subgraphs omit the time. The owner's timestamps
+  have no time zone, so the browser reads them as local time. Estimates can differ across
+  time zones.
+
+Your choices apply to this account in this browser. If browser storage is disabled, they
+last until you reload. **Reset** restores the graph defaults and leaves language and theme
+alone.
+
+Click an item. Its card has:
 
 - **Status.** Choose a status, say when you merged a PR yourself. You have a
   few seconds to undo it; the owner's `fm` applies it at its next sync, unless the item changed
