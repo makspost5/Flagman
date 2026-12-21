@@ -131,13 +131,15 @@
 [data-gfont="s"] .diagram .ntitle { font-weight: 450; }
 [data-gfont="l"] .diagram .ntitle { font-weight: 750; }
 [data-arrows="thick"] .diagram :is(.edge, .head):not(.dim, .hl) { opacity: max(.68, var(--edge-op)); }
-.nid { font: 600 calc(11px * var(--gf)) ui-monospace, monospace; }
-.ntitle { font-weight: 600; font-size: calc(13.5px * var(--gf)); }
-svg .nmeta { font-size: calc(11px * var(--gf)); fill: var(--muted); }
+.diagram { --title-size: 13.5px; --label-size: 11px; }
+[data-cards="l"] .diagram { --title-size: 16.5px; --label-size: 13px; }
+.nid { font: 600 calc(var(--label-size) * var(--gf)) ui-monospace, monospace; }
+.ntitle { font-weight: 600; font-size: calc(var(--title-size) * var(--gf)); }
+svg .nmeta, svg .nsummary { font-size: calc(var(--label-size) * var(--gf)); fill: var(--muted); }
 svg .nstate { fill: var(--state); font-weight: 600; }
 @media (max-width: 740px) {
-  .diagram .ntitle { font-size: calc(18px * var(--gf)); }
-  .diagram .nid, .diagram .nmeta { font-size: calc(14px * var(--gf)); }
+  .diagram { --title-size: 18px; --label-size: 14px; }
+  [data-cards="l"] .diagram { --title-size: 20px; --label-size: 15px; }
 }
 .sd { fill: var(--dot-off); }
 .sd.on { fill: var(--done); }

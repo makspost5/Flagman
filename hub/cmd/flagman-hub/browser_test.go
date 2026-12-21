@@ -171,7 +171,7 @@ func TestGraphPageInBrowser(t *testing.T) {
 			map[string]any{"id": odd, "title": "Second", "stage": -1, "status": "todo",
 				"deps": []any{map[string]any{"id": "A1", "note": xss("dep")}}},
 			// another cycle, which the hub accepts too, and ids that are names of Object's own properties
-			map[string]any{"id": "constructor", "title": "Cycle one", "stage": -1, "status": "todo",
+			map[string]any{"id": "constructor", "title": "Cycle one", "summary": "Check imports", "stage": -1, "status": "todo",
 				"deps": []any{map[string]any{"id": "__proto__"}}},
 			map[string]any{"id": "__proto__", "title": "Cycle two", "stage": -1, "status": "todo",
 				"deps": []any{map[string]any{"id": "constructor"}}},
@@ -763,9 +763,36 @@ var viewJS = `(function () {
     const preview = sample().getBoundingClientRect().width;
     choose("cards", "m");
     const medium = card().querySelector(".box").getBoundingClientRect().width;
+    const titleSize = () => parseFloat(style("#graph .ntitle").fontSize);
+    const labelSize = () => parseFloat(style("#graph .nstate").fontSize);
+    const titleText = () => Array.from(card().querySelectorAll(".ntitle"), t => t.textContent).join(" ");
+    const mediumTitle = titleSize(), mediumLabel = labelSize(), mediumText = titleText();
     choose("cards", "l");
     const large = card().querySelector(".box").getBoundingClientRect().width;
     if (medium < small * 1.12 || large < medium * 1.12 || sample().getBoundingClientRect().width < preview * 1.3) return;
+    result.view = "large card text";
+    const note = () => document.querySelector('#graph [data-id="constructor"] .nsummary');
+    if (titleSize() < mediumTitle * 1.1 || labelSize() <= mediumLabel ||
+        titleText().length <= mediumText.length || card().querySelectorAll(".ntitle").length !== 2 ||
+        !note() || note().textContent !== "Check imports" ||
+        style(".viewSample .ntitle").fontSize !== style("#graph .ntitle").fontSize ||
+        dialog.querySelectorAll(".viewSample .ntitle, .viewSample .nsummary").length !== 2) return;
+    const twoLines = titleText();
+    choose("fill", "brief");
+    if (note() || titleText() !== twoLines) return;
+    choose("fill", "full");
+    if (card().querySelectorAll(".ntitle").length !== 3 || titleText().length <= twoLines.length) return;
+    const largerTitle = titleSize();
+    choose("font", "l");
+    if (titleSize() <= largerTitle || !note()) return;
+    for (const dir of ["tb", "lr"]) {
+      click('[data-dir="' + dir + '"]');
+      const box = card().querySelector(".box").getBBox();
+      for (const t of card().querySelectorAll("text")) {
+        const b = t.getBBox();
+        if (b.y < 0 || b.y + b.height > box.height || b.x < 0 || b.x + b.width > box.width) return;
+      }
+    }
     reset();
     result.view = "cards";
     click('[data-zoom="in"]');

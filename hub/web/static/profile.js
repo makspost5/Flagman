@@ -61,6 +61,35 @@
     };
   };
 
+  // Prefer the title. On large cards, use any remaining lines for the item's summary.
+  window.fmCardLines = function (title, summary, width, height, cards, fill, vertical) {
+    const large = cards === "l", full = fill === "full", brief = fill === "brief";
+    const count = (full ? 2 : 1) + (large ? 1 : 0);
+    const lines = [];
+    function wrap(text, cls, limit) {
+      const chars = Array.from(String(text || "").trim().replace(/\s+/g, " "));
+      while (chars.length && lines.length < count) {
+        const last = lines.length === count - 1;
+        let cut = chars.length;
+        if (cut > limit) {
+          const space = chars.lastIndexOf(" ", limit);
+          cut = last ? limit - 1 : space > 0 ? space : limit;
+        }
+        let line = chars.splice(0, cut).join("");
+        if (chars[0] === " ") chars.shift();
+        if (last && chars.length) line += "…";
+        lines.push({ cls, text: line });
+      }
+    }
+    const limit = count === 1 ? (vertical ? 23 : 25) : Math.floor((width - 24) / (large ? 8.5 : 7.5));
+    wrap(title, "ntitle", limit);
+    if (large && !brief && lines.length < count) wrap(summary, "nsummary", Math.floor((width - 24) / 7));
+    const step = large && !full ? 21 : 20;
+    const center = height / 2 + (brief ? 14 : large ? 4 : 3);
+    lines.forEach((line, i) => { line.y = center + (i - (lines.length - 1) / 2) * step; });
+    return lines;
+  };
+
   function drawSample(svg, view) {
     const ru = root.lang === "ru";
     const { width, height } = window.fmCardSize(view.cards, view.fill, false);
@@ -93,11 +122,15 @@
       }
     }
     const full = view.fill === "full", brief = view.fill === "brief";
-    label("nid", y + 18, "B2", false, width * .4);
-    label("ntitle", brief ? 84 : full ? 63 : 73, ru ? "Проверка заказа" : "Check the order", false, width - 24);
+    const top = y + (view.cards === "l" ? 19 : 18);
+    label("nid", top, "B2", false, width * .4);
+    const title = ru ? "Проверка заказа перед отправкой" : "Check the order before shipping";
+    const summary = ru ? "Адрес подтверждён" : "Address confirmed";
+    for (const line of window.fmCardLines(title, summary, width, height, view.cards, view.fill, false)) {
+      label(line.cls, y + line.y, line.text, false, width - 24);
+    }
     if (brief) return;
-    if (full) label("ntitle", 83, ru ? "перед отправкой" : "before shipping", false, width - 24);
-    label("nmeta", y + 18, "web · 02", true, width * .48);
+    label("nmeta", top, "web · 02", true, width * .48);
     for (let i = 0; i < 5; i++) {
       add("rect", i < 2 ? "sd on" : "sd", { x: x + 12 + i * 11, y: y + height - 16, width: 8, height: 4, rx: 2 });
     }

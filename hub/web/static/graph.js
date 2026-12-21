@@ -396,7 +396,7 @@
   // Measure labels together, then constrain the ones that would overlap.
   function sizeNodes() {
     if (!box.clientWidth) return;
-    const limits = { nid: 0.4, nmeta: 0.48, ntitle: 0.89, nstate: 0.54 };
+    const limits = { nid: 0.4, nmeta: 0.48, ntitle: 0.89, nsummary: 0.89, nstate: 0.54 };
     const changes = [];
     box.querySelectorAll("text[textLength]").forEach(function (t) { t.removeAttribute("textLength"); });
     box.querySelectorAll(".node").forEach(function (node) {
@@ -1496,17 +1496,6 @@
     return order.length;
   }
 
-  // Wrap at a word boundary when possible. sizeNodes fits both lines to the actual font.
-  function titleLines(title, width) {
-    const chars = Array.from(String(title || "").trim().replace(/\s+/g, " "));
-    const limit = Math.floor((width - 24) / 7.5);
-    if (chars.length <= limit) return [chars.join("")];
-    const space = chars.lastIndexOf(" ", limit);
-    const cut = space > 0 ? space : limit;
-    const rest = chars.slice(cut + (space > 0 ? 1 : 0));
-    return [chars.slice(0, cut).join(""), rest.length > limit ? rest.slice(0, limit - 1).join("") + "…" : rest.join("")];
-  }
-
   let cards, details;
   window.addEventListener("fm-view", function () {
     if (!G) return;
@@ -1523,7 +1512,7 @@
   function renderGraph(dir) {
     cards = document.documentElement.dataset.cards;
     details = document.documentElement.dataset.fill;
-    const brief = details === "brief", full = details === "full";
+    const brief = details === "brief", top = cards === "l" ? 19 : 18;
     $("graphwrap").classList.toggle("empty", !G.items.length);
     if (!G.items.length) {
       natural = { w: 1, h: 1, fitW: 1, fitH: 1 };
@@ -1736,16 +1725,14 @@
       const g = s("g", { class: "node st-" + it.state, "data-id": it.id, role: "button", tabindex: 0, transform: "translate(" + xy(p.u, p.v) + ")" },
         s("title", { class: "ntip" }),
         s("rect", { class: "box", width: w, height: ht, rx: 8 }), s("rect", { class: "tint", width: w, height: ht, rx: 8 }),
-        s("text", { class: "nid", x: 10, y: 18 }, it.id, cf ? s("tspan", { class: "cfmark", dx: 5 }, "⚠" + (cf > 1 ? cf : "")) : null,
+        s("text", { class: "nid", x: 10, y: top }, it.id, cf ? s("tspan", { class: "cfmark", dx: 5 }, "⚠" + (cf > 1 ? cf : "")) : null,
           it.sub != null ? s("tspan", { class: "submark", dx: 5 }, subMark(it)) : null));
-      const lines = full ? titleLines(it.title, w) : [trunc(it.title, TB ? 23 : 25)];
-      const y = brief ? ht / 2 + 14 : ht / 2 + 3 - (lines.length - 1) * 10;
-      lines.forEach(function (line, i) {
-        g.append(s("text", { class: "ntitle", x: 12, y: y + i * 20 }, line));
-      });
+      for (const line of window.fmCardLines(it.title, it.summary, w, ht, cards, details, TB)) {
+        g.append(s("text", { class: line.cls, x: 12, y: line.y }, line.text));
+      }
       svg.append(g);
       if (brief) return;
-      g.append(s("text", { class: "nmeta", x: w - 8, y: 18, "text-anchor": "end" }, [it.group, it.session].filter(Boolean).join(" · ")));
+      g.append(s("text", { class: "nmeta", x: w - 8, y: top, "text-anchor": "end" }, [it.group, it.session].filter(Boolean).join(" · ")));
       const step = Math.min(12, (w * .36) / STAGES.length);
       STAGES.forEach(function (x, i) {
         // the recorded stage is stale while a linked item's live status differs from the recorded one
