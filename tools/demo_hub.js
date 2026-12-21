@@ -1,7 +1,7 @@
 // The live demo of the hub: answers the hub pages' API calls in the browser, from the sample
 // data in hub-data.js (tools/demo_hub.py). It runs before the pages' own scripts: it tells them
 // where they live (data-root), and replaces fetch and EventSource for the hub's API. What a
-// visitor changes stays in this browser tab (sessionStorage); "Reset" starts over.
+// visitor changes stays in this browser tab (sessionStorage); "Start over" drops it.
 //
 // It follows docs/hub/protocol.md for what the pages read. Where the hub would wait for the
 // owner's fm, the demo plays it: a few seconds after a move or an answer, the owner's fm takes
@@ -11,9 +11,8 @@
   var DATA = window.FM_HUB_DEMO;
   var KEY = "fm-hub-demo-v1";
   var FM_DELAY = 4000; // how long the owner's fm takes to sync in the demo
-  var path = location.pathname;
-  var at = path.lastIndexOf("/hub/");
-  var ROOT = at >= 0 ? path.slice(0, at + 4) : "";
+  // the folder of this script is the hub's root: .../hub/demo_hub.js
+  var ROOT = new URL(document.currentScript.src).pathname.replace(/\/[^/]*$/, "");
   document.documentElement.dataset.root = ROOT;
   var API = ROOT + "/api/v1/";
   var realFetch = window.fetch.bind(window);
@@ -210,13 +209,18 @@
     broadcast(g.id, "entry", e, e.seq);
     return e;
   }
-  // The owner's fm takes a change: a new revision, a line in the item's history.
-  function ownerTakes(id, itemId, to, moveSeq, by) {
+  function now(it) { return { status: it.status, stage: typeof it.stage === "number" ? it.stage : -1 }; }
+  function same(a, b) { return a.status === b.status && a.stage === b.stage; }
+  // The owner's fm takes a change: a new revision, a line in the item's history. A move is
+  // taken only while it is the item's newest and the item is still as the mover saw it
+  // (protocol, "What the owner's fm does"); any other change ends an open move.
+  function ownerTakes(id, itemId, to, moveSeq, by, seen) {
     setTimeout(function () {
       var g = graph(id), it = g && item(g, itemId);
       if (!it) return;
-      var from = { status: it.status, stage: typeof it.stage === "number" ? it.stage : -1 };
-      if (from.status === to.status && from.stage === to.stage) return;
+      var from = now(it), open = g.moves[itemId];
+      if (moveSeq != null && (!open || open.seq !== moveSeq || !same(from, seen))) return;
+      if (same(from, to)) return;
       it.status = to.status;
       it.stage = to.stage;
       if (to.status === "wait-me") {
@@ -230,8 +234,9 @@
       g.updated_at = g.owner_synced_at = iso(Date.now());
       (g.history[itemId] = g.history[itemId] || []).unshift({ rev: g.rev, at: g.updated_at, from: from, to: to,
         by: by, move_seq: moveSeq });
-      if (moveSeq != null && g.moves[itemId] && g.moves[itemId].seq === moveSeq) {
-        g.moves[itemId].taken_rev = g.rev; g.moves[itemId].open = false;
+      if (open && open.open) {
+        if (open.seq === moveSeq) open.taken_rev = g.rev;
+        open.open = false;
       }
       save();
       broadcast(g.id, "graph", metadata(g));
@@ -249,22 +254,24 @@
       var e = addEntry(g, { item: it ? it.id : null, kind: body.kind, body: body.body, author: me, via: "web",
         reply_to: body.reply_to == null ? null : body.reply_to });
       if (body.kind === "answer" && it && it.status === "wait-me" && e.seq > (g.wait_since[it.id] || 0)) {
-        ownerTakes(g.id, it.id, { status: "doing", stage: typeof it.stage === "number" ? it.stage : -1 }, null, owner(g));
+        ownerTakes(g.id, it.id, { status: "doing", stage: now(it).stage }, null, owner(g));
       }
       return [201, e];
     }
     if (!it) return bad("item");
     if (body.base_rev !== g.rev) return [409, { error: { code: "rev_conflict", message: "the graph changed", details: { rev: g.rev } } }];
     if (it.sub) return [409, { error: { code: "subgraph_status", message: "the item follows its subgraph", field: "item" } }];
-    var from = { status: it.status, stage: typeof it.stage === "number" ? it.stage : -1 };
+    var from = now(it);
     var to = { status: body.status || from.status, stage: typeof body.stage === "number" ? body.stage : from.stage };
-    if (to.status === from.status && to.stage === from.stage) return bad("status");
+    if (["todo", "doing", "wait-me", "review", "done"].indexOf(to.status) < 0) return bad("status");
+    if (to.stage !== Math.floor(to.stage) || to.stage < -1 || to.stage >= g.snapshot.stages.length) return bad("stage");
+    if (same(from, to)) return bad("status");
     if (to.status === "wait-me" && !textOf(body.body).trim()) return bad("body");
     var m = addEntry(g, { item: it.id, kind: "move", body: textOf(body.body).trim() ? body.body : null, author: me, via: "web",
       move: { from: from, to: to, rev: g.rev } });
     g.moves[it.id] = { seq: m.seq, open: true, taken_rev: null };
     save();
-    ownerTakes(g.id, it.id, to, m.seq, me);
+    ownerTakes(g.id, it.id, to, m.seq, me, from);
     return [201, m];
   }
 

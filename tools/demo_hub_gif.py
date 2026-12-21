@@ -2,7 +2,7 @@
 
     python tools/demo_hub_gif.py [OUT.gif]      (default: docs/hub-demo.gif)
 
-Needs a Chromium-based browser (Edge, Chrome; TASKGRAPH_BROWSER picks one) and Pillow.
+Needs a Chromium-based browser (Edge, Chrome; TASKGRAPH_BROWSER picks one) and Pillow 9.1+.
 Run it by hand after the hub's pages or examples/hub-demo change, and commit the GIF.
 """
 from __future__ import annotations

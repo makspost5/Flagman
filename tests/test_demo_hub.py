@@ -87,6 +87,20 @@ class DataTests(unittest.TestCase):
                 self.assertEqual(changes[0]["to"], demo_hub._state(items[iid]), (g["id"], iid))
                 self.assertEqual([c["rev"] for c in changes], sorted((c["rev"] for c in changes), reverse=True))
 
+    def test_wait_since_is_the_journal_when_the_question_was_asked(self):
+        text = ('person me "Me" me\ngraph T-1 id=t1 owner=me ago=5\n'
+                '> start\nfm T-1 init "Task"\nfm T-1 add A "One"\nfm T-1 add B "Two"\n'
+                'entry - decision me agent: first\n'
+                '> A asks\nfm T-1 ask A "Which way?"\nentry A question me agent: which way\n'
+                'entry - decision me agent: third\n'
+                '> B asks, A the same\nfm T-1 ask B "Now?"\nentry - decision me agent: fourth\n'
+                '> A asks again\nfm T-1 ask A "Which way now?"\n')
+        g = demo_hub.build_data(frames(), text)["graphs"][0]
+        self.assertEqual(g["wait_since"], {"A": 4, "B": 3})  # A asked anew after entry 4
+        text += '> A answered\nfm T-1 start A\nentry - decision me agent: fifth\n> A asks the same\nfm T-1 ask A "Which way now?"\n'
+        g = demo_hub.build_data(frames(), text)["graphs"][0]
+        self.assertEqual(g["wait_since"], {"A": 5, "B": 3})  # left wait-me and came back
+
     def test_the_demo_shows_what_the_hub_is_for(self):
         graphs = self.data["graphs"]
         self.assertTrue(any(g["archived"] for g in graphs), "a graph in the archive")
@@ -176,8 +190,9 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(lines["move of a linked item"], "409 subgraph_status")
         self.assertEqual(lines["archive another's graph"], "403")
         self.assertEqual(lines["restore my graph"], "204")
-        self.assertEqual(lines["after the owner's fm"], "O2 doing, C1 review, rev 10")
-        self.assertEqual(lines["history of C1"], "by alex, move 5")
+        self.assertEqual(lines["second move"], "201 6")
+        self.assertEqual(lines["after the owner's fm"], "O2 doing, C1 done, rev 10")
+        self.assertEqual(lines["history of C1"], "2 changes, newest by alex, move 6")
         self.assertIn("ops9", lines["active"])
         self.assertEqual(lines["stream"], "graph,snapshot,entry")
 
@@ -206,6 +221,10 @@ j("GET", "graphs?preview=1&scope=waiting").then(function (r) {
   return j("POST", "graphs/shop1/entries", { kind: "move", item: "C1", status: "review", base_rev: 8 });
 }).then(function (r) {
   say("move", r.s);
+  // a second move of the same item before the owner's fm syncs: only this one is taken
+  return j("POST", "graphs/shop1/entries", { kind: "move", item: "C1", status: "done", base_rev: 8 });
+}).then(function (r) {
+  say("second move", r.s + " " + r.d.seq);
   return j("POST", "graphs/shop1/entries", { kind: "move", item: "P3", status: "done", base_rev: 8 });
 }).then(function (r) {
   say("move of a linked item", r.s + " " + r.d.error.code);
@@ -222,7 +241,7 @@ j("GET", "graphs?preview=1&scope=waiting").then(function (r) {
       say("after the owner's fm", "O2 " + st.O2 + ", C1 " + st.C1 + ", rev " + r.d.rev);
       return j("GET", "graphs/shop1/items/C1/history");
     }).then(function (r) {
-      say("history of C1", "by " + r.d.changes[0].by.login + ", move " + r.d.changes[0].move_seq);
+      say("history of C1", r.d.changes.length + " changes, newest by " + r.d.changes[0].by.login + ", move " + r.d.changes[0].move_seq);
       return j("GET", "graphs?preview=1");
     }).then(function (r) {
       say("active", r.d.graphs.map(function (g) { return g.id; }));

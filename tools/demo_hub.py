@@ -153,7 +153,7 @@ def build_data(demo_frames: list[dict], text: str | None = None) -> dict:
             for iid, it in items.items():
                 if it["status"] != "wait-me":
                     wait_since.pop(iid, None)
-                elif iid not in wait_since or prev.get(iid, {}).get("wait") != it.get("wait") \
+                elif iid not in wait_since or (prev.get(iid, {}).get("wait") or "") != (it.get("wait") or "") \
                         or prev.get(iid, {}).get("status") != "wait-me":
                     wait_since[iid] = len(entries)
             revs.append({"rev": number, "ago": ago})
