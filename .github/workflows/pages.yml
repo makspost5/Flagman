@@ -1,7 +1,8 @@
 name: demo
 
 # The live demo on GitHub Pages: the page plus examples/demo replayed step by step
-# (tools/demo_site.py). Pages must use "GitHub Actions" as its source.
+# (tools/demo_site.py), and the hub's pages on the sample data of examples/hub-demo
+# (tools/demo_hub.py). Pages must use "GitHub Actions" as its source.
 on:
   push:
     branches: [main]
@@ -9,7 +10,11 @@ on:
       - "plugin/page/**"
       - "plugin/scripts/taskgraph/**"
       - "examples/demo/**"
+      - "examples/hub-demo/**"
+      - "hub/web/static/**"
       - "tools/demo_site.py"
+      - "tools/demo_hub.py"
+      - "tools/demo_hub.js"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 

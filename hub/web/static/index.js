@@ -394,7 +394,7 @@
       document.title = $("pageTitle").textContent + " · Flagman";
       $("completedLabel").textContent = tr.showDone;
       const link = $("archiveLink");
-      link.href = ROOT + (archived ? "/" : "/?archived=1");
+      link.href = archived ? ROOT + "/" : ROOT + "/?archived=1";
       link.title = archived ? tr.title : tr.archive;
       link.setAttribute("aria-label", link.title);
       link.replaceChildren(icon(archived ? "back" : "archive"), h("span", "", link.title));
