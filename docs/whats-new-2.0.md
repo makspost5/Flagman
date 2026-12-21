@@ -40,9 +40,9 @@ graph is `fm hub publish TASK` or just asking the agent. From then on every chan
 hub in the background without slowing the session.
 
 Only the graph and the notes you confirm are sent: titles, stages, statuses, dependencies,
-sessions, summaries, questions and the like. Transcripts, prompts, command output, diffs and file contents never leave the
-machine, and `fm` refuses to send a text that looks like a secret. The exact list is in the
-README, [What leaves the machine](../README.md#team-hub).
+sessions, summaries, questions and the like. Transcripts, prompts, command output, diffs and
+file contents never leave the machine, and `fm` refuses to send a text that looks like a
+secret. The exact list is in the README, [What leaves the machine](../README.md#team-hub).
 
 ## Answer and move items from the browser
 
