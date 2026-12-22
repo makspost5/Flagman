@@ -5,27 +5,31 @@ All notable changes to Flagman are listed here. The format follows
 [Semantic Versioning](https://semver.org/): what stays stable within a major version is under
 [Compatibility](README.md#compatibility) in the README.
 
-## [Unreleased]
+## [2.3.0] - 2026-12-22
 
-### Fixed
-
-- A sync paused because the sign-in was lost now goes again as soon as `credentials.json` is
-  written after the pause (`fm hub login`, or another `fm` that refreshed the tokens), also
-  when the pause came from a session still running an older `fm`. Before, one such session
-  could hold every session's sync for half an hour after you signed in again. A session still
-  on 2.0 can end the sign-in itself again (it loses refresh races): restart it.
+Share a graph with people who have no access to your hub: a picture for a chat, or a snapshot
+page that opens without the hub. Nothing changes in `taskgraph.js`, the protocol or the hub's
+database.
 
 ### Added
 
 - **Share** on a graph's page gives a picture of the whole graph to paste into a chat and a
   snapshot page: one HTML file that opens without the hub, sign-in or network, read-only, with
-  the notes, item history and item details you choose. For people your hub is not open to
-  ([Using the hub](docs/hub/guide.md#share-a-graph-with-people-outside-the-hub)).
+  the notes, item history and item details you choose (#140). For people your hub is not open
+  to ([Using the hub](docs/hub/guide.md#share-a-graph-with-people-outside-the-hub)).
 - A session that runs an older copy of the plugin than the one installed (by Claude Code's
   list of installed plugins, not the folders left in its cache) says so once, on the next
   prompt when the hub is set up, and `fm hub status` prints the same line: restart the
-  session (`/exit`, then `claude --resume`) so its hooks and `fm` use the new version. Only
-  copies from this version on can say it: sessions on 2.2.0 or older stay silent.
+  session (`/exit`, then `claude --resume`) so its hooks and `fm` use the new version (#139).
+  Only copies from this version on can say it: sessions on 2.2.0 or older stay silent.
+
+### Fixed
+
+- A sync paused because the sign-in was lost now goes again as soon as `credentials.json` is
+  written after the pause (`fm hub login`, or another `fm` that refreshed the tokens), also
+  when the pause came from a session still running an older `fm` (#139). Before, one such
+  session could hold every session's sync for half an hour after you signed in again. A
+  session still on 2.0 can end the sign-in itself again (it loses refresh races): restart it.
 
 ## [2.2.0] - 2026-12-21
 
@@ -429,6 +433,7 @@ The baseline before 1.0.0, not tagged.
 - The `/flagman:graph` skill and the hook that reminds a session to update the graph when it
   edits `plan.md` or `status.md`.
 
+[2.3.0]: https://github.com/makspost5/Flagman/releases/tag/v2.3.0
 [2.2.0]: https://github.com/makspost5/Flagman/releases/tag/v2.2.0
 [2.1.0]: https://github.com/makspost5/Flagman/releases/tag/v2.1.0
 [2.0.0]: https://github.com/makspost5/Flagman/releases/tag/v2.0.0
