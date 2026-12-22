@@ -341,10 +341,11 @@ function done(v) { document.getElementById("out").textContent = v; }
     var c = d.querySelector(".sharePreview canvas"), st = d.querySelector(".shareStatus");
     if (c) {
       d.querySelector(".shareClose").click();
-      setTimeout(function () { // the dialog's close event comes after the click
-        var back = !d.getElementById("list").hidden && localStorage.getItem("fm-tab") === "list";
-        done(c.width + "x" + c.height + (back ? "" : " tab not restored"));
-      }, 200);
+      (function back(k) { // the dialog's close event comes some time after the click
+        var ok = !d.getElementById("list").hidden && localStorage.getItem("fm-tab") === "list";
+        if (ok || k >= 60) { done(c.width + "x" + c.height + (ok ? "" : " tab not restored")); return; }
+        setTimeout(function () { back(k + 1); }, 50);
+      })(0);
       return;
     }
     if (st && st.classList.contains("error")) { done("error " + st.textContent); return; }
