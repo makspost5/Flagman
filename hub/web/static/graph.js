@@ -2204,6 +2204,7 @@
           return { title: T.title || "", key: T.key || graphId, done: counts.done || 0, total: G ? G.items.length : 0, lang: view.lang };
         },
         svg: function () { return $("graph").querySelector("svg.diagram"); },
+        showGraph: function () { if (view.tab !== "graph") setTab("graph"); },
         hasSubs: hasSubs
       });
     }

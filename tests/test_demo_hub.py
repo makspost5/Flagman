@@ -158,6 +158,7 @@ class BrowserTests(unittest.TestCase):
         demo_site.build(site)
         (site / "hub" / "check.html").write_text(CHECK, encoding="utf-8")
         (site / "hub" / "share.html").write_text(SHARE, encoding="utf-8")
+        (site / "hub" / "share-list.html").write_text(SHARE_LIST, encoding="utf-8")
         handler = functools.partial(_Quiet, directory=cls.tmp.name)
         cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
@@ -199,6 +200,15 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(lines.get("data block"), "yes")
         self.assertEqual(lines.get("demo scripts"), "no")
         self.assertEqual(lines.get("stylesheet links"), "no")
+
+    def test_share_from_the_list_tab_draws_the_graph(self):
+        dom = self.dom("share-list.html", budget_ms=10000)
+        out = re.search(r'<pre id="out">(.*?)</pre>', dom, re.S)
+        self.assertIsNotNone(out, dom[-2000:])
+        size = out.group(1).strip()
+        self.assertRegex(size, r"^\d+x\d+$", size)
+        w, h = map(int, size.split("x"))
+        self.assertGreater(h, 400, "the picture has no graph in it: " + size)
 
     def test_writes_play_out_as_on_a_hub(self):
         dom = self.dom("check.html", budget_ms=12000)
@@ -308,5 +318,31 @@ Promise.all([
 }, function (e) { say("error", String(e)); }).then(function () {
   document.getElementById("out").textContent = log.join("\n");
 });
+</script></body></html>
+"""
+
+
+# The graph page in a frame, opened on the List tab: Share still draws the graph.
+SHARE_LIST = r"""<!DOCTYPE html><html><body><pre id="out"></pre>
+<script>
+localStorage.setItem("fm-tab", "list");
+var f = document.createElement("iframe");
+f.style.width = "1200px"; f.style.height = "800px";
+f.src = "g/shop1/";
+document.body.appendChild(f);
+function done(v) { document.getElementById("out").textContent = v; }
+(function wait(n) {
+  var d = f.contentDocument, b = d && d.getElementById("share");
+  if (!b || b.hidden || !d.querySelector("#list .row, #list li, #list tr, #list > *")) {
+    if (n < 150) setTimeout(function () { wait(n + 1); }, 50); else done("no page"); return;
+  }
+  b.click();
+  (function shot(m) {
+    var c = d.querySelector(".sharePreview canvas"), st = d.querySelector(".shareStatus");
+    if (c) { done(c.width + "x" + c.height); return; }
+    if (st && st.classList.contains("error")) { done("error " + st.textContent); return; }
+    if (m < 150) setTimeout(function () { shot(m + 1); }, 50); else done("no picture");
+  })(0);
+})(0);
 </script></body></html>
 """

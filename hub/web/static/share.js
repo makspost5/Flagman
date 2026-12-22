@@ -252,7 +252,7 @@
   }
 
   // attach wires the page's Share button. page: {graphId, root, pageURL, lang(), head(), svg(),
-  // hasSubs()}.
+  // hasSubs(), showGraph()}.
   function attach(page) {
     const button = document.getElementById("share");
     if (!button) return;
@@ -291,9 +291,9 @@
         copy: copy, pic: pic, html: html, status: status };
       copy.addEventListener("click", function () {
         busy(true);
-        pictureBlob().then(function (blob) {
-          return navigator.clipboard.write([new window.ClipboardItem({ "image/png": blob })]);
-        }).then(function () { busy(false); say(tr().copied); }, fail);
+        // Safari takes the item only when it is made in the click itself, with the picture to come.
+        navigator.clipboard.write([new window.ClipboardItem({ "image/png": pictureBlob() })])
+          .then(function () { busy(false); say(tr().copied); }, fail);
       });
       pic.addEventListener("click", function () {
         busy(true);
@@ -344,6 +344,7 @@
     function drawPreview() {
       canvas = null;
       ui.preview.replaceChildren();
+      if (page.showGraph) page.showGraph(); // a hidden graph (the List tab) has no size to draw
       const svg = page.svg();
       if (!svg) return Promise.reject(new Error("no graph yet"));
       const head = page.head();
