@@ -259,7 +259,7 @@ func TestShareBuildsSnapshot(t *testing.T) {
 	rest := strings.ReplaceAll(strings.ReplaceAll(all, "https://github.com/makspost5/Flagman#readme", ""),
 		"https://github.com/makspost5/Flagman/blob/main/docs/hub/install.md", "")
 	rest = strings.ReplaceAll(rest, "http://www.w3.org/", "")
-	rest = strings.ReplaceAll(rest, "https://example.com/spec", "") // the item's own link, chosen
+	rest = strings.ReplaceAll(rest, "https://example.com/spec", "")      // the item's own link, chosen
 	rest = strings.ReplaceAll(rest, "http://127.0.0.1:8780/g/g1abc", "") // the graph's own link
 	if u := regexp.MustCompile(`https?://[^\s"'<>)]+`).FindString(rest); u != "" {
 		t.Errorf("the page names another address: %s", u)
