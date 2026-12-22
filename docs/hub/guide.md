@@ -133,6 +133,27 @@ Its owner (or a web admin) moves a finished graph to **Archive** with the icon n
 count; it keeps working there, and they can bring it back at any time. Clear **Show completed**
 to hide graphs where every item is done.
 
+### Share a graph with people outside the hub
+
+Your team may not have a hub yet, or a colleague may not have access to yours: a hub for
+yourself runs only on your computer. To show them a graph, open it and click **Share** (the
+arrow next to the theme button). Anyone signed in can share any graph they can open.
+
+- **Copy picture** puts a picture of the whole graph on the clipboard, with its title, progress
+  and the time. Paste it into a chat message; chats show it inline, on phones too. The button
+  appears where the browser allows it: on `https://` and on a hub for yourself.
+- **Download picture** saves the same picture as `KEY-YYYY-MM-DD.png`.
+- **Download page** saves `KEY-YYYY-MM-DD.html`: one file with the hub's own graph page and the
+  graph inside. It opens from disk in a browser, without the hub, a sign-in or a network. People
+  can click items, switch to the list and read notes and history, but they cannot change
+  anything. Times are as of the snapshot. A banner says when the snapshot was taken and links to
+  what Flagman is and how to set up a hub.
+
+Choose what goes into the page: **Notes** (the journal), **Item history** and **Item details**.
+Without notes, answered questions still show as answered, but their text stays out. Hidden notes
+and e-mail addresses never go into the file. A linked subgraph appears with its title and
+progress only. The hub records every download of a page in its audit log, like any export.
+
 ## 6. Back in the session
 
 Answers and comments from the hub reach the session on its next prompt: it is told which items

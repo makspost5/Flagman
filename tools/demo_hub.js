@@ -298,6 +298,17 @@
       if (inm === tag) return answer(304, null, { ETag: tag });
       return answer(200, { rev: g.rev, updated_at: g.updated_at, wait_since: g.wait_since, moves: g.moves, snapshot: g.snapshot }, { ETag: tag });
     }
+    if (method === "GET" && sub === "/export") {
+      // Every change of every item, oldest first, with the item's id (the history keeps them newest first).
+      var changes = [];
+      Object.keys(g.history).forEach(function (id) {
+        g.history[id].forEach(function (h) { var c = JSON.parse(JSON.stringify(h)); c.item = id; changes.push(c); });
+      });
+      changes.sort(function (a, b) { return a.rev - b.rev || (a.at < b.at ? -1 : a.at > b.at ? 1 : 0); });
+      return answer(200, { format: "flagman-hub-export", version: 1, graph: metadata(g),
+        snapshot: { rev: g.rev, updated_at: g.updated_at, wait_since: g.wait_since, moves: g.moves, snapshot: g.snapshot },
+        entries: g.entries, item_changes: changes });
+    }
     if (method === "GET" && sub === "/subgraphs") return answer(200, { subgraphs: subgraphs(g) });
     if (method === "GET" && sub === "/parents") return answer(200, { parents: parents(g) });
     if (method === "GET" && sub === "/entries") {
