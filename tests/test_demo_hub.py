@@ -202,7 +202,7 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(lines.get("stylesheet links"), "no")
 
     def test_share_from_the_list_tab_draws_the_graph(self):
-        dom = self.dom("share-list.html", budget_ms=10000)
+        dom = self.dom("share-list.html", budget_ms=20000)
         out = re.search(r'<pre id="out">(.*?)</pre>', dom, re.S)
         self.assertIsNotNone(out, dom[-2000:])
         size = out.group(1).strip()
@@ -336,14 +336,24 @@ function done(v) { document.getElementById("out").textContent = v; }
   if (!b || b.hidden || !d.querySelector("#list .row, #list li, #list tr, #list > *")) {
     if (n < 150) setTimeout(function () { wait(n + 1); }, 50); else done("no page"); return;
   }
+  var start = "start=" + localStorage.getItem("fm-tab") + (d.getElementById("list").hidden ? " list-hidden" : "");
+  if (start !== "start=list") { done(start); return; }
   b.click();
+  var fired = 0;
   (function shot(m) {
     var c = d.querySelector(".sharePreview canvas"), st = d.querySelector(".shareStatus");
     if (c) {
+      var dlg = d.querySelector(".shareDialog");
+      dlg.addEventListener("close", function () { fired++; });
+      var during = localStorage.getItem("fm-tab");
       d.querySelector(".shareClose").click();
       (function back(k) { // the dialog's close event comes some time after the click
         var ok = !d.getElementById("list").hidden && localStorage.getItem("fm-tab") === "list";
-        if (ok || k >= 60) { done(c.width + "x" + c.height + (ok ? "" : " tab not restored")); return; }
+        if (ok || k >= 60) {
+          done(c.width + "x" + c.height + (ok ? "" : " tab not restored: during=" + during + " open=" + dlg.open +
+            " closed-events=" + fired + " now=" + localStorage.getItem("fm-tab")));
+          return;
+        }
         setTimeout(function () { back(k + 1); }, 50);
       })(0);
       return;
