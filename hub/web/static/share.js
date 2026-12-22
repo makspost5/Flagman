@@ -286,7 +286,7 @@
       const bar = el("div", "shareBar"), heading = el("h2"), close = el("button", "shareClose", "×");
       heading.id = "shareTitle";
       close.type = "button";
-      close.addEventListener("click", function () { dialog.close(); });
+      close.addEventListener("click", function () { putBack(); dialog.close(); });
       bar.append(heading, close);
       const lead = el("p", "muted"), preview = el("div", "sharePreview");
       const parts = el("fieldset", "shareParts"), legend = el("legend");
@@ -309,7 +309,9 @@
       const status = el("p", "shareStatus");
       status.setAttribute("role", "status");
       dialog.append(bar, lead, preview, parts, actions, status);
-      dialog.addEventListener("close", function () { if (restore) { restore(); restore = null; } });
+      // Esc and the browser close the dialog too; the close event may come late or not at all.
+      dialog.addEventListener("cancel", putBack);
+      dialog.addEventListener("close", function () { if (!dialog.open) putBack(); });
       document.body.append(dialog);
       ui = { heading: heading, close: close, lead: lead, preview: preview, legend: legend, boxes: boxes,
         copy: copy, pic: pic, html: html, status: status };
@@ -343,6 +345,8 @@
         }, fail);
       });
     }
+    // Puts the page's view back as it was before the dialog showed the graph; once.
+    function putBack() { if (restore) { const r = restore; restore = null; r(); } }
     function tr() { return T[page.lang()] || T.en; }
     function say(text) { ui.status.textContent = text; ui.status.classList.remove("error"); }
     function fail(e) {
