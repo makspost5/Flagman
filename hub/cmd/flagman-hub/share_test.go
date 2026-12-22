@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
+	"html"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -80,41 +82,59 @@ func shareFixture(taken time.Time) (map[string]any, []any) {
 	return doc, subs
 }
 
-var (
-	cssLink    = regexp.MustCompile(`<link rel="stylesheet" href="/([a-z]+\.css)">`)
-	scriptTagG = regexp.MustCompile(`<script src="/([a-z]+\.js)" defer></script>\n?`)
-	iconLink   = regexp.MustCompile(`<link rel="icon" href="/favicon.svg" type="image/svg\+xml">`)
-)
-
-// snapshotFile writes a snapshot page of export and returns its path. It assembles the page
-// in Go, the way the page's own builder does: styles inline, the data block, snapshot.js,
-// then the page's scripts at the end of the body.
-func snapshotFile(t *testing.T, export map[string]any, subgraphs []any, lang string, taken time.Time) string {
+// shareBuild builds a snapshot page of export with share.js, in the browser, the way the
+// Share dialog does (filterExport, then buildPage), and returns the page.
+func shareBuild(t *testing.T, browser string, export map[string]any, subgraphs []any, taken time.Time, opts map[string]bool) string {
 	t.Helper()
-	page := staticText(t, "graph.html")
-	page = cssLink.ReplaceAllStringFunc(page, func(m string) string {
-		return "<style>" + staticText(t, cssLink.FindStringSubmatch(m)[1]) + "</style>"
-	})
-	page = iconLink.ReplaceAllString(page, "")
-	var scripts []string
-	page = scriptTagG.ReplaceAllStringFunc(page, func(m string) string {
-		scripts = append(scripts, scriptTagG.FindStringSubmatch(m)[1])
-		return ""
-	})
-	data, err := json.Marshal(map[string]any{"format": "flagman-share", "version": 1,
-		"taken": taken.UTC().Format(time.RFC3339), "lang": lang, "export": export, "subgraphs": subgraphs})
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "share.js"), []byte(staticText(t, "share.js")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{}
+	for _, name := range []string{"graph.css", "profile.css", "profile.js", "share.js", "graph.js"} {
+		if _, err := fs.Stat(web.Static(), name); err == nil {
+			files["/"+name] = staticText(t, name)
+		}
+	}
+	in, err := json.Marshal(map[string]any{
+		"src": map[string]any{"html": staticText(t, "graph.html"), "files": files,
+			"icon": "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'/%3E", "runtime": staticText(t, "snapshot.js")},
+		"export": export, "subgraphs": subgraphs, "taken": taken.UTC().Format(time.RFC3339), "opts": opts})
 	if err != nil {
 		t.Fatal(err)
 	}
-	tail := `<script type="application/json" id="fm-snapshot-data">` + string(data) + "</script>\n" +
-		"<script>" + staticText(t, "snapshot.js") + "</script>\n"
-	for _, s := range scripts {
-		if s == "share.js" {
-			continue
-		}
-		tail += "<script>" + strings.ReplaceAll(staticText(t, s), "</script", `<\/script`) + "</script>\n"
+	harness := `<!DOCTYPE html><meta charset="utf-8"><body><pre id="out"></pre>
+<script type="application/json" id="in">` + string(in) + `</script>
+<script src="share.js"></script>
+<script>
+var I = JSON.parse(document.getElementById("in").textContent);
+var d = fmShare.filterExport(I.export, I.opts);
+document.getElementById("out").textContent = fmShare.buildPage(I.src,
+  {format: "flagman-share", version: 1, taken: I.taken, lang: "en", export: d, subgraphs: fmShare.filterSubgraphs(I.subgraphs)});
+</script>`
+	path := filepath.Join(dir, "harness.html")
+	if err := os.WriteFile(path, []byte(harness), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	page = strings.Replace(page, "</body>", tail+"</body>", 1)
+	dump, stderr := headless(t, browser, fileURL(path), "--dump-dom")
+	m := regexp.MustCompile(`(?s)<pre id="out">(.*?)</pre>`).FindStringSubmatch(dump)
+	if m == nil || m[1] == "" {
+		t.Fatalf("share.js built nothing\n%s", stderr)
+	}
+	return html.UnescapeString(m[1])
+}
+
+var allParts = map[string]bool{"notes": true, "history": true, "details": true}
+
+// snapshotFile writes a snapshot page of export, built by share.js with every part, and
+// returns its path.
+func snapshotFile(t *testing.T, browser string, export map[string]any, subgraphs []any, taken time.Time) string {
+	t.Helper()
+	return writePage(t, shareBuild(t, browser, export, subgraphs, taken, allParts))
+}
+
+func writePage(t *testing.T, page string) string {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "snapshot.html")
 	if err := os.WriteFile(path, []byte(page), 0o600); err != nil {
 		t.Fatal(err)
@@ -138,8 +158,8 @@ func TestSnapshotPageInBrowser(t *testing.T) {
 	browser := needBrowser(t)
 	taken := time.Now().Add(-72 * time.Hour) // the wall clock would say A3 is doing for 3 days
 	doc, subs := shareFixture(taken)
-	html, stderr := headless(t, browser, fileURL(snapshotFile(t, doc, subs, "en", taken)), "--dump-dom")
-	html = pageOnly(html)
+	page, stderr := headless(t, browser, fileURL(snapshotFile(t, browser, doc, subs, taken)), "--dump-dom")
+	html := pageOnly(page)
 	for _, want := range []string{`data-id="A1"`, `data-id="A2"`, `data-id="A3"`, "Checkout rewrite"} {
 		if !strings.Contains(html, want) {
 			t.Errorf("the page lacks %q\n%s", want, stderr)
@@ -174,4 +194,120 @@ func TestSnapshotPageInBrowser(t *testing.T) {
 		t.Error("the subgraph's progress is not shown")
 	}
 
+}
+
+const evil = `</script><!--<img src=x onerror=alert(1)>`
+
+// riskyFixture is shareFixture with what must not leak or break the file: a hidden entry and
+// its hide record, an e-mail address, markup in a title and in an entry, item details.
+func riskyFixture(taken time.Time) (map[string]any, []any) {
+	doc, subs := shareFixture(taken)
+	items := doc["snapshot"].(map[string]any)["snapshot"].(map[string]any)["items"].([]any)
+	items[0].(map[string]any)["details"] = []any{"Secret detail text"}
+	items[0].(map[string]any)["links"] = []any{map[string]any{"label": "Spec", "href": "https://example.com/spec"}}
+	items[3].(map[string]any)["title"] = "Write the migration " + evil
+	entries := doc["entries"].([]any)
+	entries[1].(map[string]any)["author"].(map[string]any)["email"] = "maria@example.com"
+	entries = append(entries,
+		map[string]any{"seq": 3, "item": "A4", "kind": "comment", "body": nil, "reply_to": nil,
+			"author": map[string]any{"id": "u_ivan", "login": "ivan", "name": "Ivan"}, "via": "web",
+			"created_at": taken.Add(-time.Minute).UTC().Format(time.RFC3339), "hidden": true, "move": nil},
+		map[string]any{"seq": 4, "item": nil, "kind": "hide", "body": nil, "reply_to": 3,
+			"author": map[string]any{"id": "u_owner", "login": "olga", "name": "Olga"}, "via": "web",
+			"created_at": taken.UTC().Format(time.RFC3339), "hidden": false, "move": nil},
+		map[string]any{"seq": 5, "item": "A4", "kind": "comment", "body": "Note with " + evil, "reply_to": nil,
+			"author": map[string]any{"id": "u_ivan", "login": "ivan", "name": "Ivan"}, "via": "web",
+			"created_at": taken.UTC().Format(time.RFC3339), "hidden": false, "move": nil})
+	doc["entries"] = entries
+	return doc, subs
+}
+
+// dataBlock is the JSON of the data block of a built page.
+func dataBlock(t *testing.T, page string) map[string]any {
+	t.Helper()
+	m := regexp.MustCompile(`(?s)<script type="application/json" id="fm-snapshot-data">(.*?)</script>`).FindStringSubmatch(page)
+	if m == nil {
+		t.Fatal("no data block in the page")
+	}
+	var d map[string]any
+	if err := json.Unmarshal([]byte(m[1]), &d); err != nil {
+		t.Fatalf("the data block is not JSON: %v", err)
+	}
+	return d
+}
+
+// TestShareBuildsSnapshot builds snapshot pages with share.js: the file carries only what the
+// person chose, never hidden entries or e-mail addresses, text stays text, nothing is loaded
+// from elsewhere, and the page renders from disk.
+func TestShareBuildsSnapshot(t *testing.T) {
+	browser := needBrowser(t)
+	taken := time.Now().Add(-time.Hour)
+	doc, subs := riskyFixture(taken)
+
+	all := shareBuild(t, browser, doc, subs, taken, allParts)
+	head := regexp.MustCompile(`(?s)<head>\s*(<[^>]+>)`).FindStringSubmatch(all)
+	if head == nil || !strings.Contains(head[1], `http-equiv="Content-Security-Policy"`) ||
+		!strings.Contains(head[1], "default-src 'none'") {
+		t.Errorf("the CSP is not the first thing in <head>: %v", head)
+	}
+	for _, bad := range []string{"maria@example.com", `"kind":"hide"`, `<link rel="stylesheet"`, "<script src", `<link rel="icon" href="/`, "http://127.0.0.1:8780/g/sub1"} {
+		if strings.Contains(all, bad) {
+			t.Errorf("the page carries %q", bad)
+		}
+	}
+	rest := strings.ReplaceAll(strings.ReplaceAll(all, "https://github.com/makspost5/Flagman#readme", ""),
+		"https://github.com/makspost5/Flagman/blob/main/docs/hub/install.md", "")
+	rest = strings.ReplaceAll(rest, "http://www.w3.org/", "")
+	rest = strings.ReplaceAll(rest, "https://example.com/spec", "") // the item's own link, chosen
+	rest = strings.ReplaceAll(rest, "http://127.0.0.1:8780/g/g1abc", "") // the graph's own link
+	if u := regexp.MustCompile(`https?://[^\s"'<>)]+`).FindString(rest); u != "" {
+		t.Errorf("the page names another address: %s", u)
+	}
+	if strings.Contains(all, evil) {
+		t.Error("markup from the graph is in the page as markup")
+	}
+	d := dataBlock(t, all)
+	export := d["export"].(map[string]any)
+	var seqs []float64
+	for _, e := range export["entries"].([]any) {
+		seqs = append(seqs, e.(map[string]any)["seq"].(float64))
+	}
+	if fmt.Sprint(seqs) != "[1 2 5]" {
+		t.Errorf("entries in the file: %v, want [1 2 5]", seqs)
+	}
+	if !strings.Contains(all, "Secret detail text") || len(export["item_changes"].([]any)) != 1 {
+		t.Error("a part that was chosen is missing")
+	}
+
+	noNotes := shareBuild(t, browser, doc, subs, taken, map[string]bool{"notes": false, "history": true, "details": true})
+	if strings.Contains(noNotes, "Use the existing one.") || strings.Contains(noNotes, "Note with") {
+		t.Error("the notes' text is in a page built without notes")
+	}
+	kept := dataBlock(t, noNotes)["export"].(map[string]any)["entries"].([]any)
+	if len(kept) != 1 || kept[0].(map[string]any)["kind"] != "answer" || kept[0].(map[string]any)["body"] != nil {
+		t.Errorf("without notes, the file should keep only the web answer, without text: %v", kept)
+	}
+	noHistory := dataBlock(t, shareBuild(t, browser, doc, subs, taken, map[string]bool{"notes": true, "history": false, "details": true}))
+	ex := noHistory["export"].(map[string]any)
+	if len(ex["item_changes"].([]any)) != 0 || len(ex["snapshot"].(map[string]any)["snapshot"].(map[string]any)["history"].([]any)) != 0 {
+		t.Error("history is in a page built without it")
+	}
+	noDetails := shareBuild(t, browser, doc, subs, taken, map[string]bool{"notes": true, "history": true, "details": false})
+	if strings.Contains(noDetails, "Secret detail text") || strings.Contains(noDetails, "example.com/spec") {
+		t.Error("item details are in a page built without them")
+	}
+
+	// The built pages open from disk.
+	page, stderr := headless(t, browser, fileURL(writePage(t, all)), "--dump-dom")
+	shown := pageOnly(page)
+	if !strings.Contains(shown, `data-id="A4"`) || strings.Contains(shown, "<img src=\"x\"") || strings.Contains(shown, "onerror=") && !strings.Contains(shown, "onerror=alert(1)&gt;") {
+		t.Errorf("the built page did not render, or ran markup from the graph\n%s", stderr)
+	}
+	if !regexp.MustCompile(`id="noteCount">3<`).MatchString(shown) {
+		t.Errorf("the notes count is not 3: %s", regexp.MustCompile(`id="noteCount">[^<]*<`).FindString(shown))
+	}
+	page, _ = headless(t, browser, fileURL(writePage(t, noNotes)), "--dump-dom")
+	if !regexp.MustCompile(`<g class="node st-wait-me[^"]*\banswered\b[^"]*" data-id="A2"`).MatchString(pageOnly(page)) {
+		t.Error("without notes, A2 no longer shows as answered")
+	}
 }
