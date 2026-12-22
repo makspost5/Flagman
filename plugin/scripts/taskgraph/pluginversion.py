@@ -32,8 +32,12 @@ def _text(version: tuple) -> str:
     return "%d.%d.%d" % version
 
 
+def _norm(path) -> str:
+    return os.path.normcase(os.path.realpath(str(path)))
+
+
 def _same(a, b) -> bool:
-    return os.path.normcase(os.path.normpath(str(a))) == os.path.normcase(os.path.normpath(str(b)))
+    return _norm(a) == _norm(b)
 
 
 def _installed(registry: Path) -> list:

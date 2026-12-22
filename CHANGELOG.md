@@ -21,7 +21,7 @@ All notable changes to Flagman are listed here. The format follows
   list of installed plugins, not the folders left in its cache) says so once, on the next
   prompt when the hub is set up, and `fm hub status` prints the same line: restart the
   session (`/exit`, then `claude --resume`) so its hooks and `fm` use the new version. Only
-  copies from this version on can say it: sessions on 2.2 or older stay silent.
+  copies from this version on can say it: sessions on 2.2.0 or older stay silent.
 
 ## [2.2.0] - 2026-12-21
 
