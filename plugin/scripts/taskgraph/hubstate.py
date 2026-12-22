@@ -298,8 +298,23 @@ def save_backoff(data: dict | None) -> None:
 
 
 def in_backoff() -> bool:
-    nxt = load_backoff().get("next_try")
-    return isinstance(nxt, (int, float)) and nxt > time.time()
+    back = load_backoff()
+    nxt = back.get("next_try")
+    return isinstance(nxt, (int, float)) and nxt > time.time() and not signed_in_since(back)
+
+
+def signed_in_since(back: dict) -> bool:
+    """A pause for a missing sign-in is over once credentials.json is written after it: a new
+    fm hub login, or another fm that refreshed the tokens. Sessions still on an older fm
+    (2.0 loses refresh races since the hub rotates refresh tokens) pause every session and
+    do not say what kind of pause it is, so their message tells it."""
+    if back.get("kind") != "signed_out" and "fm hub login" not in str(back.get("error") or ""):
+        return False
+    try:
+        return hubhome.credentials_path().stat().st_mtime > \
+            (sync_dir() / "backoff.json").stat().st_mtime
+    except OSError:
+        return False
 
 
 # ---------------------------------------------------------------- what fm show says

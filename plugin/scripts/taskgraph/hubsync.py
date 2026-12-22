@@ -530,7 +530,7 @@ def _sync_marked(lock: hubstate.Lock, user_agent: str) -> bool:
     try:
         sess = _session(config, user_agent, SYNC_TIMEOUT)
     except NotSignedIn as exc:
-        _pause(str(exc), PAUSE_SIGNED_OUT)
+        _pause(str(exc), PAUSE_SIGNED_OUT, kind="signed_out")
         return False
     except HubFailure as exc:
         _pause(str(exc), PAUSE_MAX)
@@ -551,7 +551,7 @@ def _sync_marked(lock: hubstate.Lock, user_agent: str) -> bool:
             return False
         except NotSignedIn as exc:
             _mark(entry["folder"], kinds)
-            _pause(str(exc), PAUSE_SIGNED_OUT)
+            _pause(str(exc), PAUSE_SIGNED_OUT, kind="signed_out")
             return False
         except hubhome.HomeError:
             _mark(entry["folder"], kinds)  # ~/.flagman itself fails: pause them all
@@ -605,16 +605,19 @@ def _context() -> dict:
     return context
 
 
-def _pause(message: str, pause: float | None = None, retry_after: float | None = None) -> None:
+def _pause(message: str, pause: float | None = None, retry_after: float | None = None,
+           kind: str | None = None) -> None:
     back = hubstate.load_backoff()
     failures = int(back.get("failures") or 0) + 1 if isinstance(back.get("failures"), int) \
         else 1
     wait = pause if pause is not None else min(PAUSE_MAX, PAUSE_FIRST * 2 ** (failures - 1))
     if retry_after is not None:
         wait = max(wait, min(retry_after, PAUSE_MAX))
-    hubstate.save_backoff({"failures": failures, "error": hubclient.clean(message),
-                           "since": back.get("since") or hubstate.now_iso(),
-                           "next_try": time.time() + wait})
+    data = {"failures": failures, "error": hubclient.clean(message),
+            "since": back.get("since") or hubstate.now_iso(), "next_try": time.time() + wait}
+    if kind:
+        data["kind"] = kind
+    hubstate.save_backoff(data)
 
 
 # ---------------------------------------------------------------- commands
@@ -759,12 +762,16 @@ def status(args: list, cwd: str, root: str | None, out, err) -> int:
     except hubhome.HomeError as exc:
         who = "credentials unreadable: %s" % exc
     _say(out, "hub: %s, %s" % (config["hub"], who))
+    from . import pluginversion
+    found = pluginversion.newer_installed()
+    if found is not None:
+        _say(out, "plugin: " + pluginversion.restart_hint(found))
     if config.get("local"):
         from . import hublocal
         for line in hublocal.status_line():
             _say(out, line)
     back = hubstate.load_backoff()
-    if back.get("error"):
+    if back.get("error") and (hubstate.in_backoff() or not hubstate.signed_in_since(back)):
         when = time.strftime("%H:%M", time.localtime(back.get("next_try") or 0))
         _say(out, "sync: paused%s since %s: %s" % (
             " until %s" % when if hubstate.in_backoff() else "",
