@@ -32,7 +32,7 @@ The client secret goes into its own secret and reaches the hub as a file.
 
 In [`flagman-hub.yaml`](../../hub/deploy/k8s/flagman-hub.yaml):
 
-- **Image.** `ghcr.io/makspost5/flagman-hub:2.2` is the newest 2.2.x. Pin `2.2.0`, or the
+- **Image.** `ghcr.io/makspost5/flagman-hub:2.3` is the newest 2.3.x. Pin `2.3.0`, or the
   digest, to change versions only on purpose. From a registry of your own: push the image
   from the offline bundle there ([Hub releases](releases.md)) and name it here.
 - **Host.** `flagman.example.com` in the Ingress, twice.

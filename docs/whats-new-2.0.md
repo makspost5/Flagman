@@ -83,7 +83,10 @@ skips what is already there. `fm hub pull` takes a graph back from the hub into 
   folder on Windows, code scanning, build provenance for every release file) and adds the
   live hub demo.
 - **2.2** lets everyone choose how the graph looks on the hub: contrast, colors, font and card
-  size, arrows and card details. See the [CHANGELOG](../CHANGELOG.md).
+  size, arrows and card details.
+- **2.3** adds **Share** to a graph's page: a picture of the graph to paste into a chat, and a
+  snapshot page that opens without the hub, for people your hub is not open to. See the
+  [CHANGELOG](../CHANGELOG.md).
 
 ## Read next
 
