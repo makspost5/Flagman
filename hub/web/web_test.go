@@ -75,6 +75,14 @@ var forbiddenInScripts = []struct {
 	{regexp.MustCompile(`(?i)javascript:`), "javascript: URL"},
 }
 
+// publicLinks are the only pages elsewhere a script may link to, as whole quoted strings: the
+// project's README and its guide to setting up a hub, from the banner of a snapshot page, which
+// people without the hub open. They are links a person follows, never fetched.
+var publicLinks = []string{
+	"https://github.com/makspost5/Flagman#readme",
+	"https://github.com/makspost5/Flagman/blob/main/docs/hub/install.md",
+}
+
 // The only absolute URL a script may hold: the SVG namespace, which is a name, not a fetch.
 var externalURL = regexp.MustCompile(`(?:https?:)?//[a-zA-Z0-9.-]+\.[a-z]{2,}`)
 
@@ -99,6 +107,9 @@ func TestScriptsBuildNoMarkup(t *testing.T) {
 				if f.re.MatchString(code) {
 					t.Errorf("%s:%d: %s: %s", path, i+1, f.what, strings.TrimSpace(line))
 				}
+			}
+			for _, ok := range publicLinks {
+				code = strings.ReplaceAll(code, `"`+ok+`"`, `""`)
 			}
 			for _, u := range externalURL.FindAllString(code, -1) {
 				if u != "http://www.w3.org" {

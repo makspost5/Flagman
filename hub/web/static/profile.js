@@ -178,7 +178,10 @@
     label("nmeta nstate", y + height - 11, status, true, width - 32 - 5 * step);
   }
 
-  window.setupProfile = function (me, onLanguage) {
+  // mode.snapshot: a snapshot page (snapshot.js) has no account; the menu keeps the language
+  // and the appearance only.
+  window.setupProfile = function (me, onLanguage, mode) {
+    const snapshot = !!(mode && mode.snapshot);
     const langKey = "fm-lang:" + me.id;
     const themeKey = "fm-theme:" + me.id;
     const trigger = document.getElementById("profile");
@@ -262,7 +265,8 @@
     });
     const bar = element("div", "", "profileBar");
     bar.append(back, heading, close);
-    main.append(name, langLabel, langs, open, tokens, device, form);
+    if (snapshot) main.append(langLabel, langs, open);
+    else main.append(name, langLabel, langs, open, tokens, device, form);
     options.append(themeLabel, themes, panel);
     appearance.append(preview, options);
     dialog.append(bar, main, appearance);
@@ -281,7 +285,7 @@
     });
     document.body.append(dialog);
     trigger.hidden = false;
-    trigger.textContent = Array.from((me.name || "").trim() || me.login || "?")[0].toUpperCase();
+    trigger.textContent = snapshot ? "Aa" : Array.from((me.name || "").trim() || me.login || "?")[0].toUpperCase();
     trigger.addEventListener("click", function () { showAppearance(false); dialog.showModal(); });
 
     const language = function (v) { save(langKey, v); paint(v); };

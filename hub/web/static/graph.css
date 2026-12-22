@@ -105,6 +105,9 @@ body.focus .parents { display: none; }
 #hints .warning { background: color-mix(in srgb, var(--conflict) 10%, var(--bg)); border-radius: 9px; padding: 9px; }
 #err:not(:empty), .banner { margin: 0; padding: 5px 16px; max-height: 20vh; overflow: auto; border-left: 3px solid var(--wait); overflow-wrap: anywhere; }
 .error, #err { color: var(--conflict); white-space: pre-wrap; }
+.banner.snapshot { border-left-color: var(--doing); background: color-mix(in srgb, var(--doing) 8%, var(--bg)); }
+.banner.snapshot a { white-space: nowrap; }
+.offSnapshot { color: var(--muted); cursor: help; }
 .detail .ask { border-left: 3px solid var(--wait); padding: 10px; background: color-mix(in srgb, var(--wait) 10%, var(--bg)); border-radius: 0 8px 8px 0; }
 body.focus .top, body.focus .ghelp { display: none; }
 @media (max-width: 1220px) { .overview .legend { display: none; } }

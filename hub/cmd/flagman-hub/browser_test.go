@@ -1278,8 +1278,6 @@ func TestSubgraphPageInBrowser(t *testing.T) {
 	}
 
 	// The page speaks the language of the browser, which differs between machines.
-	says := func(html, ru, en string) bool { return strings.Contains(html, ru) || strings.Contains(html, en) }
-
 	// Before the change: B is two of three done, so A3 is in progress and A4 waits for it.
 	before := open("/g/"+a+"#A3", false)
 	for _, want := range []string{
