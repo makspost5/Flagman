@@ -59,8 +59,26 @@
   function inlineScript(text) { return "<script>" + String(text).replace(/<\/(script)/gi, "<\\/$1") + "</script>\n"; }
   function inlineStyle(text) { return "<style>" + String(text).replace(/<\/(style)/gi, "<\\/$1") + "</style>"; }
 
-  // The page's own markup (graph.html, or the demo's copy of it), not text from people.
-  const SCRIPT = /<script\s+src="([^"]+)"[^>]*>\s*<\/script[^>]*>\n?/gi;
+  // scriptTags finds the script elements with a src in the page's own markup (graph.html, or
+  // the demo's copy of it; never text from people): [{from, to, src}], to past the end tag and
+  // its newline.
+  function scriptTags(html) {
+    const out = [], lower = html.toLowerCase();
+    let at = 0;
+    for (;;) {
+      const from = lower.indexOf("<script", at);
+      if (from < 0) return out;
+      const open = lower.indexOf(">", from);
+      const close = open < 0 ? -1 : lower.indexOf("</script", open);
+      const end = close < 0 ? -1 : lower.indexOf(">", close);
+      if (end < 0) return out;
+      const src = / src="([^"]+)"/.exec(html.slice(from, open));
+      let to = end + 1;
+      if (html.charAt(to) === "\n") to++;
+      if (src) out.push({ from: from, to: to, src: src[1] });
+      at = to;
+    }
+  }
   const STYLE = /<link rel="stylesheet" href="([^"]+)">/g;
   const ICON = /<link rel="icon" href="([^"]+)"([^>]*)>/;
   // Scripts the snapshot leaves out: the demo's, and this one (nothing is shared from a snapshot).
@@ -71,11 +89,14 @@
   // URL and snapshot.js. data: the data block. Scripts go to the end of the body (inline
   // scripts cannot wait like defer ones), after the data and snapshot.js.
   function buildPage(src, data) {
-    const scripts = [];
-    let page = String(src.html).replace(SCRIPT, function (m, path) {
-      if (!DEMO.test(path)) scripts.push(path);
-      return "";
+    const html = String(src.html), scripts = [];
+    let page = "", last = 0;
+    scriptTags(html).forEach(function (tag) {
+      page += html.slice(last, tag.from);
+      last = tag.to;
+      if (!DEMO.test(tag.src)) scripts.push(tag.src);
     });
+    page += html.slice(last);
     // The page's own markup: the favicon (also the header's mark) goes in as data, links to the
     // hub's other pages lead nowhere, and the stylesheets go in last (their text is not markup).
     const icon = ICON.exec(page);
@@ -103,8 +124,7 @@
   // collect fetches the page's own source and everything it names, resolved against pageURL.
   function collect(pageURL) {
     return text(pageURL).then(function (html) {
-      const paths = [];
-      html.replace(SCRIPT, function (m, p) { if (!DEMO.test(p)) paths.push(p); return m; });
+      const paths = scriptTags(html).map(function (tag) { return tag.src; }).filter(function (p) { return !DEMO.test(p); });
       html.replace(STYLE, function (m, p) { paths.push(p); return m; });
       const icon = ICON.exec(html);
       const files = {};
