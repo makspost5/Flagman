@@ -59,7 +59,8 @@
   function inlineScript(text) { return "<script>" + String(text).replace(/<\/(script)/gi, "<\\/$1") + "</script>\n"; }
   function inlineStyle(text) { return "<style>" + String(text).replace(/<\/(style)/gi, "<\\/$1") + "</style>"; }
 
-  const SCRIPT = /<script src="([^"]+)"(?: defer)?><\/script>\n?/g;
+  // The page's own markup (graph.html, or the demo's copy of it), not text from people.
+  const SCRIPT = /<script\s+src="([^"]+)"[^>]*>\s*<\/script[^>]*>\n?/gi;
   const STYLE = /<link rel="stylesheet" href="([^"]+)">/g;
   const ICON = /<link rel="icon" href="([^"]+)"([^>]*)>/;
   // Scripts the snapshot leaves out: the demo's, and this one (nothing is shared from a snapshot).
