@@ -121,7 +121,8 @@ document.getElementById("out").textContent = fmShare.buildPage(I.src,
 	if m == nil || m[1] == "" {
 		t.Fatalf("share.js built nothing\n%s", stderr)
 	}
-	return html.UnescapeString(m[1])
+	// The browser's output on Windows ends lines with CRLF; the page has LF.
+	return strings.ReplaceAll(html.UnescapeString(m[1]), "\r\n", "\n")
 }
 
 var allParts = map[string]bool{"notes": true, "history": true, "details": true}
@@ -250,7 +251,7 @@ func TestShareBuildsSnapshot(t *testing.T) {
 		!strings.Contains(head[1], "default-src 'none'") {
 		t.Errorf("the CSP is not the first thing in <head>: %v", head)
 	}
-	for _, bad := range []string{"maria@example.com", `"kind":"hide"`, `<link rel="stylesheet"`, "<script src", `<link rel="icon" href="/`, "http://127.0.0.1:8780/g/sub1"} {
+	for _, bad := range []string{"maria@example.com", `"kind":"hide"`, `<link rel="stylesheet"`, "<script src", `<link rel="icon" href="/`, `src="/`, `href="/`, "http://127.0.0.1:8780/g/sub1"} {
 		if strings.Contains(all, bad) {
 			t.Errorf("the page carries %q", bad)
 		}
@@ -265,6 +266,11 @@ func TestShareBuildsSnapshot(t *testing.T) {
 	}
 	if strings.Contains(all, evil) {
 		t.Error("markup from the graph is in the page as markup")
+	}
+	for _, css := range []string{"graph.css", "profile.css"} {
+		if !strings.Contains(all, "<style>"+staticText(t, css)) {
+			t.Errorf("%s is not inlined", css)
+		}
 	}
 	d := dataBlock(t, all)
 	export := d["export"].(map[string]any)
@@ -309,5 +315,68 @@ func TestShareBuildsSnapshot(t *testing.T) {
 	page, _ = headless(t, browser, fileURL(writePage(t, noNotes)), "--dump-dom")
 	if !regexp.MustCompile(`<g class="node st-wait-me[^"]*\banswered\b[^"]*" data-id="A2"`).MatchString(pageOnly(page)) {
 		t.Error("without notes, A2 no longer shows as answered")
+	}
+}
+
+// bigFixture is shareFixture with n more items in a chain, for the picture's size limit.
+func bigFixture(taken time.Time, n int) (map[string]any, []any) {
+	doc, subs := shareFixture(taken)
+	inner := doc["snapshot"].(map[string]any)["snapshot"].(map[string]any)
+	items := inner["items"].([]any)
+	prev := "A1"
+	for i := 0; i < n; i++ {
+		id := fmt.Sprintf("B%d", i)
+		items = append(items, map[string]any{"id": id, "title": "Generated item number " + id, "status": "todo",
+			"deps": []any{map[string]any{"id": prev}}})
+		if i%3 == 2 {
+			prev = id
+		}
+	}
+	inner["items"] = items
+	return doc, subs
+}
+
+// pictureSize opens a built snapshot page with a script that draws the picture once the graph
+// is on the page, and returns the canvas size and the drawing's natural width.
+func pictureSize(t *testing.T, browser, page string) (w, h, natural int) {
+	t.Helper()
+	probe := `<script>
+(function wait(n) {
+  var svg = document.querySelector("#graph svg.diagram");
+  if (!svg || !svg.querySelector(".node")) { if (n < 200) setTimeout(function () { wait(n + 1); }, 50); return; }
+  var vb = svg.viewBox.baseVal;
+  fmShare.picture(svg, {title: "T", key: "K", done: 1, total: 4, taken: Date.now(), lang: "en"}).then(function (c) {
+    document.body.dataset.w = c.width; document.body.dataset.h = c.height;
+    document.body.dataset.natural = Math.round(svg.getBBox().width);
+  }, function (e) { document.body.dataset.err = String(e); });
+})(0);
+</script>`
+	probe = "<script>" + strings.ReplaceAll(staticText(t, "share.js"), "</script", `<\/script`) + "</script>\n" + probe
+	page = strings.Replace(page, "</body>", probe+"</body>", 1)
+	dump, stderr := headless(t, browser, fileURL(writePage(t, page)), "--dump-dom")
+	m := regexp.MustCompile(`<body[^>]*data-w="(\d+)"[^>]*data-h="(\d+)"[^>]*data-natural="(\d+)"`).FindStringSubmatch(dump)
+	if m == nil {
+		t.Fatalf("no picture: %s\n%s", regexp.MustCompile(`<body[^>]*>`).FindString(dump), stderr)
+	}
+	fmt.Sscan(m[1], &w)
+	fmt.Sscan(m[2], &h)
+	fmt.Sscan(m[3], &natural)
+	return w, h, natural
+}
+
+// TestSharePicture draws the picture of a small and of a large graph: sharp (twice the size)
+// when it fits, and never past 8192 px on a side.
+func TestSharePicture(t *testing.T) {
+	browser := needBrowser(t)
+	taken := time.Now()
+	doc, subs := shareFixture(taken)
+	w, h, natural := pictureSize(t, browser, shareBuild(t, browser, doc, subs, taken, allParts))
+	if w <= 0 || h <= 0 || w < 2*natural {
+		t.Errorf("small graph: picture %dx%d for a drawing %d wide", w, h, natural)
+	}
+	doc, subs = bigFixture(taken, 300)
+	w, h, _ = pictureSize(t, browser, shareBuild(t, browser, doc, subs, taken, allParts))
+	if w <= 0 || h <= 0 || w > 8192 || h > 8192 {
+		t.Errorf("large graph: picture %dx%d", w, h)
 	}
 }

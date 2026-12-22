@@ -103,6 +103,7 @@
         return "Снимок графа «" + title + "» на " + when + ". На общем хабе Flagman вашей команды здесь можно " +
           "отвечать на вопросы, двигать пункты и видеть изменения вживую.";
       },
+      share: "Поделиться снимком: картинка и страница для тех, у кого нет хаба",
       whatIs: "Что такое Flagman", howTo: "Как развернуть хаб", notInSnapshot: "Не входит в снимок",
       subgraphStatus: "Статус этого пункта теперь берётся из подграфа.",
       graphChanged: "Граф изменился, пока вы выбирали: проверьте и повторите.",
@@ -192,6 +193,7 @@
         return "Snapshot of " + title + " as of " + when + ". On your team's Flagman hub you could answer " +
           "questions here, move items and see changes live.";
       },
+      share: "Share a snapshot: a picture and a page for people without the hub",
       whatIs: "What is Flagman", howTo: "How to set up a hub", notInSnapshot: "Not part of this snapshot",
       subgraphStatus: "This item's status now follows its subgraph.",
       graphChanged: "The graph changed while you were choosing: check and try again.",
@@ -2175,6 +2177,7 @@
     // Everything is in the file: the metadata, the snapshot, the entries, the subgraphs.
     const brand = document.querySelector(".brandLink");
     if (brand) { brand.href = README; brand.removeAttribute("data-tt"); brand.title = tr.whatIs; }
+    if ($("share")) $("share").remove();
     call("GET", ROOT + "/api/v1/me").then(function (r) {
       if (r.status === 200 && r.data) window.setupProfile(r.data, changeLanguage, { snapshot: true });
       call("GET", api()).then(function (g) { if (g.status === 200) { meta = g.data; paintHeader(); } });
@@ -2191,6 +2194,18 @@
       isAdmin = r.data.role === "admin";
       draftKey = "fm-draft-" + JSON.stringify([r.data.id, graphId]) + ":";
       window.setupProfile(r.data, changeLanguage);
+    }
+    if (window.fmShare) {
+      window.fmShare.attach({
+        graphId: graphId, root: ROOT, pageURL: location.href.split("#")[0],
+        lang: function () { return view.lang; },
+        head: function () {
+          const T = (G && G.task) || {};
+          return { title: T.title || "", key: T.key || graphId, done: counts.done || 0, total: G ? G.items.length : 0, lang: view.lang };
+        },
+        svg: function () { return $("graph").querySelector("svg.diagram"); },
+        hasSubs: hasSubs
+      });
     }
     try { sessionStorage.removeItem("fm-signin"); } catch (e) { }
     pullSnapshot();

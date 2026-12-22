@@ -60,7 +60,8 @@
   const SCRIPT = /<script src="([^"]+)"(?: defer)?><\/script>\n?/g;
   const STYLE = /<link rel="stylesheet" href="([^"]+)">/g;
   const ICON = /<link rel="icon" href="([^"]+)"([^>]*)>/;
-  const DEMO = /(?:^|\/)(?:hub-data|demo_hub)\.js$/;
+  // Scripts the snapshot leaves out: the demo's, and this one (nothing is shared from a snapshot).
+  const DEMO = /(?:^|\/)(?:hub-data|demo_hub|share)\.js$/;
 
   // buildPage writes the snapshot page. src: {html, files, icon, runtime}: the page's source,
   // the text of every stylesheet and script by the path the page names, the favicon as a data:
@@ -72,8 +73,15 @@
       if (!DEMO.test(path)) scripts.push(path);
       return "";
     });
-    page = page.replace(STYLE, function (m, path) { return inlineStyle(src.files[path] || ""); });
+    // The page's own markup: the favicon (also the header's mark) goes in as data, links to the
+    // hub's other pages lead nowhere, and the stylesheets go in last (their text is not markup).
+    const icon = ICON.exec(page);
+    if (icon) page = page.split('src="' + icon[1] + '"').join('src="' + src.icon + '"');
     page = page.replace(ICON, function (m, path, rest) { return '<link rel="icon" href="' + src.icon + '"' + rest + ">"; });
+    const styles = [];
+    page = page.replace(STYLE, function (m, path) { styles.push(path); return "\u0000style" + (styles.length - 1) + "\u0000"; });
+    page = page.replace(/ href="(?!data:|#|https?:)[^"]*"/g, ' href="#"');
+    page = page.replace(/\u0000style(\d+)\u0000/g, function (m, i) { return inlineStyle(src.files[styles[+i]] || ""); });
     page = page.replace(/<head>/i, '<head>\n<meta http-equiv="Content-Security-Policy" content="' + CSP + '">');
     let tail = '<script type="application/json" id="fm-snapshot-data">' + json(data) + "</script>\n" +
       inlineScript(src.runtime);
@@ -110,5 +118,259 @@
     });
   }
 
-  window.fmShare = { filterExport: filterExport, filterSubgraphs: filterSubgraphs, buildPage: buildPage, collect: collect };
+  // ---- the picture ----
+
+  // The SVG properties the drawing gets from the page's CSS; the picture carries them inline,
+  // since an SVG drawn as an image sees no stylesheet.
+  const PROPS = ["fill", "fill-opacity", "stroke", "stroke-width", "stroke-opacity", "stroke-dasharray",
+    "stroke-linecap", "stroke-linejoin", "opacity", "font-family", "font-size", "font-weight", "font-style",
+    "text-anchor", "dominant-baseline", "visibility", "display", "paint-order", "letter-spacing"];
+  const HEAD = 64, PAD = 16, MAX = 8192, MIN_W = 520;
+
+  function stamp(ms) {
+    const t = new Date(ms), pad = function (n) { return (n < 10 ? "0" : "") + n; };
+    return t.getFullYear() + "-" + pad(t.getMonth() + 1) + "-" + pad(t.getDate()) + " " + pad(t.getHours()) + ":" + pad(t.getMinutes());
+  }
+  function fitText(ctx, text, room) {
+    if (ctx.measureText(text).width <= room) return text;
+    let s = text;
+    while (s.length > 1 && ctx.measureText(s + "…").width > room) s = s.slice(0, -1);
+    return s + "…";
+  }
+
+  // picture draws the whole graph (not only the part in view) under a header with the title,
+  // the progress and the time, at twice the size for sharp text, the longer side at most
+  // 8192 px. head: {title, key, done, total, taken, lang}.
+  function picture(svg, head) {
+    const box = svg.getBBox();
+    const W = Math.max(box.width + 2 * PAD, MIN_W), H = box.height + 2 * PAD;
+    const clone = svg.cloneNode(true);
+    const from = svg.querySelectorAll("*"), to = clone.querySelectorAll("*");
+    for (let i = 0; i < from.length && i < to.length; i++) {
+      const cs = getComputedStyle(from[i]);
+      let css = "";
+      PROPS.forEach(function (p) { const v = cs.getPropertyValue(p); if (v) css += p + ":" + v + ";"; });
+      to[i].style.cssText = css;
+    }
+    const x0 = box.x - (W - box.width) / 2, y0 = box.y - PAD;
+    clone.setAttribute("viewBox", x0 + " " + y0 + " " + W + " " + H);
+    clone.setAttribute("width", String(W));
+    clone.setAttribute("height", String(H));
+    clone.style.cssText = "font-family:" + getComputedStyle(svg).fontFamily;
+    const xml = new XMLSerializer().serializeToString(clone);
+    const page = getComputedStyle(document.body), rootCss = getComputedStyle(document.documentElement);
+    const bg = page.backgroundColor && page.backgroundColor !== "rgba(0, 0, 0, 0)" ? page.backgroundColor : "#ffffff";
+    const fg = page.color || "#111111", font = page.fontFamily || "sans-serif";
+    const accent = (rootCss.getPropertyValue("--done") || "").trim() || "#2e9d5b";
+    const muted = (rootCss.getPropertyValue("--muted") || "").trim() || "#777777";
+    const scale = Math.min(2, MAX / Math.max(W, H + HEAD));
+    return new Promise(function (resolve, reject) {
+      const img = new Image();
+      img.addEventListener("load", function () {
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.floor(W * scale);
+        canvas.height = Math.floor((H + HEAD) * scale);
+        const ctx = canvas.getContext("2d");
+        ctx.scale(scale, scale);
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, W, H + HEAD);
+        ctx.textBaseline = "alphabetic";
+        ctx.fillStyle = muted;
+        ctx.font = "13px " + font;
+        ctx.textAlign = "right";
+        ctx.fillText("Flagman", W - PAD, 26);
+        ctx.fillText(stamp(head.taken), W - PAD, 48);
+        ctx.textAlign = "left";
+        ctx.fillStyle = fg;
+        ctx.font = "600 17px " + font;
+        ctx.fillText(fitText(ctx, (head.key ? head.key + " · " : "") + (head.title || ""), W - 2 * PAD - 150), PAD, 26);
+        ctx.font = "13px " + font;
+        const count = head.done + " / " + head.total;
+        ctx.fillText(count, PAD, 48);
+        const bx = PAD + ctx.measureText(count).width + 10, bw = 140;
+        ctx.fillStyle = muted;
+        ctx.globalAlpha = 0.25;
+        ctx.fillRect(bx, 40, bw, 8);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = accent;
+        ctx.fillRect(bx, 40, head.total ? bw * head.done / head.total : 0, 8);
+        ctx.drawImage(img, 0, HEAD, W, H);
+        resolve(canvas);
+      });
+      img.addEventListener("error", function () { reject(new Error("the graph could not be drawn")); });
+      img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml);
+    });
+  }
+
+  function canCopy() {
+    return !!(window.isSecureContext && navigator.clipboard && navigator.clipboard.write && window.ClipboardItem);
+  }
+
+  // ---- the dialog ----
+
+  const T = {
+    en: {
+      title: "Share a snapshot of this graph",
+      lead: "For people without access to this hub: a picture and a page, as of now.",
+      include: "Include:", notes: "Notes", history: "Item history", details: "Item details",
+      copy: "Copy picture", picture: "Download picture", page: "Download page", close: "Close",
+      copied: "Copied: paste it into a message.", working: "Preparing…", failed: "Could not prepare the snapshot: "
+    },
+    ru: {
+      title: "Поделиться снимком графа",
+      lead: "Для тех, у кого нет доступа к этому хабу: картинка и страница на этот момент.",
+      include: "Включить:", notes: "Заметки", history: "История пунктов", details: "Подробности пунктов",
+      copy: "Копировать картинку", picture: "Скачать картинку", page: "Скачать страницу", close: "Закрыть",
+      copied: "Скопировано: вставьте в сообщение.", working: "Готовлю…", failed: "Не удалось подготовить снимок: "
+    }
+  };
+
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text) e.textContent = text;
+    return e;
+  }
+  function save(blob, name) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 60000);
+  }
+  function getJSON(url) {
+    return fetch(url, { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } }).then(function (r) {
+      if (!r.ok) throw new Error(r.status + " " + r.statusText);
+      return r.json();
+    });
+  }
+  function fileName(head, ms) {
+    const key = String(head.key || "graph").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "graph";
+    return key + "-" + stamp(ms).slice(0, 10);
+  }
+
+  // attach wires the page's Share button. page: {graphId, root, pageURL, lang(), head(), svg(),
+  // hasSubs()}.
+  function attach(page) {
+    const button = document.getElementById("share");
+    if (!button) return;
+    let dialog = null, ui = null, canvas = null;
+    function build() {
+      dialog = el("dialog", "shareDialog");
+      dialog.setAttribute("aria-labelledby", "shareTitle");
+      const bar = el("div", "shareBar"), heading = el("h2"), close = el("button", "shareClose", "×");
+      heading.id = "shareTitle";
+      close.type = "button";
+      close.addEventListener("click", function () { dialog.close(); });
+      bar.append(heading, close);
+      const lead = el("p", "muted"), preview = el("div", "sharePreview");
+      const parts = el("fieldset", "shareParts"), legend = el("legend");
+      parts.append(legend);
+      const boxes = {};
+      ["notes", "history", "details"].forEach(function (k) {
+        const label = el("label"), box = el("input"), text = el("span");
+        box.type = "checkbox";
+        box.checked = true;
+        boxes[k] = box;
+        label.append(box, text);
+        parts.append(label);
+        boxes[k].text = text;
+      });
+      const actions = el("div", "shareActions");
+      const copy = el("button"), pic = el("button"), html = el("button", "primary");
+      [copy, pic, html].forEach(function (b) { b.type = "button"; });
+      copy.hidden = !canCopy();
+      actions.append(copy, pic, html);
+      const status = el("p", "shareStatus");
+      status.setAttribute("role", "status");
+      dialog.append(bar, lead, preview, parts, actions, status);
+      document.body.append(dialog);
+      ui = { heading: heading, close: close, lead: lead, preview: preview, legend: legend, boxes: boxes,
+        copy: copy, pic: pic, html: html, status: status };
+      copy.addEventListener("click", function () {
+        busy(true);
+        pictureBlob().then(function (blob) {
+          return navigator.clipboard.write([new window.ClipboardItem({ "image/png": blob })]);
+        }).then(function () { busy(false); say(tr().copied); }, fail);
+      });
+      pic.addEventListener("click", function () {
+        busy(true);
+        pictureBlob().then(function (blob) { busy(false); say(""); save(blob, fileName(page.head(), Date.now()) + ".png"); }, fail);
+      });
+      html.addEventListener("click", function () {
+        busy(true);
+        say(tr().working);
+        const api = page.root + "/api/v1/graphs/" + encodeURIComponent(page.graphId);
+        const chosen = { notes: boxes.notes.checked, history: boxes.history.checked, details: boxes.details.checked };
+        const taken = Date.now(), head = page.head();
+        Promise.all([
+          collect(page.pageURL),
+          getJSON(api + "/export"),
+          page.hasSubs() ? getJSON(api + "/subgraphs").then(function (d) { return d.subgraphs || []; }) : Promise.resolve([])
+        ]).then(function (got) {
+          const data = { format: "flagman-share", version: 1, taken: new Date(taken).toISOString(), lang: page.lang(),
+            export: filterExport(got[1], chosen), subgraphs: filterSubgraphs(got[2]) };
+          const out = buildPage(got[0], data);
+          busy(false);
+          say("");
+          save(new Blob([out], { type: "text/html;charset=utf-8" }), fileName(head, taken) + ".html");
+        }, fail);
+      });
+    }
+    function tr() { return T[page.lang()] || T.en; }
+    function say(text) { ui.status.textContent = text; ui.status.classList.remove("error"); }
+    function fail(e) {
+      busy(false);
+      ui.status.textContent = tr().failed + (e && e.message ? e.message : String(e));
+      ui.status.classList.add("error");
+    }
+    function busy(on) { [ui.copy, ui.pic, ui.html].forEach(function (b) { b.disabled = on; }); }
+    function label() {
+      const t = tr();
+      ui.heading.textContent = t.title;
+      ui.close.title = t.close;
+      ui.close.setAttribute("aria-label", t.close);
+      ui.lead.textContent = t.lead;
+      ui.legend.textContent = t.include;
+      ui.boxes.notes.text.textContent = t.notes;
+      ui.boxes.history.text.textContent = t.history;
+      ui.boxes.details.text.textContent = t.details;
+      ui.copy.textContent = t.copy;
+      ui.pic.textContent = t.picture;
+      ui.html.textContent = t.page;
+    }
+    function drawPreview() {
+      canvas = null;
+      ui.preview.replaceChildren();
+      const svg = page.svg();
+      if (!svg) return Promise.reject(new Error("no graph yet"));
+      const head = page.head();
+      head.taken = Date.now();
+      return picture(svg, head).then(function (c) { canvas = c; ui.preview.append(c); return c; });
+    }
+    function pictureBlob() {
+      const ready = canvas ? Promise.resolve(canvas) : drawPreview();
+      return ready.then(function (c) {
+        return new Promise(function (resolve, reject) {
+          c.toBlob(function (b) { if (b) resolve(b); else reject(new Error("no picture")); }, "image/png");
+        });
+      });
+    }
+    button.hidden = false;
+    button.addEventListener("click", function () {
+      if (!dialog) build();
+      label();
+      say("");
+      busy(false);
+      dialog.showModal();
+      drawPreview().catch(fail);
+    });
+  }
+
+  window.fmShare = {
+    filterExport: filterExport, filterSubgraphs: filterSubgraphs, buildPage: buildPage, collect: collect,
+    picture: picture, canCopy: canCopy, attach: attach
+  };
 })();
