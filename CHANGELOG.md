@@ -17,6 +17,10 @@ All notable changes to Flagman are listed here. The format follows
 
 ### Added
 
+- **Share** on a graph's page gives a picture of the whole graph to paste into a chat and a
+  snapshot page: one HTML file that opens without the hub, sign-in or network, read-only, with
+  the notes, item history and item details you choose. For people your hub is not open to
+  ([Using the hub](docs/hub/guide.md#share-a-graph-with-people-outside-the-hub)).
 - A session that runs an older copy of the plugin than the one installed (by Claude Code's
   list of installed plugins, not the folders left in its cache) says so once, on the next
   prompt when the hub is set up, and `fm hub status` prints the same line: restart the

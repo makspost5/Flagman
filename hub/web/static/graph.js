@@ -17,11 +17,17 @@
   // Where the hub's pages live: "" on the hub; a copy served under a folder (the live demo)
   // sets data-root on <html>.
   const ROOT = document.documentElement.dataset.root || "";
+  // A snapshot page (snapshot.js, share.js): the graph's data is in the file, nothing can be
+  // changed, and times are as of the moment the snapshot was taken.
+  const SNAP = window.FM_SNAPSHOT || null;
+  const now = function () { return SNAP ? SNAP.taken : Date.now(); };
+  const README = "https://github.com/makspost5/Flagman#readme";
+  const INSTALL = "https://github.com/makspost5/Flagman/blob/main/docs/hub/install.md";
 
   const I18N = {
     ru: {
       overview: "Сводка графа", theme: "Сменить тему", full: "Во весь экран (F)", left: "Осталось",
-      stagesDone: "Пройдено стадий", needsYou: "Ждут вас",
+      stagesDone: "Пройдено стадий", needsYou: "Ждут вас", needsAnswer: "Ждут ответа",
       title: "Граф", archived: "В архиве",
       state: { "wait-me": "Ждёт ответа", doing: "В работе", review: "На ревью", ready: "Можно начать", blocked: "Ждёт других", done: "Готово",
         todo: "Не начата" },
@@ -93,6 +99,12 @@
       questionPh: "Вопрос к владельцу: обязателен, когда пункт ждёт ответа…", notePh: "Заметка, если нужна…",
       moveBtn: "Перенести",
       subMoveOff: "Статус и стадию этого пункта задаёт подграф: здесь их не меняют.",
+      snapshotOf: function (title, when) {
+        return "Снимок графа «" + title + "» на " + when + ". На общем хабе Flagman вашей команды здесь можно " +
+          "отвечать на вопросы, двигать пункты и видеть изменения вживую.";
+      },
+      share: "Поделиться снимком: картинка и страница для тех, у кого нет хаба",
+      whatIs: "Что такое Flagman", howTo: "Как развернуть хаб", notInSnapshot: "Не входит в снимок",
       subgraphStatus: "Статус этого пункта теперь берётся из подграфа.",
       graphChanged: "Граф изменился, пока вы выбирали: проверьте и повторите.",
       pending: function (to) { return "Ждёт fm владельца: → " + to; },
@@ -105,7 +117,7 @@
     },
     en: {
       overview: "Graph overview", theme: "Switch theme", full: "Full screen (F)", left: "Remaining",
-      stagesDone: "Stages reached", needsYou: "Waiting",
+      stagesDone: "Stages reached", needsYou: "Waiting", needsAnswer: "Waiting",
       title: "Graph", archived: "Archived",
       state: { "wait-me": "Waiting for an answer", doing: "In progress", review: "In review", ready: "Ready to start", blocked: "Waiting on others",
         done: "Done", todo: "Not started" },
@@ -177,6 +189,12 @@
       questionPh: "A question for the owner: needed when the item waits for an answer…", notePh: "A note, if you like…",
       moveBtn: "Move",
       subMoveOff: "This item's status and stage come from its subgraph: they are not changed here.",
+      snapshotOf: function (title, when) {
+        return "Snapshot of " + title + " as of " + when + ". On your team's Flagman hub you could answer " +
+          "questions here, move items and see changes live.";
+      },
+      share: "Share a snapshot: a picture and a page for people without the hub",
+      whatIs: "What is Flagman", howTo: "How to set up a hub", notInSnapshot: "Not part of this snapshot",
       subgraphStatus: "This item's status now follows its subgraph.",
       graphChanged: "The graph changed while you were choosing: check and try again.",
       pending: function (to) { return "Waiting for the owner's fm: → " + to; },
@@ -247,14 +265,14 @@
   function trunc(x, n) { x = String(x == null ? "" : x); return x.length > n ? x.slice(0, n - 1) + "…" : x; }
   function minutesSince(iso) {
     const t = Date.parse(iso || "");
-    return isNaN(t) ? null : Math.max(0, Math.floor((Date.now() - t) / 60000));
+    return isNaN(t) ? null : Math.max(0, Math.floor((now() - t) / 60000));
   }
   function clock(iso) {
     const t = new Date(iso || "");
     if (isNaN(t)) return "";
     const pad = function (n) { return (n < 10 ? "0" : "") + n; };
     const hm = pad(t.getHours()) + ":" + pad(t.getMinutes());
-    return t.toDateString() === new Date().toDateString() ? hm : t.getFullYear() + "-" + pad(t.getMonth() + 1) + "-" + pad(t.getDate()) + " " + hm;
+    return t.toDateString() === new Date(now()).toDateString() ? hm : t.getFullYear() + "-" + pad(t.getMonth() + 1) + "-" + pad(t.getDate()) + " " + hm;
   }
   function person(u) {
     if (!u) return "";
@@ -265,7 +283,7 @@
 
   const m = location.pathname.startsWith(ROOT + "/") ?
     /^\/g\/([a-z0-9]{1,64})\/?$/.exec(location.pathname.slice(ROOT.length)) : null;
-  const graphId = m ? m[1] : null;
+  const graphId = SNAP ? SNAP.graph : m ? m[1] : null;
   const api = function (rest) { return ROOT + "/api/v1/graphs/" + graphId + (rest || ""); };
   let hash = ""; try { hash = decodeURIComponent(location.hash.slice(1)); } catch (e) { }
   const view = {
@@ -307,7 +325,7 @@
     const waiting = G.items.filter(function (it) { return it.state === "wait-me" && !it.answered; });
     const attention = $("attention");
     attention.hidden = !waiting.length;
-    attention.textContent = "⚑ " + tr.needsYou + " " + waiting.length;
+    attention.textContent = "⚑ " + (SNAP ? tr.needsAnswer : tr.needsYou) + " " + waiting.length;
     const conflicts = (G.conflicts || []).filter(liveConflict);
     $("conflicts").hidden = !conflicts.length;
     $("conflicts").textContent = "⚠ " + tr.conflicts + " " + conflicts.length;
@@ -516,6 +534,7 @@
   }
   // A link to another graph of this hub; the id is data, so it is encoded.
   function graphLink(id, label) {
+    if (SNAP) return h("span", { class: "offSnapshot", title: tr.notInSnapshot }, label);
     const a = h("a", null, label);
     a.href = ROOT + "/g/" + encodeURIComponent(id);
     return a;
@@ -546,7 +565,7 @@
   // from the journal, so the history does not say when they began.
   function statusAge(it) {
     const since = it.sub == null && it.status !== "todo" && !it.answered ? it.since : null;
-    const age = since && since.status === it.status ? Math.floor((Date.now() - since.at) / 60000) : 0;
+    const age = since && since.status === it.status ? Math.floor((now() - since.at) / 60000) : 0;
     return age >= 1 ? " · " + tr.span(age) : "";
   }
 
@@ -692,8 +711,9 @@
     parts.forEach(function (p, i) { if (i) add(sub, " · "); add(sub, p); });
     const synced = meta ? minutesSince(meta.owner_synced_at) : null;
     const stale = $("stale");
-    stale.hidden = (meta && meta.archived) || synced == null || synced < STALE_MIN;
+    stale.hidden = !!SNAP || (meta && meta.archived) || synced == null || synced < STALE_MIN;
     if (!stale.hidden) stale.textContent = tr.stale(tr.span(synced));
+    paintSnapshotBanner(T.title || (SNAP && SNAP.title) || "");
     paintHandover();
     setTitle();
   }
@@ -1305,6 +1325,11 @@
     h("p", { class: "muted" }, tr.subMoveOff)];
   }
   function mover(it) {
+    if (SNAP) {
+      return [h("div", { class: "inlineControls" },
+        h("span", { class: "linkedStatus state-" + it.status }, stateIcon(it.status), h("span", null, tr.status[it.status] || it.status)),
+        it.sub == null || it.recorded === it.status ? stageMeter(it) : null)];
+    }
     if (it.sub != null) return linkedStatus(it);
     const rev = snap.rev, queued = sending.get(it.id);
     const pending = it.move && it.move.pending;
@@ -1379,6 +1404,7 @@
   }
   // Notebook comments and answers share the API, but an answer is always tied to its question.
   function writer(id, inNotebook) {
+    if (SNAP) return null;
     const key = JSON.stringify([inNotebook ? "comment" : "answer", id]);
     const ta = h("textarea", { rows: inNotebook ? 2 : 3, placeholder: inNotebook ? tr.writeNote : tr.answerPh,
       "aria-label": inNotebook ? tr.writeNote : tr.answerBtn });
@@ -2125,6 +2151,17 @@
     });
   }
 
+  // The banner of a snapshot page: what this is, as of when, and what the team hub adds.
+  function paintSnapshotBanner(title) {
+    const box = $("snapshot");
+    if (!SNAP || !box) return;
+    const t = new Date(SNAP.taken), pad = function (n) { return (n < 10 ? "0" : "") + n; };
+    const when = t.getFullYear() + "-" + pad(t.getMonth() + 1) + "-" + pad(t.getDate()) + " " +
+      pad(t.getHours()) + ":" + pad(t.getMinutes());
+    fill(box, [tr.snapshotOf(title, when), " ", link(README, tr.whatIs), " · ", link(INSTALL, tr.howTo)]);
+    box.hidden = false;
+  }
+
   // ---- start ----
 
   applyStatic();
@@ -2136,6 +2173,19 @@
     if (details === "full") paintNodeStates();
   }, 30000);
   if (!graphId) { showError(tr.gone); return; }
+  if (SNAP) {
+    // Everything is in the file: the metadata, the snapshot, the entries, the subgraphs.
+    const brand = document.querySelector(".brandLink");
+    if (brand) { brand.href = README; brand.removeAttribute("data-tt"); brand.title = tr.whatIs; }
+    if ($("share")) $("share").remove();
+    call("GET", ROOT + "/api/v1/me").then(function (r) {
+      if (r.status === 200 && r.data) window.setupProfile(r.data, changeLanguage, { snapshot: true });
+      call("GET", api()).then(function (g) { if (g.status === 200) { meta = g.data; paintHeader(); } });
+      pullSnapshot();
+      pullEntries();
+    });
+    return;
+  }
   // A restored page may have been opened by the previous signed-in person.
   window.addEventListener("pageshow", function (e) { if (e.persisted) location.reload(); });
   call("GET", ROOT + "/api/v1/me").then(function (r) {
@@ -2144,6 +2194,24 @@
       isAdmin = r.data.role === "admin";
       draftKey = "fm-draft-" + JSON.stringify([r.data.id, graphId]) + ":";
       window.setupProfile(r.data, changeLanguage);
+    }
+    if (window.fmShare) {
+      window.fmShare.attach({
+        graphId: graphId, root: ROOT, pageURL: location.href.split("#")[0],
+        lang: function () { return view.lang; },
+        head: function () {
+          const T = (G && G.task) || {};
+          return { title: T.title || "", key: T.key || graphId, done: counts.done || 0, total: G ? G.items.length : 0, lang: view.lang };
+        },
+        svg: function () { return $("graph").querySelector("svg.diagram"); },
+        showGraph: function () {
+          if (view.tab === "graph") return null;
+          const was = view.tab;
+          setTab("graph");
+          return function () { setTab(was); };
+        },
+        hasSubs: hasSubs
+      });
     }
     try { sessionStorage.removeItem("fm-signin"); } catch (e) { }
     pullSnapshot();

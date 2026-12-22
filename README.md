@@ -110,6 +110,7 @@ Details: [Team hub](#team-hub), [a local hub](docs/hub/local.md),
   table, with search, filters and an archive. Anyone signed in opens a graph by its link,
   asks to change an item's status, answers the questions the session asks and leaves
   comments; the session is told on its next prompt. Each item keeps a history of who changed it and when.
+  **Share** gives a picture of a graph and a page that opens from one file, for people without the hub.
   Sign-in goes through your company's SSO or a sign-in proxy; a hub for yourself needs none.
 - **Other agents** — Codex as a plugin; OpenCode, Gemini CLI and others through the skill and
   `fm` ([Other agents](docs/agents.md)).

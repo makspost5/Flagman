@@ -393,6 +393,14 @@ func TestGraphPageInBrowser(t *testing.T) {
 	if !regexp.MustCompile(`<g class="node st-wait-me[^"]*\banswered\b[^"]*" data-id="A1"`).MatchString(html) {
 		t.Error("node A1 is not marked answered")
 	}
+	// Anyone signed in may share a graph, not only its owner.
+	if !regexp.MustCompile(`<button[^>]* id="share"[^>]*>`).MatchString(html) ||
+		regexp.MustCompile(`<button[^>]* id="share"[^>]* hidden`).MatchString(html) {
+		t.Error("the Share button is missing or hidden")
+	}
+	if strings.Contains(html, "<dialog") && regexp.MustCompile(`<dialog[^>]*class="shareDialog"[^>]* open`).MatchString(html) {
+		t.Error("the Share dialog is open by itself")
+	}
 	for _, hidden := range []string{"hidden-text-marker", "hidden-live-marker"} {
 		if strings.Contains(html, hidden) {
 			t.Errorf("the page shows the text of a hidden entry: %s", hidden)
@@ -1278,8 +1286,6 @@ func TestSubgraphPageInBrowser(t *testing.T) {
 	}
 
 	// The page speaks the language of the browser, which differs between machines.
-	says := func(html, ru, en string) bool { return strings.Contains(html, ru) || strings.Contains(html, en) }
-
 	// Before the change: B is two of three done, so A3 is in progress and A4 waits for it.
 	before := open("/g/"+a+"#A3", false)
 	for _, want := range []string{

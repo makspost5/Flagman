@@ -157,6 +157,8 @@ class BrowserTests(unittest.TestCase):
         site = Path(cls.tmp.name) / "Flagman"  # served under a folder, as on GitHub Pages
         demo_site.build(site)
         (site / "hub" / "check.html").write_text(CHECK, encoding="utf-8")
+        (site / "hub" / "share.html").write_text(SHARE, encoding="utf-8")
+        (site / "hub" / "share-list.html").write_text(SHARE_LIST, encoding="utf-8")
         handler = functools.partial(_Quiet, directory=cls.tmp.name)
         cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
@@ -183,6 +185,30 @@ class BrowserTests(unittest.TestCase):
         dom = self.dom("g/shop1/")
         self.assertIn("Checkout flow", dom)
         self.assertRegex(dom, r'id="err"[^>]*hidden')
+
+    def test_graph_page_offers_to_share(self):
+        dom = self.dom("g/shop1/")
+        self.assertRegex(dom, r'<button id="share"(?![^>]*hidden)[^>]*>')
+
+    def test_share_builds_a_snapshot_page(self):
+        # The demo answers /export, and share.js collects the demo's page without its scripts.
+        dom = self.dom("share.html", budget_ms=8000)
+        out = re.search(r'<pre id="out">(.*?)</pre>', dom, re.S)
+        self.assertIsNotNone(out, dom[-2000:])
+        lines = dict(line.split(": ", 1) for line in out.group(1).strip().splitlines())
+        self.assertEqual(lines.get("export"), "flagman-hub-export shop1", lines)
+        self.assertEqual(lines.get("data block"), "yes")
+        self.assertEqual(lines.get("demo scripts"), "no")
+        self.assertEqual(lines.get("stylesheet links"), "no")
+
+    def test_share_from_the_list_tab_draws_the_graph(self):
+        dom = self.dom("share-list.html", budget_ms=20000)
+        out = re.search(r'<pre id="out">(.*?)</pre>', dom, re.S)
+        self.assertIsNotNone(out, dom[-2000:])
+        size = out.group(1).strip()
+        self.assertRegex(size, r"^\d+x\d+$", size)
+        w, h = map(int, size.split("x"))
+        self.assertGreater(h, 400, "the picture has no graph in it: " + size)
 
     def test_writes_play_out_as_on_a_hub(self):
         dom = self.dom("check.html", budget_ms=12000)
@@ -271,3 +297,70 @@ j("GET", "graphs?preview=1&scope=waiting").then(function (r) {
 
 if __name__ == "__main__":
     unittest.main()
+
+
+SHARE = r"""<!DOCTYPE html><html><head><script src="hub-data.js"></script><script src="demo_hub.js"></script>
+<script src="share.js"></script></head>
+<body><pre id="out"></pre><script>
+var R = document.documentElement.dataset.root, log = [];
+function say(k, v) { log.push(k + ": " + v); }
+sessionStorage.clear();
+Promise.all([
+  fetch(R + "/api/v1/graphs/shop1/export").then(function (r) { return r.json(); }),
+  fmShare.collect(new URL("g/shop1/", location.href).href)
+]).then(function (got) {
+  say("export", got[0].format + " " + got[0].graph.id);
+  var page = fmShare.buildPage(got[1], {format: "flagman-share", version: 1, taken: new Date().toISOString(),
+    lang: "en", export: fmShare.filterExport(got[0], {notes: true, history: true, details: true}), subgraphs: []});
+  say("data block", page.indexOf('id="fm-snapshot-data"') > 0 ? "yes" : "no");
+  say("demo scripts", /demo_hub|hub-data|FM_HUB_DEMO/.test(page) ? "yes" : "no");
+  say("stylesheet links", /<link rel="stylesheet"/.test(page) ? "yes" : "no");
+}, function (e) { say("error", String(e)); }).then(function () {
+  document.getElementById("out").textContent = log.join("\n");
+});
+</script></body></html>
+"""
+
+
+# The graph page in a frame, opened on the List tab: Share still draws the graph.
+SHARE_LIST = r"""<!DOCTYPE html><html><body><pre id="out"></pre>
+<script>
+localStorage.setItem("fm-tab", "list");
+var f = document.createElement("iframe");
+f.style.width = "1200px"; f.style.height = "800px";
+f.src = "g/shop1/";
+document.body.appendChild(f);
+function done(v) { document.getElementById("out").textContent = v; }
+(function wait(n) {
+  var d = f.contentDocument, b = d && d.getElementById("share");
+  if (!b || b.hidden || !d.querySelector("#list .row, #list li, #list tr, #list > *")) {
+    if (n < 150) setTimeout(function () { wait(n + 1); }, 50); else done("no page"); return;
+  }
+  var start = "start=" + localStorage.getItem("fm-tab") + (d.getElementById("list").hidden ? " list-hidden" : "");
+  if (start !== "start=list") { done(start); return; }
+  b.click();
+  var fired = 0;
+  (function shot(m) {
+    var c = d.querySelector(".sharePreview canvas"), st = d.querySelector(".shareStatus");
+    if (c) {
+      var dlg = d.querySelector(".shareDialog");
+      dlg.addEventListener("close", function () { fired++; });
+      var during = localStorage.getItem("fm-tab");
+      d.querySelector(".shareClose").click();
+      (function back(k) { // the dialog's close event comes some time after the click
+        var ok = !d.getElementById("list").hidden && localStorage.getItem("fm-tab") === "list";
+        if (ok || k >= 60) {
+          done(c.width + "x" + c.height + (ok ? "" : " tab not restored: during=" + during + " open=" + dlg.open +
+            " closed-events=" + fired + " now=" + localStorage.getItem("fm-tab")));
+          return;
+        }
+        setTimeout(function () { back(k + 1); }, 50);
+      })(0);
+      return;
+    }
+    if (st && st.classList.contains("error")) { done("error " + st.textContent); return; }
+    if (m < 150) setTimeout(function () { shot(m + 1); }, 50); else done("no picture");
+  })(0);
+})(0);
+</script></body></html>
+"""

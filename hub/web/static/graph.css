@@ -105,6 +105,9 @@ body.focus .parents { display: none; }
 #hints .warning { background: color-mix(in srgb, var(--conflict) 10%, var(--bg)); border-radius: 9px; padding: 9px; }
 #err:not(:empty), .banner { margin: 0; padding: 5px 16px; max-height: 20vh; overflow: auto; border-left: 3px solid var(--wait); overflow-wrap: anywhere; }
 .error, #err { color: var(--conflict); white-space: pre-wrap; }
+.banner.snapshot { border-left-color: var(--doing); background: color-mix(in srgb, var(--doing) 8%, var(--bg)); }
+.banner.snapshot a { white-space: nowrap; }
+.offSnapshot { color: var(--muted); cursor: help; }
 .detail .ask { border-left: 3px solid var(--wait); padding: 10px; background: color-mix(in srgb, var(--wait) 10%, var(--bg)); border-radius: 0 8px 8px 0; }
 body.focus .top, body.focus .ghelp { display: none; }
 @media (max-width: 1220px) { .overview .legend { display: none; } }
@@ -377,3 +380,30 @@ svg .submark { font-size: calc(10.5px * var(--gf)); font-weight: 600; fill: var(
 .linkedStatus { display: inline-flex; align-items: center; gap: 7px; color: var(--tone); font-size: 13px; font-weight: 550; }
 .linkedStatus span:last-child::first-letter { text-transform: uppercase; }
 .linkedStatus span:last-child { display: inline-block; }
+
+/* The Share dialog (share.js): a picture and a snapshot page for people without the hub. */
+.shareDialog {
+  box-sizing: border-box; width: min(560px, calc(100vw - 28px)); padding: 20px; max-height: 92dvh;
+  border: 1px solid var(--line); border-radius: 16px; color: inherit; background: var(--surface, var(--bg));
+  font: 14px/1.5 system-ui, sans-serif; box-shadow: 0 16px 70px #080a1933;
+}
+.shareDialog::backdrop { background: #090b1866; }
+.shareDialog [hidden] { display: none !important; }
+.shareBar { display: flex; align-items: center; gap: 8px; }
+.shareBar h2 { font-size: 17px; font-weight: 600; margin: 0; flex: 1; }
+.shareClose { font: inherit; font-size: 21px; line-height: 1; padding: 4px 7px; border: 0; background: none; color: inherit; cursor: pointer; border-radius: 7px; }
+.shareClose:hover { background: var(--canvas); }
+.shareDialog > p.muted { color: var(--muted); margin: 4px 0 12px; }
+.sharePreview { display: grid; place-items: center; min-height: 120px; max-height: 42vh; overflow: auto;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--canvas); }
+.sharePreview canvas { display: block; max-width: 100%; height: auto; }
+.shareParts { border: 0; margin: 12px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.shareParts legend { float: left; color: var(--muted); padding: 0; margin-right: 4px; }
+.shareParts label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.shareActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.shareActions button { font: inherit; padding: 7px 12px; border: 1px solid var(--line); border-radius: 9px; background: none; color: inherit; cursor: pointer; }
+.shareActions button:hover:not(:disabled) { background: var(--canvas); }
+.shareActions button.primary { border-color: var(--doing); background: var(--doing); color: var(--bg); font-weight: 550; }
+.shareActions button:disabled { opacity: .55; cursor: progress; }
+.shareStatus { min-height: 1.5em; margin: 10px 0 0; color: var(--muted); }
+.shareStatus.error { color: var(--conflict); }
