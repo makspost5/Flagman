@@ -15,7 +15,8 @@ from unittest import mock
 from tests import helpers
 from tests.fakehub import error, serve_subgraphs
 from tests.test_hub_client import TOKENS, HubTestCase, run
-from taskgraph import cli, hubclient, hubhome, hubprep, hubstate, hubsync, model, sandbox, store
+from taskgraph import (cli, hubclient, hubhome, hubprep, hubstate, hubsync, model, pluginversion,
+                       sandbox, store)
 
 FIXTURES = helpers.ROOT / "docs" / "hub" / "fixtures"
 UA = "flagman-fm/test"
@@ -351,12 +352,19 @@ class SyncTests(SyncTestCase):
         code, out, _ = run(["hub", "status"])
         self.assertEqual(code, 0)
         self.assertIn("signed in as @ivan", out)
+        self.assertNotIn("plugin:", out)
         self.assertIn("K-1: %s/g/%s" % (self.fake.url, self.gid), out)
         self.assertIn("changes waiting to be sent", out)
         self.sync()
         code, out, _ = run(["hub", "status", str(self.folder)])
         self.assertIn("rev 2, last synced", out)
         self.assertNotIn("waiting", out)
+
+    def test_status_asks_to_restart_a_session_on_an_older_plugin(self):
+        with mock.patch.object(pluginversion, "newer_installed", return_value=("2.0.0", "2.2.0")):
+            _, out, _ = run(["hub", "status"])
+        self.assertIn("plugin: this session runs Flagman 2.0.0, but 2.2.0 is installed", out)
+        self.assertIn("claude --resume", out)
 
     def test_conflict_stops_the_graph_until_the_owner_decides(self):
         self.graph_hub.graphs[self.gid]["rev"] = 5  # someone else wrote it
@@ -604,6 +612,42 @@ class SyncTests(SyncTestCase):
         self.sync()
         self.assertIn("fm hub login", hubstate.load_backoff()["error"])
         self.assertTrue(hubstate.sync_pending(self.folder))
+
+    def test_a_sign_in_after_the_pause_ends_it(self):
+        creds = hubhome.load_credentials()
+        hubhome.delete_credentials()
+        self.fm("start", "3")
+        self.sync()
+        back = hubstate.load_backoff()
+        self.assertEqual(back["kind"], "signed_out")
+        self.assertTrue(hubstate.in_backoff())
+        # another fm signs in (or refreshes the tokens) after the pause was written
+        hubhome.save_credentials(self.fake.url, creds.get("user"), creds["refresh_token"],
+                                 creds["access_token"], creds["access_expires_at"])
+        later = os.stat(str(hubstate.sync_dir() / "backoff.json")).st_mtime + 5
+        os.utime(str(hubhome.credentials_path()), (later, later))
+        self.assertFalse(hubstate.in_backoff())
+        self.sync()
+        self.assertEqual(len(self.puts()), 1)
+        self.assertEqual(hubstate.load_backoff(), {})
+
+    def test_a_pause_from_an_older_fm_is_known_by_its_message(self):
+        # fm 2.0 writes no "kind"; a session still running it may pause every session
+        hubstate.save_backoff({"failures": 1, "since": hubstate.now_iso(),
+                               "error": "your sign-in has expired or was revoked; "
+                                        "run: fm hub login",
+                               "next_try": time.time() + 1800})
+        self.assertTrue(hubstate.in_backoff(), "credentials written before the pause")
+        later = os.stat(str(hubstate.sync_dir() / "backoff.json")).st_mtime + 5
+        os.utime(str(hubhome.credentials_path()), (later, later))
+        self.assertFalse(hubstate.in_backoff())
+
+    def test_newer_credentials_do_not_end_other_pauses(self):
+        hubstate.save_backoff({"failures": 1, "since": hubstate.now_iso(),
+                               "error": "the hub is unreachable", "next_try": time.time() + 60})
+        later = os.stat(str(hubstate.sync_dir() / "backoff.json")).st_mtime + 5
+        os.utime(str(hubhome.credentials_path()), (later, later))
+        self.assertTrue(hubstate.in_backoff())
 
     def test_a_graph_published_on_another_hub_is_left_alone(self):
         hubhome.save_config({"hub": "https://other.example.com"})

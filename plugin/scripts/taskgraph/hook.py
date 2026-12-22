@@ -10,7 +10,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import autograph, model, sandbox, settings, store
+from . import autograph, model, pluginversion, sandbox, settings, store
 
 DEFAULT_WATCH = settings.DEFAULTS["watch_files"]
 TODO_TOOLS = ("TodoWrite", "TaskCreate", "update_plan")
@@ -347,6 +347,23 @@ def hub_notice(payload: dict, state_dir: Path, fm_cmd: str,
     return " ".join(parts) or None
 
 
+def stale_notice(payload: dict, state_dir: Path, root: Path | None = None) -> str | None:
+    """Once per session: a line asking to restart it when a newer plugin is installed."""
+    found = pluginversion.newer_installed(root)
+    if found is None:
+        return None
+    marker = Path(state_dir) / ("stale-%s" % _safe(str(payload.get("session_id") or "")))
+    if marker.exists():
+        return None
+    try:
+        Path(state_dir).mkdir(parents=True, exist_ok=True)
+        marker.write_text(found[1], encoding="utf-8")
+    except OSError:
+        return None  # said every prompt otherwise
+    return ("Flagman: %s. Tell the user before going on: old copies may lose the team hub "
+            "sign-in." % pluginversion.restart_hint(found))
+
+
 def _fm_cmd() -> str:
     fm = Path(__file__).resolve().parent.parent.parent / "bin" / "fm"
     if os.name == "nt" and sandbox.in_codex_hook():
@@ -396,10 +413,12 @@ def main(argv: list[str]) -> int:
                 _say("PostToolUse", text)
         elif mode == "prompt":
             handle_prompt(payload, state_dir)
+            texts = [stale_notice(payload, state_dir)]
             if store.hub_on():
-                text = hub_notice(payload, state_dir, _fm_cmd())
-                if text:
-                    _say("UserPromptSubmit", text)
+                texts.append(hub_notice(payload, state_dir, _fm_cmd()))
+            text = " ".join(t for t in texts if t)
+            if text:
+                _say("UserPromptSubmit", text)
         elif mode == "stop" and store.hub_on():
             send_changes()
     except Exception as exc:  # the hook must never disturb the session
