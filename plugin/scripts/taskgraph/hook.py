@@ -349,11 +349,11 @@ def hub_notice(payload: dict, state_dir: Path, fm_cmd: str,
 
 def stale_notice(payload: dict, state_dir: Path, root: Path | None = None) -> str | None:
     """Once per session: a line asking to restart it when a newer plugin is installed."""
-    found = pluginversion.newer_installed(root)
-    if found is None:
-        return None
     marker = Path(state_dir) / ("stale-%s" % _safe(str(payload.get("session_id") or "")))
     if marker.exists():
+        return None
+    found = pluginversion.newer_installed(root)
+    if found is None:
         return None
     try:
         Path(state_dir).mkdir(parents=True, exist_ok=True)

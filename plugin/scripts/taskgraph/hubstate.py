@@ -300,10 +300,10 @@ def save_backoff(data: dict | None) -> None:
 def in_backoff() -> bool:
     back = load_backoff()
     nxt = back.get("next_try")
-    return isinstance(nxt, (int, float)) and nxt > time.time() and not _signed_in_since(back)
+    return isinstance(nxt, (int, float)) and nxt > time.time() and not signed_in_since(back)
 
 
-def _signed_in_since(back: dict) -> bool:
+def signed_in_since(back: dict) -> bool:
     """A pause for a missing sign-in is over once credentials.json is written after it: a new
     fm hub login, or another fm that refreshed the tokens. Sessions still on an older fm
     (2.0 loses refresh races since the hub rotates refresh tokens) pause every session and

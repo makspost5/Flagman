@@ -621,12 +621,14 @@ class SyncTests(SyncTestCase):
         back = hubstate.load_backoff()
         self.assertEqual(back["kind"], "signed_out")
         self.assertTrue(hubstate.in_backoff())
+        self.assertIn("sync: paused until", run(["hub", "status"])[1])
         # another fm signs in (or refreshes the tokens) after the pause was written
         hubhome.save_credentials(self.fake.url, creds.get("user"), creds["refresh_token"],
                                  creds["access_token"], creds["access_expires_at"])
         later = os.stat(str(hubstate.sync_dir() / "backoff.json")).st_mtime + 5
         os.utime(str(hubhome.credentials_path()), (later, later))
         self.assertFalse(hubstate.in_backoff())
+        self.assertNotIn("sync: paused", run(["hub", "status"])[1])
         self.sync()
         self.assertEqual(len(self.puts()), 1)
         self.assertEqual(hubstate.load_backoff(), {})

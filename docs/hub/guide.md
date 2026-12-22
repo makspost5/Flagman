@@ -180,8 +180,9 @@ hub is backed up by its admin ([Operating the hub](operations.md)).
   did not sync and why.
 - You signed in again and only that one session works: sessions opened before a plugin
   update keep running the old copy of `fm` and its hooks until they restart, and copies older
-  than 2.1 lose the sign-in again. Restart them (`/exit`, then `claude --resume`);
-  `fm hub status` and the session itself say when it runs an older copy.
+  than 2.1 can end the sign-in again. After an update, restart every open session (`/exit`,
+  then `claude --resume`). Copies newer than 2.2 say so themselves (in `fm hub status`, and on
+  the next prompt when the hub is set up); sessions on 2.2 or older do not.
 - A graph says the hub holds another version: someone (or another computer) changed it there.
   `fm hub pull SHOP-1 --overwrite` takes the hub's version (yours stays in `taskgraph.js.bak`),
   `fm hub publish SHOP-1 --overwrite` sends yours.

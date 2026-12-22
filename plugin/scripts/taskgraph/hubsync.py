@@ -771,7 +771,7 @@ def status(args: list, cwd: str, root: str | None, out, err) -> int:
         for line in hublocal.status_line():
             _say(out, line)
     back = hubstate.load_backoff()
-    if back.get("error"):
+    if back.get("error") and (hubstate.in_backoff() or not hubstate.signed_in_since(back)):
         when = time.strftime("%H:%M", time.localtime(back.get("next_try") or 0))
         _say(out, "sync: paused%s since %s: %s" % (
             " until %s" % when if hubstate.in_backoff() else "",
