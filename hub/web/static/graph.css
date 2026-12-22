@@ -403,7 +403,7 @@ svg .submark { font-size: calc(10.5px * var(--gf)); font-weight: 600; fill: var(
 .shareActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .shareActions button { font: inherit; padding: 7px 12px; border: 1px solid var(--line); border-radius: 9px; background: none; color: inherit; cursor: pointer; }
 .shareActions button:hover:not(:disabled) { background: var(--canvas); }
-.shareActions button.primary { border-color: var(--doing); background: var(--doing); color: #fff; }
+.shareActions button.primary { border-color: var(--doing); background: var(--doing); color: var(--bg); font-weight: 550; }
 .shareActions button:disabled { opacity: .55; cursor: progress; }
 .shareStatus { min-height: 1.5em; margin: 10px 0 0; color: var(--muted); }
 .shareStatus.error { color: var(--conflict); }

@@ -27,7 +27,7 @@
   const I18N = {
     ru: {
       overview: "Сводка графа", theme: "Сменить тему", full: "Во весь экран (F)", left: "Осталось",
-      stagesDone: "Пройдено стадий", needsYou: "Ждут вас",
+      stagesDone: "Пройдено стадий", needsYou: "Ждут вас", needsAnswer: "Ждут ответа",
       title: "Граф", archived: "В архиве",
       state: { "wait-me": "Ждёт ответа", doing: "В работе", review: "На ревью", ready: "Можно начать", blocked: "Ждёт других", done: "Готово",
         todo: "Не начата" },
@@ -117,7 +117,7 @@
     },
     en: {
       overview: "Graph overview", theme: "Switch theme", full: "Full screen (F)", left: "Remaining",
-      stagesDone: "Stages reached", needsYou: "Waiting",
+      stagesDone: "Stages reached", needsYou: "Waiting", needsAnswer: "Waiting",
       title: "Graph", archived: "Archived",
       state: { "wait-me": "Waiting for an answer", doing: "In progress", review: "In review", ready: "Ready to start", blocked: "Waiting on others",
         done: "Done", todo: "Not started" },
@@ -325,7 +325,7 @@
     const waiting = G.items.filter(function (it) { return it.state === "wait-me" && !it.answered; });
     const attention = $("attention");
     attention.hidden = !waiting.length;
-    attention.textContent = "⚑ " + tr.needsYou + " " + waiting.length;
+    attention.textContent = "⚑ " + (SNAP ? tr.needsAnswer : tr.needsYou) + " " + waiting.length;
     const conflicts = (G.conflicts || []).filter(liveConflict);
     $("conflicts").hidden = !conflicts.length;
     $("conflicts").textContent = "⚠ " + tr.conflicts + " " + conflicts.length;

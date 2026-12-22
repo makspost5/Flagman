@@ -188,6 +188,10 @@ func TestSnapshotPageInBrowser(t *testing.T) {
 	if !says(html, "· 1 ч", "· 1 h") || says(html, "· 3 д", "· 3 d") {
 		t.Error("the status age is not as of the snapshot")
 	}
+	// Nobody answers from a snapshot: the waiting count is not addressed to the viewer.
+	if strings.Contains(html, "Ждут вас") {
+		t.Error("the snapshot says the items wait for the viewer")
+	}
 	if regexp.MustCompile(`href="/(g/|\?scope)`).MatchString(html) {
 		t.Error("a link leads to the hub's pages")
 	}
