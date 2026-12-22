@@ -339,7 +339,14 @@ function done(v) { document.getElementById("out").textContent = v; }
   b.click();
   (function shot(m) {
     var c = d.querySelector(".sharePreview canvas"), st = d.querySelector(".shareStatus");
-    if (c) { done(c.width + "x" + c.height); return; }
+    if (c) {
+      d.querySelector(".shareClose").click();
+      setTimeout(function () { // the dialog's close event comes after the click
+        var back = !d.getElementById("list").hidden && localStorage.getItem("fm-tab") === "list";
+        done(c.width + "x" + c.height + (back ? "" : " tab not restored"));
+      }, 200);
+      return;
+    }
     if (st && st.classList.contains("error")) { done("error " + st.textContent); return; }
     if (m < 150) setTimeout(function () { shot(m + 1); }, 50); else done("no picture");
   })(0);

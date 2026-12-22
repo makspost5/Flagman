@@ -31,6 +31,8 @@
       }).map(function (e) { e.body = null; return e; });
     }
     out.entries = entries;
+    // The graph's address on the hub: the people the file is for cannot open it.
+    if (out.graph) delete out.graph.url;
     const inner = out.snapshot && out.snapshot.snapshot;
     if (!parts.history) {
       out.item_changes = [];
@@ -252,11 +254,11 @@
   }
 
   // attach wires the page's Share button. page: {graphId, root, pageURL, lang(), head(), svg(),
-  // hasSubs(), showGraph()}.
+  // hasSubs(), showGraph() -> a function that puts the page's view back, or nothing}.
   function attach(page) {
     const button = document.getElementById("share");
     if (!button) return;
-    let dialog = null, ui = null, canvas = null;
+    let dialog = null, ui = null, canvas = null, restore = null;
     function build() {
       dialog = el("dialog", "shareDialog");
       dialog.setAttribute("aria-labelledby", "shareTitle");
@@ -286,6 +288,7 @@
       const status = el("p", "shareStatus");
       status.setAttribute("role", "status");
       dialog.append(bar, lead, preview, parts, actions, status);
+      dialog.addEventListener("close", function () { if (restore) { restore(); restore = null; } });
       document.body.append(dialog);
       ui = { heading: heading, close: close, lead: lead, preview: preview, legend: legend, boxes: boxes,
         copy: copy, pic: pic, html: html, status: status };
@@ -344,7 +347,8 @@
     function drawPreview() {
       canvas = null;
       ui.preview.replaceChildren();
-      if (page.showGraph) page.showGraph(); // a hidden graph (the List tab) has no size to draw
+      // A hidden graph (the List tab) has no size to draw: show it while the dialog is open.
+      if (page.showGraph && !restore) restore = page.showGraph() || null;
       const svg = page.svg();
       if (!svg) return Promise.reject(new Error("no graph yet"));
       const head = page.head();
