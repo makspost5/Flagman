@@ -369,7 +369,7 @@ class HubEndToEndTest(unittest.TestCase):
         out = self.fm("hub", "publish", TASK)
         self.assertIn("ok: %s is on the hub: %s" % (TASK, m.group(1)), out)
         _wait_for("A and B on the hub", lambda: [
-            it["id"] for it in self.snapshot(bob, gid)["snapshot"]["items"]] == ["A", "B"])
+            it["id"] for it in self.snapshot(bob, gid)["snapshot"].get("items") or []] == ["A", "B"])
 
         self.fm(TASK, "start", "A")  # sent by the sync fm starts after the write
         _wait_for("A doing on the hub",
