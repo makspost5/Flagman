@@ -19,9 +19,13 @@ import sys
 import time
 from pathlib import Path
 
-CONFIG_KEYS = ("hub", "notes", "ca_file")
+CONFIG_KEYS = ("hub", "notes", "publish", "ca_file")
 NOTES_POLICIES = ("manual", "agent", "agent-confirm")
 DEFAULT_NOTES = "agent-confirm"
+PUBLISH_POLICIES = ("auto", "manual")  # auto: a new graph goes to the hub by itself
+DEFAULT_PUBLISH = "auto"
+PUBLISH_AUTO_LINE = ("new graphs go to this hub by themselves; to publish only on request: "
+                     "fm hub config publish=manual")
 CREDENTIALS_VERSION = 1
 TOKEN = re.compile(r"^[\x21-\x7e]{1,1024}\Z")  # not $: it lets a final newline through
 _ENTROPY = b"flagman hub credentials v1"  # DPAPI optional entropy: ties blobs to this use
@@ -150,6 +154,11 @@ def save_config(config: dict) -> None:
 def notes_policy(config: dict | None) -> str:
     value = (config or {}).get("notes")
     return value if value in NOTES_POLICIES else DEFAULT_NOTES
+
+
+def publish_policy(config: dict | None) -> str:
+    value = (config or {}).get("publish")
+    return value if value in PUBLISH_POLICIES else DEFAULT_PUBLISH
 
 
 # ---------------------------------------------------------------- credentials.json

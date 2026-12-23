@@ -15,6 +15,17 @@ All notable changes to Flagman are listed here. The format follows
   update while you have not decided, and `fm hub autostart on` and `off` change it. No admin
   rights, no window
   ([Start at login](docs/hub/local.md#start-at-login)).
+- With a hub set up, a new graph goes to it by itself: `fm TASK init` and `fm TASK import` into a
+  folder without a graph publish it and print its link. Without a sign-in, or while the hub
+  cannot be reached, it waits and goes with the next sync. `fm hub config publish=manual` keeps
+  the old way, publishing only with `fm hub publish`; `fm hub login` and `fm hub install` say
+  which way is on.
+- `fm TASK open` opens a published graph's hub page; `--local` opens the page in the folder.
+
+### Changed
+
+- **New graphs are published by default** while a hub is set up (`publish=auto`). To keep a
+  team hub to the graphs you publish yourself, run `fm hub config publish=manual`.
 
 ### Fixed
 

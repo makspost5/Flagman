@@ -134,7 +134,7 @@ class ConfigTests(HubTestCase):
         self.assertEqual(self.config(), {"notes": "agent", "ca_file": str(ca.resolve())})
         code, out, _ = run(["hub", "config"])
         self.assertEqual(out.splitlines(),
-                         ["hub=", "notes=agent", "ca_file=%s" % ca.resolve()])
+                         ["hub=", "notes=agent", "publish=auto", "ca_file=%s" % ca.resolve()])
         code, out, _ = run(["hub", "config", "ca_file="])
         self.assertEqual(code, 0)
         self.assertEqual(self.config(), {"notes": "agent"})

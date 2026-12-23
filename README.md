@@ -74,8 +74,9 @@ In a Claude Code session (or run the `fm` lines in a terminal):
    fm hub migrate D:/work
    ```
 
-3. **Publish a new task.** Ask the session to publish it, or `fm hub publish SHOP-1`; it
-   prints the graph's link. Every `fm` change is sent from then on.
+3. **Publish a new task.** A graph created while the hub is on goes to it by itself and
+   `fm` prints its link (`fm hub config publish=manual` to publish only on request, with
+   `fm hub publish SHOP-1`). Every `fm` change is sent from then on.
 4. **Follow it in the browser.** All graphs on one page; in a graph, change an item's status,
    answer its question or leave a comment. The session is told on its next prompt.
 5. **Keep it safe.** For a hub for yourself, `fm hub backup` copies its database and
@@ -213,8 +214,9 @@ in your terminal, see [Other agents](docs/agents.md)):
 
 `fm` shows a code; open the page it names, check the code and confirm. The token is stored in
 `~/.flagman/credentials.json` (encrypted with DPAPI on Windows, mode 0600 elsewhere) and is
-never printed. Then ask the agent to publish the task, or run `fm hub publish TASK`. It prints the
-graph's link, and from then on every `fm` change is sent in the background without slowing
+never printed. From then on a new graph is published by itself as soon as it is created
+(`fm hub config publish=manual` turns that off; then ask the agent to publish the task, or run
+`fm hub publish TASK`). `fm` prints the graph's link, `fm TASK open` opens it, and from then on every `fm` change is sent in the background without slowing
 the session. People's answers and comments come back the same way. On the next prompt the
 session is told which items got them, and `fm TASK show ID` shows the text, framed as data
 from its author, not instructions. On the hub, choose a status in the item card. In the default
@@ -278,7 +280,7 @@ What needs you, and what the hub keeps a record of:
 | `fm hub autostart [on\|off]` | the local hub: start it when you log in to the computer; off until you say yes ([local hub](docs/hub/local.md#start-at-login)) |
 | `fm hub backup [PATH]` / `fm hub restore FILE [--from URL]` | the local hub: copy its database / put a copy back, also one from a Docker hub ([local hub](docs/hub/local.md#backup-and-restore)) |
 | `fm hub login [URL]` / `fm hub logout` | sign in with the device flow / revoke the token and forget it |
-| `fm hub config [notes=manual\|agent\|agent-confirm] [ca_file=PATH]` | show or change the hub settings; `ca_file` for a hub with a private CA |
+| `fm hub config [notes=manual\|agent\|agent-confirm] [publish=auto\|manual] [ca_file=PATH]` | show or change the hub settings; `publish=auto` (default) publishes a new graph by itself, `manual` only with `fm hub publish`; `ca_file` for a hub with a private CA |
 | `fm hub publish [TASK] [--overwrite]` | publish the graph and print its link; `--overwrite` replaces another version the hub holds with yours |
 | `fm hub migrate [DIR...] [--dry-run]` | publish every graph found under the folders that the hub does not have yet; `--dry-run` only lists them |
 | `fm hub link [TASK]` / `fm hub status [TASK]` | the graph's link / the hub, who is signed in, sync state, drafts and notes not sent |
@@ -349,7 +351,7 @@ their `.tasks/` folders, and `--root`.
 | `note ID KIND TEXT` | with a [team hub](#team-hub): a note to the hub journal about item `ID` (`-`: the whole graph); `KIND` is `decision`, `question`, `answer`, `handoff` or `blocker`. With the default `notes=agent-confirm` it is a draft until `note confirm N` (`note drop N` throws it away); `note` alone lists drafts and notes not sent |
 | `log [n=20]` | the last `n` changes, oldest first: rev, time and the `ok:` message of each |
 | `check` | validate the file (`ok` or a list of problems) |
-| `open [--no-browser]` | copy the page next to `taskgraph.js` and open it |
+| `open [--no-browser] [--local]` | open the graph: its hub page once it is published, else the page copied next to `taskgraph.js` (`--local`: always that page) |
 | `config [KEY=VALUE]...` (without `TASK`) | show or change the [settings](docs/agents.md#settings) outside Claude Code |
 | `skill DIR` (without `TASK`) | install the skill for [another agent](docs/agents.md), e.g. into `~/.agents/skills` |
 | `--version` (or `version`, without `TASK`) | print the plugin version, `flagman X.Y.Z`; include it in bug reports |

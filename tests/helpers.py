@@ -1,9 +1,11 @@
 """Shared test helpers: sys.path setup and sample graphs."""
 from __future__ import annotations
 
+import atexit
 import os
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 from unittest import mock
 
@@ -22,6 +24,11 @@ def _of_an_agent(name: str) -> bool:
 # the tests may run inside an agent's session: its variables would change what fm does
 for _name in [n for n in os.environ if _of_an_agent(n)]:
     del os.environ[_name]
+
+# never the person's own ~/.flagman: with their hub on, a test graph would be published there
+_HOME = tempfile.mkdtemp(prefix="fm-tests-home-")
+atexit.register(shutil.rmtree, _HOME, True)
+os.environ.update(HOME=_HOME, USERPROFILE=_HOME)
 
 
 def make_graph(lang: str = "en") -> dict:

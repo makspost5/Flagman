@@ -142,6 +142,7 @@ def _login(rest: list[str], out, err, user_agent: str) -> int:
             creds = hubhome.load_credentials() or {}
             login = (creds.get("user") or {}).get("login")
             _say(out, "ok: signed in to %s%s" % (url, " as @%s" % login if login else ""))
+            _publish_notice(out)
             return 0
     client = _client(url, config, user_agent)
     _check_hub(client, url)
@@ -189,7 +190,14 @@ def _login(rest: list[str], out, err, user_agent: str) -> int:
     if user and user.get("login"):
         who = " as @%s" % user["login"] + (" (%s)" % user["name"] if user.get("name") else "")
     _say(out, "ok: signed in to %s%s" % (url, who))
+    _publish_notice(out)
     return 0
+
+
+def _publish_notice(out) -> None:
+    """Under publish=auto a new graph goes to the hub by itself: say so where the hub is set."""
+    if hubhome.publish_policy(hubhome.load_config()) == "auto":
+        _say(out, hubhome.PUBLISH_AUTO_LINE)
 
 
 def plain_http(url: str) -> bool:
@@ -322,13 +330,15 @@ def _config(rest: list[str], out) -> int:
             value = config.get(key)
             if key == "notes":
                 value = hubhome.notes_policy(config)
+            elif key == "publish":
+                value = hubhome.publish_policy(config)
             _say(out, "%s=%s" % (key, "" if value is None else value))
         return 0
     changes: dict = {}
     for arg in rest:
         key, sep, value = arg.partition("=")
         if not sep:
-            raise HubUsage("config takes KEY=VALUE (keys: notes, ca_file)")
+            raise HubUsage("config takes KEY=VALUE (keys: notes, publish, ca_file)")
         if key in changes:
             raise HubUsage("'%s=' given more than once" % key)
         changes[key] = _config_value(key, value)
@@ -349,6 +359,11 @@ def _config_value(key: str, value: str):
         if value not in hubhome.NOTES_POLICIES:
             raise HubUsage("notes must be one of: %s" % ", ".join(hubhome.NOTES_POLICIES))
         return value
+    if key == "publish":
+        if value not in hubhome.PUBLISH_POLICIES:
+            raise HubUsage("publish must be one of: %s"
+                           % ", ".join(hubhome.PUBLISH_POLICIES))
+        return value
     if key == "ca_file":
         if value == "":
             return None
@@ -359,4 +374,4 @@ def _config_value(key: str, value: str):
         return str(path)
     if key == "hub":
         raise HubUsage("the hub URL is set by: fm hub login URL")
-    raise HubUsage("unknown key '%s' (keys: notes, ca_file)" % key)
+    raise HubUsage("unknown key '%s' (keys: notes, publish, ca_file)" % key)

@@ -49,7 +49,8 @@ usage: fm [--root DIR] TASK COMMAND [ARGS]   (arguments are key=value)
          decision, question, answer, handoff or blocker
   note | note confirm N... | note drop N...    drafts of notes and the notes not sent yet
   log [n=20]              the last changes, oldest first
-  open [--no-browser]     copy the page next to taskgraph.js and open it
+  open [--no-browser] [--local]  open the graph: its hub page once published, else the
+                          page copied next to taskgraph.js (--local: always that one)
 """
 
 # hubcli.COMMANDS and GRAPH_COMMANDS, without importing it
@@ -540,8 +541,14 @@ def _page_bytes() -> bytes:
 
 
 def _cmd_open(folder: Path, args: list[str], out) -> int:
-    if any(a != "--no-browser" for a in args):
-        raise UsageError("open takes only --no-browser")
+    if any(a not in ("--no-browser", "--local") for a in args):
+        raise UsageError("open takes only --no-browser and --local")
+    url = None if "--local" in args else _hub_url(folder)
+    if url:
+        out.write("%s\n" % url)
+        if "--no-browser" not in args:
+            webbrowser.open(url)
+        return 0
     if not PAGE_TEMPLATE.is_file():
         raise GraphError("page template not found: %s" % PAGE_TEMPLATE)
     target = folder / "taskgraph.html"
@@ -553,6 +560,31 @@ def _cmd_open(folder: Path, args: list[str], out) -> int:
     if "--no-browser" not in args:
         webbrowser.open(target.resolve().as_uri())
     return 0
+
+
+def _hub_url(folder: Path) -> str | None:
+    """The graph's hub page when it is published on the hub fm uses now, else None."""
+    if not store.hub_on():
+        return None
+    try:
+        from . import hubhome, hubstate
+        config = hubhome.load_config() or {}
+        entry = hubstate.find(hubstate.load_registry(), folder)
+    except Exception:  # ~/.flagman unreadable: the local page still opens
+        return None
+    if entry is None or entry.get("hub") != config.get("hub"):
+        return None
+    url = entry.get("url")
+    return url if isinstance(url, str) and url.lower().startswith(("https://", "http://")) \
+        else None
+
+
+def _auto_publish(folder: Path, out, err) -> None:
+    """A new graph while the hub is on: hubsync.auto_publish decides (publish=auto)."""
+    if not store.hub_on():
+        return
+    from . import hubsync
+    hubsync.auto_publish(folder, out, err, "flagman-fm/%s" % _plugin_version())
 
 
 def _refresh_page(folder: Path) -> None:
@@ -668,6 +700,7 @@ def _run(argv: list[str], cwd: str, out, err) -> int:
     handler = _cmd_init if command == "init" else _UPDATE_COMMANDS[command]
     if command == "sub":
         handler = functools.partial(_cmd_sub, err=err)
+    new_graph = command in ("init", "import") and not (folder / store.FILE).exists()
     try:
         graph, msg = handler(folder, rest)
     except LinkedItem as exc:
@@ -675,6 +708,8 @@ def _run(argv: list[str], cwd: str, out, err) -> int:
                          "fm %s sub %s -" % (exc.iid, exc.what, task, exc.iid)) from None
     _refresh_page(folder)
     out.write("ok: %s (rev %d)\n" % (msg, graph["task"]["rev"]))
+    if new_graph:
+        _auto_publish(folder, out, err)
     return 0
 
 
