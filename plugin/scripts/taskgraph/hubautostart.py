@@ -313,7 +313,8 @@ def _linux_enable(p) -> None:
     unit.write_text("# Written by fm hub autostart on; to turn it off: fm hub autostart off\n"
                     "[Unit]\nDescription=Flagman local hub\n\n"
                     "[Service]\nExecStart=/bin/sh %s\n"
-                    "KillMode=process\n\n"  # a browser the hub opened outlives it
+                    # a browser the hub opened outlives it, and does not take it along
+                    "KillMode=process\nOOMPolicy=continue\n\n"
                     "[Install]\nWantedBy=default.target\n" % _quote(str(_shell_launcher(p))), encoding="utf-8")
     try:
         _systemctl("enable", UNIT)

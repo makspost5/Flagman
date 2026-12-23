@@ -4,6 +4,7 @@ import (
 	"errors"
 	"html"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -36,21 +37,32 @@ func TestOpenThroughAFile(t *testing.T) {
 }
 
 func TestOldFilesGo(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "a [b] c") // not a pattern
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	keep := filepath.Join(dir, "hub.db")
 	if err := os.WriteFile(keep, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var first, second string
-	_ = throughFile(link, dir, func(path string) error { first = path; return nil })
-	_ = throughFile(link, dir, func(path string) error { second = path; return nil })
-	if first == second {
-		t.Fatal("the same name twice: a browser may show the old page")
+	var files []string
+	open := func(path string) error { files = append(files, path); return nil }
+	for range 2 {
+		if err := throughFile(link, dir, open); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if _, err := os.Stat(first); !errors.Is(err, os.ErrNotExist) {
+	long := time.Now().Add(-time.Hour)
+	if err := errors.Join(os.Chtimes(files[0], long, long), os.Chtimes(keep, long, long)); err != nil {
+		t.Fatal(err)
+	}
+	if err := throughFile(link, dir, open); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(files[0]); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the used file stays: %v", err)
 	}
-	for _, p := range []string{second, keep} {
+	for _, p := range []string{files[1], files[2], keep} { // a browser may still be reading files[1]
 		if _, err := os.Stat(p); err != nil {
 			t.Fatal(err)
 		}
@@ -74,9 +86,6 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	case "fail":
 		os.Exit(3)
-	case "hang":
-		time.Sleep(20 * time.Second)
-		os.Exit(0)
 	}
 	os.Exit(m.Run())
 }
@@ -86,33 +95,40 @@ func TestRunOpener(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []struct {
-		mode string
-		wait time.Duration
-		ok   bool
-	}{
-		{"ok", 15 * time.Second, true},
-		{"fail", 15 * time.Second, false},
-		{"hang", 300 * time.Millisecond, true}, // xdg-open may live as long as the browser
-	} {
-		t.Setenv("FLAGMAN_TEST_OPENER", c.mode)
-		start := time.Now()
-		if err := run(c.wait, nil, self, "page.html"); (err == nil) != c.ok {
-			t.Errorf("%s: %v", c.mode, err)
-		}
-		if d := time.Since(start); c.mode == "hang" && d > 10*time.Second {
-			t.Errorf("waited %v for a program that does not end", d)
+	for mode, ok := range map[string]bool{"ok": true, "fail": false} {
+		t.Setenv("FLAGMAN_TEST_OPENER", mode)
+		if err := within(time.Minute, exec.Command(self, "page.html").Run); (err == nil) != ok {
+			t.Errorf("%s: %v", mode, err)
 		}
 	}
-	if err := run(15*time.Second, nil, filepath.Join(t.TempDir(), "no-such-program")); err == nil {
-		t.Error("a missing program is not an error")
+}
+
+// xdg-open may live as long as the browser it started.
+func TestWithinDoesNotWaitForever(t *testing.T) {
+	end := make(chan struct{})
+	defer close(end)
+	if err := within(10*time.Millisecond, func() error { <-end; return errors.New("late") }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAppleScript(t *testing.T) {
+	got, err := appleScript("http://127.0.0.1:8780/auth/local?code=a-b_c")
+	if err != nil || got != `open location "http://127.0.0.1:8780/auth/local?code=a-b_c"`+"\n" {
+		t.Fatalf("%q %v", got, err)
+	}
+	for _, bad := range []string{`http://x/" & (do shell script "id") & "`, `http://x/\`, "http://x/\nbeep"} {
+		if s, err := appleScript(bad); err == nil {
+			t.Errorf("%q became %q", bad, s)
+		}
 	}
 }
 
 // systemd starts the hub before the desktop is there, so its own environment has no display;
 // the desktop tells the user's systemd about it later.
 func TestDisplay(t *testing.T) {
-	desktop := "HOME=/home/x\nDISPLAY=:0\nWAYLAND_DISPLAY=wayland-0\nXAUTHORITY=/run/user/1000/auth\n"
+	desktop := "HOME=/home/x\nDISPLAY=:0\nWAYLAND_DISPLAY=wayland-0\nXAUTHORITY=/run/user/1000/auth\n" +
+		"KDE_SESSION_VERSION=6\nXDG_DATA_DIRS=/usr/share:/var/lib/snapd/desktop\nFLAGMAN_HUB_ADDR=x\nODD=$'a\\nb'\n\n"
 	asked := 0
 	show := func(answer string) func() string { return func() string { asked++; return answer } }
 
@@ -122,7 +138,8 @@ func TestDisplay(t *testing.T) {
 	}
 	env, err = withDisplay([]string{"HOME=/home/x", "DISPLAY="}, show(desktop))
 	if got := strings.Join(env, " "); err != nil ||
-		got != "HOME=/home/x DISPLAY= DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XAUTHORITY=/run/user/1000/auth" {
+		got != "HOME=/home/x DISPLAY= HOME=/home/x DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XAUTHORITY=/run/user/1000/auth "+
+			"KDE_SESSION_VERSION=6 XDG_DATA_DIRS=/usr/share:/var/lib/snapd/desktop" {
 		t.Fatalf("from systemd: %q %v", got, err)
 	}
 	if _, err = withDisplay([]string{"HOME=/home/x"}, show("HOME=/home/x\n")); err == nil {

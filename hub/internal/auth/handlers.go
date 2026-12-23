@@ -20,7 +20,8 @@ type pageData struct {
 	Proxy     bool
 	Emergency bool
 	Local     bool
-	Opened    bool // the local hub has just opened the default browser
+	Opened    bool   // the local hub has just opened the default browser
+	Confirm   string // the code of the link it opened: ask before signing this browser in
 	Next      string
 }
 
@@ -82,9 +83,15 @@ var page = template.Must(template.New("signin").Parse(`<!DOCTYPE html>
   {{- if and .Proxy (not .Refused)}}
   <p class="hint" data-ru="Для входа откройте хаб по обычному адресу вашей компании.">This hub signs people in through the company's sign-in proxy. Open it by the hub's usual address.</p>
   {{- end}}
-  {{- if .Local}}
+  {{- if .Confirm}}
+  <p data-ru="Войти в локальный хаб в этом браузере? Продолжайте, только если вы сами только что нажали «Войти» на странице хаба.">Sign this browser in to your local hub? Continue only if you have just pressed Sign in on the hub's page.</p>
+  <form method="post" action="/auth/local">
+    <input type="hidden" name="code" value="{{.Confirm}}">
+    <button type="submit" data-ru="Войти в этом браузере">Sign this browser in</button>
+  </form>
+  {{- else if .Local}}
   {{- if .Opened}}
-  <p role="status" data-ru="Вход открыт в браузере по умолчанию, эту вкладку можно закрыть.">The sign-in is open in your default browser; you can close this tab.</p>
+  <p role="status" data-ru="Продолжите в новой вкладке браузера по умолчанию, эту можно закрыть.">Continue in the new tab of your default browser; you can close this one.</p>
   {{- end}}
   <form method="post" action="/auth/local">
     <input type="hidden" name="next" value="{{.Next}}">
@@ -115,6 +122,10 @@ var page = template.Must(template.New("signin").Parse(`<!DOCTYPE html>
 `))
 
 func (s *Service) render(w http.ResponseWriter, r *http.Request, status int, errMsg string) {
+	s.write(w, status, s.pageData(r, errMsg))
+}
+
+func (s *Service) pageData(r *http.Request, errMsg string) pageData {
 	d := pageData{
 		Error:     errMsg,
 		OIDC:      s.oidc != nil,
@@ -127,6 +138,10 @@ func (s *Service) render(w http.ResponseWriter, r *http.Request, status int, err
 	if id := FromContext(r.Context()); id.Kind == Web {
 		d.User, d.Via = &id.User, id.Via
 	}
+	return d
+}
+
+func (s *Service) write(w http.ResponseWriter, status int, d pageData) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)

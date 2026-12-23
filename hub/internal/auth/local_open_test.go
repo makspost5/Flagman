@@ -23,6 +23,12 @@ func (lh *localHub) press(next string, opts ...reqOpt) *httptest.ResponseRecorde
 	return lh.do("POST", localBase+"/auth/local", url.Values{"next": {next}}.Encode(), opts...)
 }
 
+// confirm presses the button of the page that the opened link shows.
+func (lh *localHub) confirm(link string, opts ...reqOpt) *httptest.ResponseRecorder {
+	_, code, _ := strings.Cut(link, "code=")
+	return lh.do("POST", localBase+"/auth/local", url.Values{"code": {code}}.Encode(), opts...)
+}
+
 func TestLocalOpen(t *testing.T) {
 	lh := newLocalHub(t, nil, t.TempDir())
 	if page := lh.do("GET", localBase+"/signin?next=/g/abc", "").Body.String(); !strings.Contains(page, `action="/auth/local"`) ||
@@ -51,12 +57,61 @@ func TestLocalOpen(t *testing.T) {
 		t.Fatal("the page opened the browser again")
 	}
 
-	in := lh.do("GET", lh.opened[0], "")
+	// Anyone on the machine can press: the opened page must ask, not sign the browser in.
+	for range 2 {
+		ask := lh.do("GET", lh.opened[0], "")
+		if ask.Code != http.StatusOK || len(ask.Result().Cookies()) != 0 || !strings.Contains(ask.Body.String(), `name="code" value="`+code+`"`) {
+			t.Fatalf("the link: %d, cookies %v, %s", ask.Code, ask.Result().Cookies(), ask.Body)
+		}
+	}
+	if rec := lh.confirm(lh.opened[0], withHeader("Origin", "http://127.0.0.1:3000")); rec.Code != http.StatusForbidden || len(rec.Result().Cookies()) != 0 {
+		t.Fatalf("confirmed from another port: %d", rec.Code)
+	}
+	in := lh.confirm(lh.opened[0], ownPage)
 	if in.Code != http.StatusSeeOther || in.Header().Get("Location") != "/g/abc" || cookie(in, "flagman_session_8780") == nil {
-		t.Fatalf("the link: %d %q", in.Code, in.Header().Get("Location"))
+		t.Fatalf("confirm: %d %q", in.Code, in.Header().Get("Location"))
+	}
+	if again := lh.confirm(lh.opened[0], ownPage); again.Code != http.StatusForbidden || len(again.Result().Cookies()) != 0 {
+		t.Fatalf("the link worked twice: %d", again.Code)
 	}
 	if again := lh.do("GET", lh.opened[0], ""); again.Code != http.StatusForbidden {
-		t.Fatalf("the link worked twice: %d", again.Code)
+		t.Fatalf("a used link: %d", again.Code)
+	}
+	if len(lh.opened) != 1 {
+		t.Fatalf("confirming opened the browser: %d", len(lh.opened))
+	}
+}
+
+func TestLocalOpenedLinkExpires(t *testing.T) {
+	lh := newLocalHub(t, nil, t.TempDir())
+	lh.press("/", ownPage)
+	lh.clock.add(LocalLinkTTL + time.Second)
+	if rec := lh.do("GET", lh.opened[0], ""); rec.Code != http.StatusForbidden {
+		t.Errorf("page: %d", rec.Code)
+	}
+	if rec := lh.confirm(lh.opened[0], ownPage); rec.Code != http.StatusForbidden || len(rec.Result().Cookies()) != 0 {
+		t.Errorf("confirm: %d", rec.Code)
+	}
+}
+
+func TestLocalOpenedLinkWhenSignedIn(t *testing.T) {
+	lh := newLocalHub(t, nil, t.TempDir())
+	c := lh.signedIn()
+	lh.press("/g/abc", ownPage) // pressed in another browser
+	rec := lh.do("GET", lh.opened[0], "", withCookies(c))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/g/abc" || len(rec.Result().Cookies()) != 0 {
+		t.Fatalf("%d %q %v", rec.Code, rec.Header().Get("Location"), rec.Result().Cookies())
+	}
+}
+
+// The key makes the link of fm hub open, so nobody else can: it signs in at once.
+func TestLocalLinkOfFmDoesNotAsk(t *testing.T) {
+	lh := newLocalHub(t, nil, t.TempDir())
+	old := lh.signedIn()
+	lh.clock.add(2 * day)
+	rec := lh.do("GET", lh.link(), "", withCookies(old))
+	if got := rec.Result().Cookies(); rec.Code != http.StatusSeeOther || len(got) != 1 || got[0].Value == old.Value {
+		t.Fatalf("%d %v, want one new session", rec.Code, got)
 	}
 }
 
@@ -86,7 +141,7 @@ func TestLocalOpenNextStaysOnTheHub(t *testing.T) {
 	if len(lh.opened) != 1 {
 		t.Fatalf("opened %q", lh.opened)
 	}
-	if to := lh.do("GET", lh.opened[0], "").Header().Get("Location"); to != "/" {
+	if to := lh.confirm(lh.opened[0], ownPage).Header().Get("Location"); to != "/" {
 		t.Fatalf("leads to %q", to)
 	}
 }
@@ -106,6 +161,17 @@ func TestLocalOpenLimit(t *testing.T) {
 	lh.clock.add(time.Minute + time.Second)
 	if rec := lh.press("/", ownPage); rec.Code != http.StatusSeeOther {
 		t.Fatalf("a minute later: %d", rec.Code)
+	}
+	for range 60 { // a program that presses all the time
+		lh.clock.add(30 * time.Second)
+		lh.press("/", ownPage)
+	}
+	if len(lh.opened) > 20 {
+		t.Fatalf("%d tabs in half an hour", len(lh.opened))
+	}
+	lh.clock.add(time.Hour)
+	if rec := lh.press("/", ownPage); rec.Code != http.StatusSeeOther {
+		t.Fatalf("an hour later: %d", rec.Code)
 	}
 }
 
@@ -129,6 +195,7 @@ func TestLocalSignInGo(t *testing.T) {
 	for name, o := range map[string][]reqOpt{
 		"typed or bookmarked": {withHeader("Sec-Fetch-Site", "none"), withHeader("Sec-Fetch-Mode", "navigate")},
 		"another site":        {withHeader("Sec-Fetch-Site", "cross-site"), withHeader("Sec-Fetch-Mode", "navigate")},
+		"another port":        {withHeader("Sec-Fetch-Site", "same-site"), withHeader("Sec-Fetch-Mode", "navigate")},
 		"an old browser":      nil,
 		"a picture":           {withHeader("Sec-Fetch-Site", "same-origin"), withHeader("Sec-Fetch-Mode", "no-cors")},
 		"a prefetch":          {ownLink, withHeader("Sec-Purpose", "prefetch")},
