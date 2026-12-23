@@ -30,7 +30,7 @@ It asks whether the hub is for you or your team's, then does the rest. The same 
 
 ```
 fm hub install --local       # a hub for yourself: download, check the signature, start, sign in
-fm hub open                  # open its pages in the browser, signed in
+fm hub open                  # open its pages in the browser, signed in; bookmark them
 ```
 
 For a team hub, with the address your admin gave you:

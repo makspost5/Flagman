@@ -115,7 +115,14 @@ this section is what the hub does.
   sign-in made with the old one.
 - `fm` reads the key and signs in with it (`/api/v1/local/token`), gets a one-time link that
   signs the browser in (`fm hub open`), and stops the hub (`fm hub stop`); see
-  [protocol](../docs/hub/protocol.md#local-owner). `/signin` says to run `fm hub open`.
+  [protocol](../docs/hub/protocol.md#local-owner).
+- **Sign in** on its pages (`POST /auth/local`, only from the hub's own pages, five times a minute
+  and 20 times an hour) opens a one-time link in the default browser of the user the hub runs as.
+  The answer does not contain the link, and the opened page asks before it signs that browser in, so
+  a press by someone else on the machine signs in nobody. In the audit such a sign-in has the
+  method `local_button`, one by `fm hub open` has `local`.
+- A browser stays signed in for 90 days after its last use, not 12 hours: there is no SSO to sign
+  in again with, and the one person's role does not change.
 
 The key protects the hub from other users of the machine and from web pages, not from programs
 that run as the same user: they can read the key, as they can read the person's files.
@@ -138,7 +145,7 @@ that run as the same user: they can read the key, as they can read the person's 
 | `/g/{id}` | The graph and list update live. Open an item to answer a question, change its status or see its history. The status menu sets completed stages automatically. An item linked to another graph shows that graph's progress and a link to it instead of the status menu, and the graph lists the graphs it is a subgraph of. Use the Notes button beside the zoom controls to read or write notes on the graph or an item. Someone not signed in goes to `/signin` first and comes back. |
 | `/api/v1/info` | Hub and protocol version, limits. No credentials. |
 | `/api/v1/device/code`, `/api/v1/token`, `/api/v1/token/revoke` | Sign-in of `fm` (`POST`), see [protocol](../docs/hub/protocol.md#authentication). |
-| `/api/v1/local/token`, `/api/v1/local/signin-link`, `/api/v1/local/shutdown`, `/auth/local` | Only in the [local mode](#local-mode): `fm` signs in with the owner's key, gets a one-time sign-in link for the browser, and stops the hub, see [protocol](../docs/hub/protocol.md#local-owner). `404` on other hubs. |
+| `/api/v1/local/token`, `/api/v1/local/signin-link`, `/api/v1/local/shutdown`, `/auth/local` | Only in the [local mode](#local-mode): `fm` signs in with the owner's key, gets a one-time sign-in link for the browser, and stops the hub; the **Sign in** button opens such a link in the default browser (`POST /auth/local`), see [protocol](../docs/hub/protocol.md#local-owner). `404` on other hubs. |
 | `/api/v1/me` | The signed-in person: id, login, name and role. |
 | `/api/v1/graphs`, `/api/v1/graphs/{id}`, `/api/v1/graphs/{id}/snapshot` | List the graphs, publish a graph, its metadata and delete, read and replace its snapshot, see [protocol](../docs/hub/protocol.md#snapshots). The hub keeps the last 200 snapshots of each graph. Links to graphs are built from `FLAGMAN_HUB_BASE_URL`; set it behind a proxy, or they use the address and scheme the request came with. |
 | `/api/v1/graphs/{id}/archive` | Owners and web admins can [archive or restore](../docs/hub/protocol.md#put-apiv1graphsidarchive) a graph for the whole team. |
@@ -263,7 +270,8 @@ Group names match with or without Keycloak's leading `/`.
 `@`, in lower case. It is given once and kept; if it is taken, the hub adds a number (`ivan2`).
 People who sign in through OIDC and through the trusted proxy are different people to the hub.
 
-**Sessions.** A browser stays signed in for 12 hours. The session cookie is `HttpOnly`,
+**Sessions.** A browser stays signed in for 12 hours (on a [local hub](#local-mode) for 90 days
+after its last use). The session cookie is `HttpOnly`,
 `SameSite=Lax`, and `Secure` with the `__Host-` prefix when the base URL is `https`; the hub
 stores only a hash of its token. Requests that change something from the web must carry the
 hub's own `Origin`. When the browser sends `Origin: null` or none (an extension can make it),

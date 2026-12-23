@@ -15,6 +15,15 @@ All notable changes to Flagman are listed here. The format follows
   update while you have not decided, and `fm hub autostart on` and `off` change it. No admin
   rights, no window
   ([Start at login](docs/hub/local.md#start-at-login)).
+- **Sign in** on the local hub's pages works without a terminal: the hub opens a tab in your
+  default browser that asks whether to sign it in and brings you to the page you wanted
+  ([Sign in in the browser](docs/hub/local.md#sign-in-in-the-browser)). `fm hub open` works as
+  before.
+
+### Changed
+
+- A browser stays signed in to the local hub for 90 days after its last use, not 12 hours. Team
+  hubs keep 12 hours.
 
 ### Fixed
 

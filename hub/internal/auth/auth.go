@@ -53,6 +53,11 @@ type Config struct {
 // usually one redirect, so sessions are short and an admin's demotion takes effect soon.
 const DefaultSessionTTL = 12 * time.Hour
 
+// LocalSessionTTL is how long a browser stays signed in to the local hub after its last use
+// (local.go). There is no SSO to sign in again with one redirect, and the one person's role
+// never changes.
+const LocalSessionTTL = 90 * 24 * time.Hour
+
 // Kind is how a request is authenticated.
 type Kind int
 
@@ -70,6 +75,8 @@ type Identity struct {
 	// Refused: an anonymous request from someone the trusted proxy signed in but the
 	// allowlist keeps out. The sign-in page tells them so.
 	Refused bool
+
+	expires time.Time // when a web session ends
 }
 
 // SignedIn reports whether the request comes from a known person.
@@ -182,6 +189,9 @@ func New(ctx context.Context, db *sql.DB, cfg Config) (*Service, error) {
 	}
 	if s.cfg.SessionTTL <= 0 {
 		s.cfg.SessionTTL = DefaultSessionTTL
+		if cfg.Local != nil {
+			s.cfg.SessionTTL = LocalSessionTTL
+		}
 	}
 	s.auditLog = store.NewAudit(db, s.log, s.now)
 	s.users = &users{db: db, now: s.now, audit: s.auditLog}
@@ -369,6 +379,7 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 			}
 			return
 		}
+		s.renewLocal(w, r, id)
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, id)))
 	})
 }
@@ -410,12 +421,12 @@ func (s *Service) identify(r *http.Request) (Identity, error) {
 		return Identity{Kind: Bearer, User: user, Via: "token"}, nil
 	}
 	if c, err := r.Cookie(s.cookieName("flagman_session")); err == nil && c.Value != "" {
-		user, issuer, ok, err := s.users.session(r.Context(), c.Value)
+		user, issuer, expires, ok, err := s.users.session(r.Context(), c.Value)
 		if err != nil {
 			return Identity{}, err
 		}
 		if ok && (issuer != issuerLocal || s.cfg.EmergencyPassword != "") {
-			return Identity{Kind: Web, User: user, Via: "session"}, nil
+			return Identity{Kind: Web, User: user, Via: "session", expires: expires}, nil
 		}
 	}
 	if s.fromProxy(r) {

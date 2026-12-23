@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/makspost5/Flagman/hub/internal/auth"
+	"github.com/makspost5/Flagman/hub/internal/browser"
 	"github.com/makspost5/Flagman/hub/internal/config"
 	"github.com/makspost5/Flagman/hub/internal/fsperm"
 	"github.com/makspost5/Flagman/hub/internal/graphs"
@@ -182,6 +183,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, onListen fu
 			KeyFile:  filepath.Join(cfg.DataDir, "local-owner.key"),
 			Owner:    ownerName(),
 			Shutdown: cancel,
+			Open:     func(link string) error { return browser.Open(link, cfg.DataDir) },
 		}
 		log.Info("local mode: the hub serves only this machine; sign in with fm hub open", "url", cfg.BaseURL)
 	}
