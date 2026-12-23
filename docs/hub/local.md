@@ -26,7 +26,8 @@ fm hub install --local
 5. asks whether the hub should start when you log in to the computer ([below](#start-at-login)).
 
 Then `fm hub open` opens the hub's pages in your browser, signed in. The link it prints works once,
-for 2 minutes; run it again for a new one.
+for 2 minutes; run it again for a new one. Bookmark the page: later you need no terminal
+([below](#sign-in-in-the-browser)).
 
 Without network access, download the archive for your machine with `SHA256SUMS` and
 `SHA256SUMS.sig` of the same release (or the offline bundle), put them in one folder and run
@@ -83,6 +84,18 @@ off. On macOS `fm` asks launchd; it may not know of a switch turned off in Login
 On Windows, if you move or remove the Python that `fm` used, `fm hub status` says that autostart is
 broken; `fm hub autostart on` sets it again. Python from the Microsoft Store cannot add startup
 entries: `fm` says so and changes nothing.
+
+## Sign in in the browser
+
+A browser stays signed in for 90 days after you last used the hub in it. If you signed out, or use
+another browser, press **Sign in** on the hub's page: the hub opens a one-time link in your default
+browser, which is then signed in and shows the page you wanted. The tab where you pressed the
+button can be closed.
+
+The button always opens the default browser. To sign in another one, run `fm hub open --print` and
+open the link there. If no browser opens, `fm hub open` in a terminal does the same. On Linux the
+hub needs a desktop session and `xdg-open`, and a browser installed as a snap (Firefox on Ubuntu)
+may refuse the file the hub opens in `~/.flagman`: use `fm hub open` there.
 
 ## What is where
 
@@ -164,6 +177,17 @@ The hub runs in its [local mode](../../hub/README.md#local-mode):
   key their own access list at every start: you, SYSTEM and Administrators, not the entries
   the folders above them pass on (another account or a tool's sandbox account may have one
   on your profile).
+
+The **Sign in** button needs no key, because it signs in nobody who presses it: the link opens in
+your default browser, and the answer to the press does not contain it. Another user of the
+computer who presses it only opens a tab in your browser, at most five times a minute; another
+site cannot press it. On macOS and Linux, where users see each other's command lines, the link goes
+to the browser in a file only you can read.
+
+The browser keeps the sign-in in a cookie of `127.0.0.1`, and browsers send such cookies to every
+port of that address: a server that you open in the same browser at `http://127.0.0.1:PORT` can
+read it, now for as long as the sign-in lasts. Sign out on the hub's page before you open one you
+do not trust.
 
 The key does not protect the hub from programs that run as your user: they can read the key as
 they can read your other files.
