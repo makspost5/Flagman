@@ -90,7 +90,11 @@ var page = template.Must(template.New("signin").Parse(`<!DOCTYPE html>
     <input type="hidden" name="next" value="{{.Next}}">
     <button type="submit" data-ru="{{if .Opened}}Открыть ещё раз{{else}}Войти{{end}}">{{if .Opened}}Open again{{else}}Sign in{{end}}</button>
   </form>
+  {{- if .Opened}}
+  <p class="hint" data-ru="Ничего не открылось? Выполните в терминале fm hub open.">Nothing opened? Run <code>fm hub open</code> in a terminal.</p>
+  {{- else}}
   <p class="hint" data-ru="Вход откроется в браузере по умолчанию. Если он не открылся, выполните в терминале fm hub open.">The sign-in opens in your default browser. If it does not, run <code>fm hub open</code> in a terminal.</p>
+  {{- end}}
   {{- end}}
   {{- if .Emergency}}
   <form method="post" action="/auth/emergency" class="emergency">
