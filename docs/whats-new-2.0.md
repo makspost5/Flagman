@@ -85,8 +85,10 @@ skips what is already there. `fm hub pull` takes a graph back from the hub into 
 - **2.2** lets everyone choose how the graph looks on the hub: contrast, colors, font and card
   size, arrows and card details.
 - **2.3** adds **Share** to a graph's page: a picture of the graph to paste into a chat, and a
-  snapshot page that opens without the hub, for people your hub is not open to. See the
-  [CHANGELOG](../CHANGELOG.md).
+  snapshot page that opens without the hub, for people your hub is not open to.
+- **2.4** makes the hub the default: a new graph is published as soon as it is created
+  (`fm hub config publish=manual` to turn that off), the local hub can start at login, and its
+  pages sign you in without a terminal. See the [CHANGELOG](../CHANGELOG.md).
 
 ## Read next
 

@@ -9,7 +9,7 @@ name: flagman
 
 services:
   hub:
-    image: ${FLAGMAN_HUB_IMAGE:-ghcr.io/makspost5/flagman-hub:2.3}
+    image: ${FLAGMAN_HUB_IMAGE:-ghcr.io/makspost5/flagman-hub:2.4}
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
