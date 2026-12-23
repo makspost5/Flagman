@@ -397,6 +397,56 @@ class InstallAutostartTests(LocalTestCase):
         self.assertEqual((self.asked, self.decision()), ([], False))
         self.assertNotIn("enable", self.auto.calls)
 
+    def test_update_leaves_what_the_system_turned_off(self):
+        self.on_terminal("y")
+        self.asked.clear()
+        self.auto.calls.clear()
+        self.auto.now = "blocked"
+        code, out, err = self.on_terminal("y")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual((self.asked, self.auto.calls, self.auto.now), ([], [], "blocked"))
+        self.assertIn("startup settings", out)
+
+    def test_the_flag_is_a_yes_also_when_the_system_turned_it_off(self):
+        self.on_terminal("y")
+        self.auto.calls.clear()
+        self.auto.now = "blocked"
+        self.install("--local", "--release", VERSION, "--autostart")
+        self.assertEqual(self.auto.calls, ["enable"])
+
+    def test_update_repairs_a_broken_entry(self):
+        self.on_terminal("y")
+        self.auto.now = "broken"
+        self.install("--local", "--release", VERSION)
+        self.assertEqual(self.auto.now, "on")
+
+    def test_a_yes_without_its_entry_is_asked_again(self):
+        # config.json came from another computer, or the person removed the entry by hand
+        self.on_terminal("y")
+        self.asked.clear()
+        self.auto.calls.clear()
+        self.auto.now = "off"
+        code, out, err = self.install("--local", "--release", VERSION)
+        self.assertEqual((code, err, self.auto.calls), (0, "", []))
+        self.assertIsNone(self.decision())  # so the hook asks too
+        hubhome.save_config(dict(hubhome.load_config(), autostart=True))
+        self.on_terminal("n")
+        self.assertEqual(len(self.asked), 1)
+        self.assertNotIn("enable", self.auto.calls)
+        self.assertIs(self.decision(), False)
+
+    def test_ctrl_c_at_the_question_decides_nothing(self):
+        code, out, err = self.on_terminal(KeyboardInterrupt())
+        self.assertEqual((code, err), (0, ""))
+        self.assertIsNone(self.decision())
+        self.assertEqual(self.auto.calls, [])
+
+    def test_config_that_cannot_be_saved_does_not_fail_the_install(self):
+        with mock.patch.object(hublocal, "_save_autostart", side_effect=hubhome.HomeError("disk full")):
+            code, out, err = self.install("--local", "--release", VERSION, "--autostart")
+        self.assertEqual(code, 0)
+        self.assertIn("warning: disk full", err)
+
     def test_failed_registration_does_not_fail_the_install(self):
         self.auto.fails = True
         code, out, err = self.install("--local", "--release", VERSION, "--autostart")
@@ -658,6 +708,21 @@ class StartRaceTests(ProcessTestCase):
         self.assertEqual(hublocal.start_hub(p), self.url)
         self.assertEqual(p.pid.read_text(), "77\n")  # the winner's, not the one that ended
 
+    def test_start_waits_for_a_hub_that_is_starting(self):
+        # the usual order: the autostart's process is alive and does not answer yet
+        p = hublocal.paths()
+        p.pid.write_text("77\n")
+        waits = []
+
+        def sleep(seconds):
+            waits.append(seconds)
+            self.up = len(waits) >= 3
+        with mock.patch.object(hublocal, "_pid_alive", lambda pid: pid == 77), \
+                mock.patch.object(hublocal, "_sleep", sleep):
+            self.assertEqual(hublocal.start_hub(p), self.url)
+        self.assertEqual(self.spawned, [])
+        self.assertEqual(p.pid.read_text(), "77\n")
+
     def test_start_that_fails_alone_is_an_error(self):
         p = self.lose(winner_answers=False)
         with self.assertRaisesRegex(hublocal.HubFailure, "stopped right after it started"):
@@ -705,6 +770,12 @@ class AutostartCommandTests(ProcessTestCase):
         self.assertEqual(code, 1)
         self.assertIn("fm hub install --local", err)
         self.assertEqual(self.auto.calls, [])
+
+    def test_off_without_a_hub_writes_nothing(self):
+        hubhome.config_path().unlink()
+        code, out, err = run(["hub", "autostart", "off"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertFalse(hubhome.hub_enabled())  # the hooks would think there is a hub
 
     def test_status_shows_autostart(self):
         for up in (True, False):

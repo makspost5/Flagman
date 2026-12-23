@@ -115,6 +115,21 @@ class WindowsTests(AutostartCase):
             hubautostart.enable(self.p)
         self.assertEqual(hubautostart.state(self.p), "off")
 
+    def test_store_python(self):
+        # its registry writes go to a private copy that Windows does not read at login
+        store = r"C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__q"
+        with mock.patch.object(sys, "base_prefix", store):
+            with self.assertRaisesRegex(HubFailure, "Microsoft Store.*python.org"):
+                hubautostart.enable(self.p)
+        self.assertEqual(hubautostart.state(self.p), "off")
+
+    def test_a_command_too_long_for_the_run_key(self):
+        self.patch(hubautostart, "_pythonw", lambda: Path("C:/" + "p" * 250 + "/pythonw.exe"))
+        with self.assertRaisesRegex(HubFailure, "260"):
+            hubautostart.enable(self.p)
+        self.assertEqual(hubautostart.state(self.p), "off")
+        self.assertFalse((self.p.root / "autostart.pyw").exists())
+
     def _home_dir(self):
         return self.p.root.parent
 
@@ -124,12 +139,23 @@ class LauncherTests(AutostartCase):
 
     system = "windows"
 
-    def launch(self, env=None):
+    def launch(self, env=None, ends=None, meanwhile=None):
+        """Run the launcher; its hub ends with the code `ends` (None: it keeps running)."""
         calls = []
+
+        class Hub:
+            pid = 4242
+
+            def wait(self, timeout):
+                if meanwhile:
+                    meanwhile()
+                if ends is None:
+                    raise subprocess.TimeoutExpired("flagman-hub", timeout)
+                return ends
 
         def popen(args, **kw):
             calls.append((args, kw))
-            return mock.Mock(pid=4242)
+            return Hub()
         path = str(self.p.root / "autostart.pyw")
         with mock.patch.object(subprocess, "Popen", popen), mock.patch.dict(os.environ, env or {}):
             exec(compile(hubautostart.LAUNCHER, path, "exec"), {"__file__": path, "__name__": "__main__"})
@@ -159,6 +185,17 @@ class LauncherTests(AutostartCase):
             self.assertEqual(self.launch(), [])
         self.assertEqual(self.p.pid.read_text(), "7\n")
 
+    def test_launcher_whose_hub_lost_the_port_gives_hub_pid_back(self):
+        hublocal.write_env(self.p, self.free_port())
+        self.p.pid.write_text("77\n")
+        self.launch(ends=1)
+        self.assertEqual(self.p.pid.read_text(), "77\n")
+        self.p.pid.unlink()
+        self.launch(ends=1)
+        self.assertFalse(self.p.pid.exists())
+        self.launch(ends=1, meanwhile=lambda: self.p.pid.write_text("88\n"))  # fm wrote its own since
+        self.assertEqual(self.p.pid.read_text(), "88\n")
+
     def test_launcher_drops_the_persons_settings(self):
         hublocal.write_env(self.p, self.free_port())
         (_, kw), = self.launch({"FLAGMAN_HUB_OIDC_ISSUER": "https://x", "FLAGMAN_HUB_LOCAL": "0", "KEEP": "1"})
@@ -171,23 +208,85 @@ class LauncherTests(AutostartCase):
         self.assertEqual(self.launch(), [])
 
 
+class ShellLauncherTests(AutostartCase):
+    """autostart.sh itself (macOS and Linux), with a hub that writes down how it was started."""
+
+    system = "linux"
+
+    def setUp(self):
+        super().setUp()
+        self.script = self.p.root / "autostart.sh"
+        helpers.write_script(self.script, hubautostart.SHELL_LAUNCHER)
+        helpers.write_script(self.p.root / "bin" / "flagman-hub",
+                             '#!/bin/sh\necho "started $1 $$"\nenv | grep ^FLAGMAN_HUB_\n')
+
+    def launch(self, **env):
+        subprocess.run([helpers.find_bash(), self.script.as_posix()], env=dict(os.environ, **env), check=True,
+                       cwd=str(self.tmp), timeout=60)
+        return self.p.log.read_text(encoding="utf-8") if self.p.log.exists() else ""
+
+    def test_starts_the_hub_with_its_own_settings_only(self):
+        log = self.launch(FLAGMAN_HUB_OIDC_ISSUER="https://x", FLAGMAN_HUB_DATA_DIR="/elsewhere")
+        lines = log.splitlines()
+        self.assertEqual(lines[0], "started serve " + self.p.pid.read_text().strip())  # exec: one process
+        self.assertEqual(len(lines), 2, log)
+        self.assertTrue(lines[1].startswith("FLAGMAN_HUB_CONFIG="), log)
+        self.assertTrue(lines[1].endswith("/hub.env"), log)
+
+    @unittest.skipUnless(sys.platform == "linux", "needs a process that ps calls flagman-hub")
+    def test_leaves_a_hub_that_fm_just_started(self):
+        name = self.tmp / "flagman-hub"
+        name.symlink_to("/bin/sh")
+        fm = subprocess.Popen([str(name), "-c", "sleep 20; true"])
+        self.addCleanup(fm.wait)
+        self.addCleanup(fm.kill)
+        self.p.pid.write_text("%d\n" % fm.pid)
+        self.assertEqual(self.launch(), "")
+        self.assertEqual(self.p.pid.read_text(), "%d\n" % fm.pid)
+
+    def test_after_a_restart_an_old_pid_is_nobody(self):
+        self.p.pid.write_text("999999\n")
+        self.assertIn("started serve", self.launch())
+
+
 class MacTests(AutostartCase):
     system = "darwin"
+
+    def setUp(self):
+        super().setUp()
+        self.disabled = ""
+        self.patch(hubautostart, "_launchctl_disabled", lambda: self.disabled)
 
     def test_launch_agent(self):
         self.assertEqual(hubautostart.state(self.p), "off")
         hubautostart.enable(self.p)
         path = Path.home() / "Library" / "LaunchAgents" / "io.github.makspost5.flagman-hub.plist"
         plist = plistlib.loads(path.read_bytes())
-        self.assertEqual(plist["ProgramArguments"], [str(self.p.bin), "serve"])
-        self.assertEqual(plist["EnvironmentVariables"], {"FLAGMAN_HUB_CONFIG": str(self.p.env)})
+        self.assertEqual(plist["ProgramArguments"], ["/bin/sh", str(self.p.root / "autostart.sh")])
         self.assertIs(plist["RunAtLoad"], True)
         self.assertNotIn("KeepAlive", plist)
-        self.assertEqual(plist["StandardOutPath"], str(self.p.log))
+        self.assertEqual((self.p.root / "autostart.sh").read_text(encoding="utf-8"), hubautostart.SHELL_LAUNCHER)
         self.assertEqual(hubautostart.state(self.p), "on")
         self.assertTrue(hubautostart.disable(self.p))
         self.assertFalse(path.exists())
+        self.assertFalse((self.p.root / "autostart.sh").exists())
         self.assertFalse(hubautostart.disable(self.p))
+
+    def test_turned_off_in_launchd(self):
+        hubautostart.enable(self.p)
+        for line, state in (('"io.github.makspost5.flagman-hub" => disabled', "blocked"),
+                            ('"io.github.makspost5.flagman-hub" => true', "blocked"),
+                            ('"io.github.makspost5.flagman-hub" => enabled', "on"),
+                            ('"io.github.makspost5.flagman-hub" => false', "on"),
+                            ('"com.example.other" => disabled', "on")):
+            with self.subTest(line=line):
+                self.disabled = "disabled services = {\n\t\t%s\n\t}\n" % line
+                self.assertEqual(hubautostart.state(self.p), state)
+
+    def test_broken(self):
+        hubautostart.enable(self.p)
+        (self.p.root / "autostart.sh").unlink()
+        self.assertEqual(hubautostart.state(self.p), "broken")
 
 
 class LinuxTests(AutostartCase):
@@ -197,44 +296,75 @@ class LinuxTests(AutostartCase):
         super().setUp()
         os.environ.pop("XDG_CONFIG_HOME", None)
         self.units = Path.home() / ".config" / "systemd" / "user"
+        self.unit = self.units / "flagman-hub.service"
+        self.link = self.units / "default.target.wants" / "flagman-hub.service"
         self.calls = []
-        self.patch(hubautostart, "_systemctl", self._systemctl)
 
-    def _systemctl(self, *args):
-        self.calls.append(args)
-        wants = self.units / "default.target.wants"
-        if args[0] == "enable":
-            wants.mkdir(exist_ok=True)
-            (wants / "flagman-hub.service").write_text("")
-        elif args[0] == "disable":
-            (wants / "flagman-hub.service").unlink()
+    def systemd(self):
+        def systemctl(*args):
+            self.calls.append(args)
+            if args[0] == "enable":
+                self.link.parent.mkdir(exist_ok=True)
+                self.link.write_text("")
+            elif args[0] == "disable":
+                self.link.unlink()
+        self.patch(hubautostart, "_systemctl", systemctl)
+
+    def no_systemd(self):
+        """The real _systemctl on a machine without systemctl."""
+        self.patch(subprocess, "run", mock.Mock(side_effect=FileNotFoundError("systemctl")))
 
     def test_systemd_unit(self):
+        self.systemd()
         self.assertEqual(hubautostart.state(self.p), "off")
         hubautostart.enable(self.p)
-        text = (self.units / "flagman-hub.service").read_text(encoding="utf-8")
-        self.assertIn("ExecStart=%s serve\n" % hubautostart._quote(str(self.p.bin)), text)
-        self.assertIn("Environment=%s\n" % hubautostart._quote("FLAGMAN_HUB_CONFIG=%s" % self.p.env), text)
+        text = self.unit.read_text(encoding="utf-8")
+        self.assertIn("ExecStart=/bin/sh %s\n" % hubautostart._quote(str(self.p.root / "autostart.sh")), text)
         self.assertIn("WantedBy=default.target\n", text)
         self.assertNotIn("Restart=", text)
         self.assertEqual(self.calls, [("enable", "flagman-hub.service")])
         self.assertEqual(hubautostart.state(self.p), "on")
-        (self.units / "default.target.wants" / "flagman-hub.service").unlink()
+        self.link.unlink()
         self.assertEqual(hubautostart.state(self.p), "blocked")
-        (self.units / "default.target.wants" / "flagman-hub.service").write_text("")
+        self.link.write_text("")
         self.assertTrue(hubautostart.disable(self.p))
         self.assertEqual(hubautostart.state(self.p), "off")
+        self.assertFalse((self.p.root / "autostart.sh").exists())
 
     def test_quote(self):
         self.assertEqual(hubautostart._quote('/home/a b/50%/"x"\\z'), '"/home/a b/50%%/\\"x\\"\\\\z"')
 
     def test_no_systemd(self):
-        def missing(*args):
-            raise HubFailure("this system has no systemd user services")
-        self.patch(hubautostart, "_systemctl", missing)
+        self.no_systemd()
         with self.assertRaisesRegex(HubFailure, "systemd"):
             hubautostart.enable(self.p)
         self.assertEqual(hubautostart.state(self.p), "off")  # nothing half done is left
+        self.assertFalse(self.unit.exists())
+
+    def test_systemctl_that_fails(self):
+        self.patch(subprocess, "run", lambda *a, **kw: mock.Mock(returncode=1, stderr=b"no user bus\n"))
+        with self.assertRaisesRegex(HubFailure, "no user bus"):
+            hubautostart.enable(self.p)
+
+    def test_a_failed_update_keeps_what_worked(self):
+        self.systemd()
+        hubautostart.enable(self.p)
+        self.no_systemd()
+        self.patch(hubautostart, "_systemctl", self._fail)  # e.g. over ssh, without a user bus
+        with self.assertRaises(HubFailure):
+            hubautostart.enable(self.p)
+        self.assertEqual(hubautostart.state(self.p), "on")
+
+    def _fail(self, *args):
+        raise HubFailure("no user bus")
+
+    def test_disable_without_a_user_bus(self):
+        self.systemd()
+        hubautostart.enable(self.p)
+        self.patch(hubautostart, "_systemctl", self._fail)
+        self.assertTrue(hubautostart.disable(self.p))
+        self.assertFalse(self.unit.exists())
+        self.assertFalse(self.link.exists())
 
 
 class OtherSystemTests(AutostartCase):

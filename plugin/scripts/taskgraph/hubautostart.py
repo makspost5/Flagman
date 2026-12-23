@@ -35,6 +35,7 @@ import subprocess
 
 root = os.path.dirname(os.path.abspath(__file__))
 conf = os.path.join(root, "hub.env")
+pid_file = os.path.join(root, "hub.pid")
 
 
 def answers():
@@ -48,6 +49,14 @@ def answers():
     return True
 
 
+def read_pid():
+    try:
+        with open(pid_file, encoding="ascii") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
 if os.path.isfile(conf) and not answers():
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("FLAGMAN_HUB_")}
     env["FLAGMAN_HUB_CONFIG"] = conf
@@ -56,9 +65,42 @@ if os.path.isfile(conf) and not answers():
         hub = subprocess.Popen([os.path.join(root, "bin", "flagman-hub.exe"), "serve"], cwd=root, env=env,
                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                creationflags=0x8 | 0x200 | 0x8000000)
-    with open(os.path.join(root, "hub.pid"), "w", encoding="ascii") as fh:
-        fh.write("%d\\n" % hub.pid)
+    before, mine = read_pid(), "%d\\n" % hub.pid
+    with open(pid_file, "w", encoding="ascii") as fh:
+        fh.write(mine)
+    try:
+        hub.wait(5)
+    except subprocess.TimeoutExpired:
+        pass  # it runs
+    else:  # fm started a hub meanwhile and that one has the port
+        if read_pid() == mine and before:
+            with open(pid_file, "w", encoding="ascii") as fh:
+                fh.write(before)
+        elif read_pid() == mine:
+            os.remove(pid_file)
 '''
+
+# The same for macOS and Linux, run by /bin/sh. exec keeps the process: hub.pid is the hub's, and
+# launchd and systemd stop the hub itself.
+SHELL_LAUNCHER = r'''#!/bin/sh
+# Written by "fm hub autostart on": starts the local Flagman hub when you log in.
+# To turn it off: fm hub autostart off
+cd "$(dirname "$0")" || exit 1
+# a hub that fm started a moment ago is left alone
+old=$(cat hub.pid 2>/dev/null)
+case "$(ps -p "${old:-0}" -o comm= 2>/dev/null)" in *flagman-hub*) exit 0 ;; esac
+# hub.env alone sets the hub up: a FLAGMAN_HUB_* variable of yours would win over it
+for name in $(env | sed -n 's/^\(FLAGMAN_HUB_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$name"; done
+FLAGMAN_HUB_CONFIG="$(pwd)/hub.env"
+export FLAGMAN_HUB_CONFIG
+echo $$ > hub.pid
+exec bin/flagman-hub serve >> hub.log 2>&1
+'''
+
+# where the person turns a startup entry off and on without fm
+SETTINGS = {"windows": "Settings > Apps > Startup",
+            "darwin": "System Settings > General > Login Items",
+            "linux": "systemctl --user enable %s" % UNIT}
 
 
 def _system() -> str:
@@ -88,8 +130,10 @@ def disable(p) -> bool:
         if system == "windows":
             return _win_disable(p)
         if system == "darwin":
+            _unlink(_shell_launcher(p))
             return _unlink(_mac_plist())
         if system == "linux":
+            _unlink(_shell_launcher(p))
             return _linux_disable()
     except OSError as exc:
         raise HubFailure("cannot stop the hub from starting at login: %s" % exc) from None
@@ -104,12 +148,17 @@ def state(p) -> str:
         if system == "windows":
             return _win_state()
         if system == "darwin":
-            return ("on" if p.bin.is_file() else "broken") if _mac_plist().is_file() else "off"
+            return _mac_state(p)
         if system == "linux":
             return _linux_state(p)
     except OSError:
         pass
     return "off"
+
+
+def settings() -> str:
+    """Where a "blocked" entry is turned on again."""
+    return SETTINGS.get(_system(), "the system's settings")
 
 
 def _unlink(path: Path) -> bool:
@@ -118,6 +167,10 @@ def _unlink(path: Path) -> bool:
     except FileNotFoundError:
         return False
     return True
+
+
+def _shell_launcher(p) -> Path:
+    return p.root / "autostart.sh"
 
 
 # ---------------------------------------------------------------- Windows
@@ -138,14 +191,23 @@ def _pythonw() -> Path | None:
 
 def _win_enable(p) -> None:
     import winreg
+    if "\\windowsapps\\" in sys.base_prefix.lower():
+        # Windows gives a packaged app a registry of its own: the entry would look set to fm,
+        # and nothing would start at login
+        raise HubFailure("cannot set the hub to start at login: programs run by Python from the Microsoft "
+                         "Store cannot add startup entries; install Python from python.org")
     exe = _pythonw()
     if exe is None:
         raise HubFailure("cannot set the hub to start at login: there is no pythonw.exe next to %s"
                          % sys.executable)
-    _launcher(p).write_text(LAUNCHER, encoding="utf-8")
     # -I: nothing from the environment or the launcher's folder is imported
+    command = '"%s" -I "%s"' % (exe, _launcher(p))
+    if len(command) > 260:
+        raise HubFailure("cannot set the hub to start at login: Windows runs commands of up to 260 "
+                         "characters there, and this one is longer: %s" % command)
+    _launcher(p).write_text(LAUNCHER, encoding="utf-8")
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
-        winreg.SetValueEx(key, NAME, 0, winreg.REG_SZ, '"%s" -I "%s"' % (exe, _launcher(p)))
+        winreg.SetValueEx(key, NAME, 0, winreg.REG_SZ, command)
 
 
 def _win_disable(p) -> bool:
@@ -190,17 +252,31 @@ def _mac_plist() -> Path:
 
 def _mac_enable(p) -> None:
     # launchd reads the folder at login. No KeepAlive: fm hub stop must stop the hub.
+    _shell_launcher(p).write_bytes(SHELL_LAUNCHER.encode("utf-8"))
     path = _mac_plist()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(plistlib.dumps({
-        "Label": LABEL,
-        "ProgramArguments": [str(p.bin), "serve"],
-        "EnvironmentVariables": {"FLAGMAN_HUB_CONFIG": str(p.env)},
-        "WorkingDirectory": str(p.root),
-        "RunAtLoad": True,
-        "StandardOutPath": str(p.log),
-        "StandardErrorPath": str(p.log),
-    }))
+        "Label": LABEL, "ProgramArguments": ["/bin/sh", str(_shell_launcher(p))], "RunAtLoad": True}))
+
+
+def _launchctl_disabled() -> str:
+    """launchd's list of the agents the person turned off, "" when it does not say."""
+    try:
+        res = subprocess.run(["launchctl", "print-disabled", "gui/%d" % os.getuid()], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return res.stdout.decode("utf-8", "replace")
+
+
+def _mac_state(p) -> str:
+    if not _mac_plist().is_file():
+        return "off"
+    if not (p.bin.is_file() and _shell_launcher(p).is_file()):
+        return "broken"
+    # "label" => disabled; older systems write => true
+    off = re.search(r'"%s"\s*=>\s*(disabled|true)\b' % re.escape(LABEL), _launchctl_disabled())
+    return "blocked" if off else "on"
 
 
 # ---------------------------------------------------------------- Linux
@@ -231,16 +307,19 @@ def _systemctl(*args: str) -> None:
 
 def _linux_enable(p) -> None:
     unit = _units() / UNIT
+    new = not unit.is_file()
+    _shell_launcher(p).write_bytes(SHELL_LAUNCHER.encode("utf-8"))
     unit.parent.mkdir(parents=True, exist_ok=True)
     unit.write_text("# Written by fm hub autostart on; to turn it off: fm hub autostart off\n"
                     "[Unit]\nDescription=Flagman local hub\n\n"
-                    "[Service]\nExecStart=%s serve\nEnvironment=%s\n\n"
-                    "[Install]\nWantedBy=default.target\n"
-                    % (_quote(str(p.bin)), _quote("FLAGMAN_HUB_CONFIG=%s" % p.env)), encoding="utf-8")
+                    "[Service]\nExecStart=/bin/sh %s\n\n"
+                    "[Install]\nWantedBy=default.target\n" % _quote(str(_shell_launcher(p))), encoding="utf-8")
     try:
         _systemctl("enable", UNIT)
     except HubFailure:
-        _unlink(unit)
+        if new:  # one that worked before still does
+            _unlink(unit)
+            _unlink(_shell_launcher(p))
         raise
 
 
@@ -261,4 +340,4 @@ def _linux_state(p) -> str:
         return "off"
     if not os.path.lexists(str(unit.parent / "default.target.wants" / UNIT)):
         return "blocked"
-    return "on" if p.bin.is_file() else "broken"
+    return "on" if p.bin.is_file() and _shell_launcher(p).is_file() else "broken"

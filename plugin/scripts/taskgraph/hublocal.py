@@ -233,12 +233,14 @@ def start_hub(p: Paths) -> str:
         return url
     _no_sandbox("fm hub start")
     before = _pid(p)
-    proc = _spawn(p)
-    p.pid.write_text("%d\n" % proc.pid, encoding="ascii")
     deadline = _now() + READY_WAIT
-    ended = None
+    proc = ended = None
     while True:
-        gone = proc.poll() is not None
+        # the autostart may have started the hub a moment ago: wait for that one
+        if proc is None and not (before and _pid_alive(before) and _is_hub_process(before, p)):
+            proc = _spawn(p)
+            p.pid.write_text("%d\n" % proc.pid, encoding="ascii")
+        gone = proc is not None and proc.poll() is not None
         if is_running(p):
             if gone and before and _pid(p) == proc.pid:  # the autostart was first: its hub.pid again
                 p.pid.write_text("%d\n" % before, encoding="ascii")
@@ -445,7 +447,7 @@ def status_line() -> list:
         return []
     if not is_running(p):
         return ["local hub: stopped (%s, data in %s); fm starts it when it needs it, or: fm hub start"
-                % (url, p.data), "  " + AUTOSTART[hubautostart.state(p)]]
+                % (url, p.data), "  " + autostart_line(p)]
     version = _hub_version(p)
     lines = ["local hub: running at %s, version %s, data in %s" % (url, version or "?", p.data)]
     try:
@@ -454,7 +456,7 @@ def status_line() -> list:
         plugin = None
     if version and plugin and version != plugin:
         lines.append("  the plugin is %s; update the hub: fm hub install --local" % plugin)
-    lines.append("  " + AUTOSTART[hubautostart.state(p)])
+    lines.append("  " + autostart_line(p))
     return lines
 
 
@@ -918,40 +920,60 @@ def _install_local(opts: dict, out, err, user_agent: str) -> int:
 AUTOSTART = {
     "on": "autostart: on, the hub starts when you log in; to turn it off: fm hub autostart off",
     "off": "autostart: off; to start the hub when you log in: fm hub autostart on",
-    "blocked": "autostart: turned off in the system's startup settings; turn it on there "
-               "(Windows: Settings > Apps > Startup)",
+    "blocked": "autostart: turned off in the system's startup settings; to turn it on: %s",
     "broken": "autostart: broken, what it starts is gone; to set it again: fm hub autostart on",
 }
 
 
-def _save_autostart(decision: bool) -> None:
-    config = dict(hubhome.load_config() or {})
-    if config.get("autostart") is not decision:
+def autostart_line(p: Paths) -> str:
+    state = hubautostart.state(p)
+    return AUTOSTART[state] % hubautostart.settings() if state == "blocked" else AUTOSTART[state]
+
+
+def _save_autostart(decision: bool | None) -> None:
+    """None: nobody decided. Without a config.json nothing is saved: one would turn the hub on."""
+    config = hubhome.load_config()
+    if config is None or config.get("autostart") is decision:
+        return
+    config = {k: v for k, v in config.items() if k != "autostart"}
+    if decision is not None:
         config["autostart"] = decision
-        hubhome.save_config(config)
+    hubhome.save_config(config)
 
 
 def decide_autostart(decision: bool | None, p: Paths, out, err) -> None:
     """After an install: the flag, else what the person decided before, else ask them. Without
     a terminal nothing changes. Never fails the install."""
-    if decision is None:
-        decision = (hubhome.load_config() or {}).get("autostart")
-    if not isinstance(decision, bool) and sys.stdin and sys.stdin.isatty():
-        try:
-            answer = input("Start the hub when you log in to this computer? [y/N] ")
-            decision = answer.strip().lower() in ("y", "yes")
-        except EOFError:
-            pass
-    if isinstance(decision, bool):
-        try:
-            if decision:
-                hubautostart.enable(p)
-            else:
-                hubautostart.disable(p)
+    try:
+        earlier = _decided(p) if decision is None else None
+        if earlier is not None:
+            decision = earlier
+        elif decision is None and sys.stdin and sys.stdin.isatty():
+            try:
+                answer = input("Start the hub when you log in to this computer? [y/N] ")
+                decision = answer.strip().lower() in ("y", "yes")
+            except (EOFError, KeyboardInterrupt):  # the hub is installed; this stays open
+                out.write("\n")
+        # an update does not undo what the person turned off in the system's settings
+        if decision and not (earlier and hubautostart.state(p) == "blocked"):
+            hubautostart.enable(p)
+        elif decision is False:
+            hubautostart.disable(p)
+        if decision is not None:
             _save_autostart(decision)
-        except HubFailure as exc:
-            err.write("warning: %s\n" % exc)
-    out.write(AUTOSTART[hubautostart.state(p)] + "\n")
+    except (HubFailure, hubhome.HomeError) as exc:
+        err.write("warning: %s\n" % exc)
+    out.write(autostart_line(p) + "\n")
+
+
+def _decided(p: Paths) -> bool | None:
+    """The decision in config.json. A yes whose entry is not on this computer does not count: the
+    file came from another one, or the person removed the entry."""
+    decision = (hubhome.load_config() or {}).get("autostart")
+    if decision is True and hubautostart.state(p) == "off":
+        _save_autostart(None)
+        return None
+    return decision if isinstance(decision, bool) else None
 
 
 def autostart(args: list[str], out) -> int:
@@ -964,11 +986,11 @@ def autostart(args: list[str], out) -> int:
         hubautostart.enable(p)
         _save_autostart(True)
         if hubautostart.state(p) != "on":
-            raise HubFailure(AUTOSTART[hubautostart.state(p)])
+            raise HubFailure(autostart_line(p))
     elif args == ["off"]:
         hubautostart.disable(p)
         _save_autostart(False)
-    out.write(AUTOSTART[hubautostart.state(p)] + "\n")
+    out.write(autostart_line(p) + "\n")
     return 0
 
 
