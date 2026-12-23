@@ -116,9 +116,11 @@ this section is what the hub does.
 - `fm` reads the key and signs in with it (`/api/v1/local/token`), gets a one-time link that
   signs the browser in (`fm hub open`), and stops the hub (`fm hub stop`); see
   [protocol](../docs/hub/protocol.md#local-owner).
-- **Sign in** on its pages (`POST /auth/local`, only from the hub's own pages, five times a minute)
-  opens a one-time link in the default browser of the user the hub runs as. The answer does not
-  contain the link, so whoever pressed the button is not signed in by it.
+- **Sign in** on its pages (`POST /auth/local`, only from the hub's own pages, five times a minute
+  and 20 times an hour) opens a one-time link in the default browser of the user the hub runs as.
+  The answer does not contain the link, and the opened page asks before it signs that browser in, so
+  a press by someone else on the machine signs in nobody. In the audit such a sign-in has the
+  method `local_button`, one by `fm hub open` has `local`.
 - A browser stays signed in for 90 days after its last use, not 12 hours: there is no SSO to sign
   in again with, and the one person's role does not change.
 

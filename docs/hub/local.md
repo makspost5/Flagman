@@ -88,14 +88,15 @@ entries: `fm` says so and changes nothing.
 ## Sign in in the browser
 
 A browser stays signed in for 90 days after you last used the hub in it. If you signed out, or use
-another browser, press **Sign in** on the hub's page: the hub opens a one-time link in your default
-browser, which is then signed in and shows the page you wanted. The tab where you pressed the
-button can be closed.
+another browser, press **Sign in** on the hub's page: the hub opens a tab in your default browser
+that asks whether to sign it in. Say yes there and you get the page you wanted. The tab where you
+pressed the button can be closed. If a tab asks and you did not press anything, close it.
 
 The button always opens the default browser. To sign in another one, run `fm hub open --print` and
 open the link there. If no browser opens, `fm hub open` in a terminal does the same. On Linux the
-hub needs a desktop session and `xdg-open`, and a browser installed as a snap (Firefox on Ubuntu)
-may refuse the file the hub opens in `~/.flagman`: use `fm hub open` there.
+hub needs a desktop session and `xdg-open`, and hands the browser a file in `~/.flagman`: a browser
+installed as a snap (Firefox on Ubuntu) may refuse it, and if your `.html` files open in an editor,
+so does this one. Use `fm hub open` there.
 
 ## What is where
 
@@ -106,6 +107,7 @@ may refuse the file the hub opens in `~/.flagman`: use `fm hub open` there.
   data/hub.db            the database: graphs, journals, notes, history
   data/local-owner.key   the owner's key
   data/backups/          the backups made before each update
+  data/signin-*.html     Linux: leads the browser to a sign-in link, which works once, for 2 minutes
   hub.log, hub.pid       the hub's log and process id
   autostart.pyw          starts the hub when you log in (only with autostart on; autostart.sh on
                          macOS and Linux)
@@ -178,16 +180,18 @@ The hub runs in its [local mode](../../hub/README.md#local-mode):
   the folders above them pass on (another account or a tool's sandbox account may have one
   on your profile).
 
-The **Sign in** button needs no key, because it signs in nobody who presses it: the link opens in
-your default browser, and the answer to the press does not contain it. Another user of the
-computer who presses it only opens a tab in your browser, at most five times a minute; another
-site cannot press it. On macOS and Linux, where users see each other's command lines, the link goes
-to the browser in a file only you can read.
+The **Sign in** button needs no key, because it signs in nobody by itself: a tab opens in your
+default browser and asks, and the answer to the press does not contain its link. Another user of
+the computer, or a container, that presses it only opens that tab, at most five times a minute and
+20 times an hour; another site cannot press it. On macOS and Linux, where users see each other's
+command lines, the link does not go through one.
 
 The browser keeps the sign-in in a cookie of `127.0.0.1`, and browsers send such cookies to every
-port of that address: a server that you open in the same browser at `http://127.0.0.1:PORT` can
-read it, now for as long as the sign-in lasts. Sign out on the hub's page before you open one you
-do not trust.
+port of that address. So a program that serves pages on this computer (a container with a published
+port too) gets the cookie when your browser opens one of them, even by a redirect from another
+page, and can then use the hub as you until you sign out. If you run programs you do not trust that
+way, open the hub in a browser or a browser profile of its own. **Sign out** ends the sign-in of
+that browser; `fm hub install --local --new-key` ends all of them.
 
 The key does not protect the hub from programs that run as your user: they can read the key as
 they can read your other files.
