@@ -364,6 +364,35 @@ def stale_notice(payload: dict, state_dir: Path, root: Path | None = None) -> st
             "sign-in." % pluginversion.restart_hint(found))
 
 
+def autostart_notice(state_dir: Path, fm_cmd: str) -> str | None:
+    """Once after an update: a line asking the person whether the local hub should start when
+    they log in. Only while nobody has decided it (no "autostart" in config.json)."""
+    from . import hubhome
+    try:
+        config = hubhome.load_config() or {}
+    except hubhome.HomeError:
+        return None
+    if not config.get("local") or "autostart" in config:
+        return None
+    from . import hubclient, hublocal
+    try:
+        if not hublocal.is_local(config) or not hublocal.paths().bin.is_file():
+            return None
+        marker = Path(state_dir) / "autostart-asked"
+        version = hublocal.plugin_version()
+        if marker.is_file() and marker.read_text(encoding="utf-8") == version:
+            return None
+        Path(state_dir).mkdir(parents=True, exist_ok=True)
+        marker.write_text(version, encoding="utf-8")
+    except (OSError, ValueError, hubclient.HubFailure):
+        return None  # said every prompt otherwise
+    return ("Flagman: new since 2.4, the user's local hub can start by itself when they log in to "
+            "the computer, so its pages and bookmarks open without a terminal. It is off. "
+            "Tell the user and ask once, along with your answer, whether they want it. Yes: run "
+            "%s hub autostart on. No: run %s hub autostart off. Never turn it on without their yes."
+            % (fm_cmd, fm_cmd))
+
+
 def _fm_cmd() -> str:
     fm = Path(__file__).resolve().parent.parent.parent / "bin" / "fm"
     if os.name == "nt" and sandbox.in_codex_hook():
@@ -416,6 +445,7 @@ def main(argv: list[str]) -> int:
             texts = [stale_notice(payload, state_dir)]
             if store.hub_on():
                 texts.append(hub_notice(payload, state_dir, _fm_cmd()))
+                texts.append(autostart_notice(state_dir, _fm_cmd()))
             text = " ".join(t for t in texts if t)
             if text:
                 _say("UserPromptSubmit", text)

@@ -18,7 +18,7 @@ from unittest import mock
 
 from tests import fakehub, helpers  # noqa: F401  (helpers puts plugin/scripts on sys.path)
 from tests.fakehub import FakeHub, FakeProxy, error, example
-from taskgraph import cli, hubcli, hubclient, hubhome
+from taskgraph import cli, hubautostart, hubcli, hubclient, hubhome
 
 TOKENS = ("fmh_at_EXAMPLEnotARealToken000000000", "fmh_rt_EXAMPLEnotARealToken000000000",
           "fmh_dc_4kQ9bT2xLwZr7NvP0sYeHc", "fmh_at_EXAMPLEnotARealToken111111111")
@@ -53,6 +53,11 @@ class HubTestCase(unittest.TestCase):
             self.slept.append(seconds)
             self.clock[0] += seconds
 
+        # never the startup entries of the person running the tests, and no questions to them
+        for target, name, value in ((hubautostart, "_system", lambda: "test"), (sys, "stdin", io.StringIO(""))):
+            p = mock.patch.object(target, name, value)
+            p.start()
+            self.addCleanup(p.stop)
         for name, value in (("_sleep", sleep), ("_now", lambda: self.clock[0])):
             p = mock.patch.object(hubcli, name, value)
             p.start()

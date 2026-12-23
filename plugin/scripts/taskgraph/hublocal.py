@@ -4,7 +4,8 @@
 release, checks the release's signature (hubverify), and runs it from ~/.flagman/hub in the
 local mode: on 127.0.0.1 only, its owner signed in with the key file the hub keeps in its data
 directory. `fm hub start | stop | open | uninstall` manage it, and fm starts it when it needs
-the hub and finds it stopped.
+the hub and finds it stopped. After the person said yes it also starts when they log in to the
+computer (`fm hub autostart`, hubautostart).
 """
 from __future__ import annotations
 
@@ -23,7 +24,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-from . import hubclient, hubhome, hubverify
+from . import hubautostart, hubclient, hubhome, hubverify
 from .hubclient import HubFailure
 
 DEFAULT_PORT = 8780
@@ -175,6 +176,7 @@ def is_running(p: Paths) -> bool:
 _sleep = time.sleep  # tests replace these two
 _now = time.monotonic
 READY_WAIT = 15.0  # seconds for a started hub to answer /readyz
+RACE_WAIT = 2.0  # seconds for another start of the hub, which took the port first, to answer
 STOP_WAIT = 10.0  # seconds for a hub to exit after /api/v1/local/shutdown
 
 
@@ -230,13 +232,22 @@ def start_hub(p: Paths) -> str:
     if is_running(p):
         return url
     _no_sandbox("fm hub start")
-    proc = _spawn(p)
-    p.pid.write_text("%d\n" % proc.pid, encoding="ascii")
+    before = _pid(p)
     deadline = _now() + READY_WAIT
+    proc = ended = None
     while True:
+        # the autostart may have started the hub a moment ago: wait for that one
+        if proc is None and not (before and _pid_alive(before) and _is_hub_process(before, p)):
+            proc = _spawn(p)
+            p.pid.write_text("%d\n" % proc.pid, encoding="ascii")
+        gone = proc is not None and proc.poll() is not None
         if is_running(p):
+            if gone and before and _pid(p) == proc.pid:  # the autostart was first: its hub.pid again
+                p.pid.write_text("%d\n" % before, encoding="ascii")
             return url
-        if proc.poll() is not None:
+        if gone and ended is None:
+            ended = _now()
+        if ended is not None and _now() - ended >= RACE_WAIT:
             raise HubFailure("the hub stopped right after it started: %s (log: %s)"
                              % (_log_tail(p) or "no output", p.log))
         if _now() > deadline:
@@ -436,7 +447,7 @@ def status_line() -> list:
         return []
     if not is_running(p):
         return ["local hub: stopped (%s, data in %s); fm starts it when it needs it, or: fm hub start"
-                % (url, p.data)]
+                % (url, p.data), "  " + autostart_line(p)]
     version = _hub_version(p)
     lines = ["local hub: running at %s, version %s, data in %s" % (url, version or "?", p.data)]
     try:
@@ -445,6 +456,7 @@ def status_line() -> list:
         plugin = None
     if version and plugin and version != plugin:
         lines.append("  the plugin is %s; update the hub: fm hub install --local" % plugin)
+    lines.append("  " + autostart_line(p))
     return lines
 
 
@@ -771,11 +783,15 @@ def _release(version: str, tag: str, from_path: str | None) -> tuple:
 
 def _parse(args: list[str]) -> dict:
     opts = {"local": False, "team": None, "port": None, "from": None, "release": None,
-            "switch": False, "new_key": False}
+            "switch": False, "new_key": False, "autostart": None}
     it = iter(args)
     for a in it:
         if a in ("--local", "--switch", "--new-key"):
             opts[a[2:].replace("-", "_")] = True
+        elif a in ("--autostart", "--no-autostart"):
+            if opts["autostart"] is not None:
+                raise Usage("install takes --autostart or --no-autostart once")
+            opts["autostart"] = a == "--autostart"
         elif a in ("--team", "--port", "--from", "--release"):
             value = next(it, None)
             if value is None:
@@ -808,11 +824,11 @@ def install(args: list[str], out, err, user_agent: str) -> int:
         else:
             raise Usage("install needs a choice: " + MODES)
     if opts["team"]:
-        return _install_team(opts["team"], out)
+        return _install_team(opts["team"], out, err)
     return _install_local(opts, out, err, user_agent)
 
 
-def _install_team(url: str, out) -> int:
+def _install_team(url: str, out, err) -> int:
     try:
         url = hubclient.normalize_url(url)
     except ValueError as exc:
@@ -820,6 +836,8 @@ def _install_team(url: str, out) -> int:
     config = dict(hubhome.load_config() or {})
     config["hub"] = url
     config.pop("local", None)
+    if _drop_autostart(paths(), config, err):
+        out.write("the local hub no longer starts when you log in\n")
     hubhome.save_config(config)
     out.write("ok: fm will use the hub %s\n" % url)
     out.write("sign in (it opens a page for you to confirm): fm hub login %s\n" % url)
@@ -890,7 +908,101 @@ def _install_local(opts: dict, out, err, user_agent: str) -> int:
         hubcli._revoke_quietly(target, config, user_agent)
     out.write("ok: flagman-hub %s runs at %s (data in %s)\n" % (version, url, p.data))
     out.write("web: fm hub open\n")
+    decide_autostart(opts["autostart"], p, out, err)
     return 0
+
+
+# ---------------------------------------------------------------- autostart
+
+# config.json "autostart" is the person's decision: true, false, or no key when nobody asked
+# them yet. Only their yes turns it on: here in a terminal, by the flag, or by the command.
+
+AUTOSTART = {
+    "on": "autostart: on, the hub starts when you log in; to turn it off: fm hub autostart off",
+    "off": "autostart: off; to start the hub when you log in: fm hub autostart on",
+    "blocked": "autostart: turned off in the system's startup settings; to turn it on: %s",
+    "broken": "autostart: broken, what it starts is gone; to set it again: fm hub autostart on",
+}
+
+
+def autostart_line(p: Paths) -> str:
+    state = hubautostart.state(p)
+    return AUTOSTART[state] % hubautostart.settings() if state == "blocked" else AUTOSTART[state]
+
+
+def _save_autostart(decision: bool | None) -> None:
+    """None: nobody decided. Without a config.json nothing is saved: one would turn the hub on."""
+    config = hubhome.load_config()
+    if config is None or config.get("autostart") is decision:
+        return
+    config = {k: v for k, v in config.items() if k != "autostart"}
+    if decision is not None:
+        config["autostart"] = decision
+    hubhome.save_config(config)
+
+
+def decide_autostart(decision: bool | None, p: Paths, out, err) -> None:
+    """After an install: the flag, else what the person decided before, else ask them. Without
+    a terminal nothing changes. Never fails the install."""
+    try:
+        earlier = _decided(p) if decision is None else None
+        if earlier is not None:
+            decision = earlier
+        elif decision is None and sys.stdin and sys.stdin.isatty():
+            try:
+                answer = input("Start the hub when you log in to this computer? [y/N] ")
+                decision = answer.strip().lower() in ("y", "yes")
+            except (EOFError, KeyboardInterrupt):  # the hub is installed; this stays open
+                out.write("\n")
+        # an update does not undo what the person turned off in the system's settings
+        if decision and not (earlier and hubautostart.state(p) == "blocked"):
+            hubautostart.enable(p)
+        elif decision is False:
+            hubautostart.disable(p)
+        if decision is not None:
+            _save_autostart(decision)
+    except (HubFailure, hubhome.HomeError) as exc:
+        err.write("warning: %s\n" % exc)
+    out.write(autostart_line(p) + "\n")
+
+
+def _decided(p: Paths) -> bool | None:
+    """The decision in config.json. A yes whose entry is not on this computer does not count: the
+    file came from another one, or the person removed the entry."""
+    decision = (hubhome.load_config() or {}).get("autostart")
+    if decision is True and hubautostart.state(p) == "off":
+        _save_autostart(None)
+        return None
+    return decision if isinstance(decision, bool) else None
+
+
+def autostart(args: list[str], out) -> int:
+    if args not in ([], ["on"], ["off"]):
+        raise Usage("autostart takes on or off")
+    p = paths()
+    if args == ["on"]:
+        if not hub_url(p) or not p.bin.exists():
+            raise HubFailure("no local hub is installed; run: fm hub install --local")
+        hubautostart.enable(p)
+        _save_autostart(True)
+        if hubautostart.state(p) != "on":
+            raise HubFailure(autostart_line(p))
+    elif args == ["off"]:
+        hubautostart.disable(p)
+        _save_autostart(False)
+    out.write(autostart_line(p) + "\n")
+    return 0
+
+
+def _drop_autostart(p: Paths, config: dict, err) -> bool:
+    """The local hub goes away or is no longer used: do not start it, and forget the decision
+    (in `config`, which the caller saves)."""
+    config.pop("autostart", None)
+    try:
+        return hubautostart.disable(p)
+    except HubFailure as exc:
+        err.write("warning: %s\n" % exc)
+        return False
 
 
 # ---------------------------------------------------------------- start, stop, open, uninstall
@@ -952,6 +1064,10 @@ def uninstall(args: list[str], out, err, user_agent: str) -> int:
     if p.bin.exists() and hub_url(p):
         stop_hub(p, err)
     config = dict(hubhome.load_config() or {})
+    decided = "autostart" in config
+    _drop_autostart(p, config, err)
+    if decided:
+        hubhome.save_config(config)
     if is_local(config) or config.get("local"):
         try:
             creds = hubhome.load_credentials()

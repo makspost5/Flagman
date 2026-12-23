@@ -21,8 +21,10 @@ usage: fm [--root DIR] TASK COMMAND [ARGS]   (arguments are key=value)
        fm hub pull GRAPH FOLDER | hub pull [TASK]   [--overwrite]   take a graph from the hub
        fm hub migrate [DIR...] [--dry-run]   publish every graph found under the folders
        fm hub install --local [--port N] [--from ARCHIVE] [--release X.Y.Z] [--switch] [--new-key]
+              [--autostart | --no-autostart]
        fm hub install --team URL   a hub for yourself on this machine, or your team's hub
        fm hub start | hub stop | hub open [--print] | hub uninstall [--purge] [--yes]   the local hub
+       fm hub autostart [on | off]   start the local hub when you log in to the computer
        fm hub backup [PATH] | hub restore FILE [--from URL] [--yes]   copies of the local hub's database
        fm config [KEY=VALUE]...   settings outside Claude Code; KEY= goes back to the default
        fm skill DIR               install the skill for another agent, e.g. ~/.agents/skills
@@ -52,7 +54,8 @@ usage: fm [--root DIR] TASK COMMAND [ARGS]   (arguments are key=value)
 
 # hubcli.COMMANDS and GRAPH_COMMANDS, without importing it
 HUB_COMMANDS = ("login", "logout", "config", "publish", "link", "status", "unpublish", "sync",
-                "pull", "migrate", "install", "start", "stop", "open", "uninstall", "backup", "restore")
+                "pull", "migrate", "install", "start", "stop", "open", "uninstall", "backup", "restore",
+                "autostart")
 HUB_GRAPH_COMMANDS = ("publish", "link", "status", "unpublish", "pull")
 _KEY = re.compile(r"^([a-z]+)=(.*)$", re.DOTALL)
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")

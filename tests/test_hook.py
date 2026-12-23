@@ -1,6 +1,7 @@
 """Tests for the reminder hook (taskgraph.hook and scripts/hook)."""
 from __future__ import annotations
 
+import io
 import json
 import os
 import shutil
@@ -343,6 +344,69 @@ class ShellFormTests(HookCase):
     @unittest.skipIf(_dash() is None, "dash not available")
     def test_hooks_json_under_dash(self):
         self.check_shell(_dash())
+
+
+class AutostartNoticeTests(HookCase):
+    """After an update the first session asks the person about the hub's autostart, once."""
+
+    def setUp(self):
+        super().setUp()
+        from taskgraph import hubhome, hublocal
+        self.hubhome, self.hublocal = hubhome, hublocal
+        self.version = "2.4.0"
+        p = mock.patch.object(hublocal, "plugin_version", lambda: self.version)
+        p.start()
+        self.addCleanup(p.stop)
+        paths = hublocal.paths()
+        paths.bin.parent.mkdir(parents=True)
+        paths.bin.write_bytes(b"hub")
+        hublocal.write_env(paths, 8780)
+        self.config()
+
+    def config(self, **more):
+        self.hubhome.save_config(dict({"hub": "http://127.0.0.1:8780", "local": True}, **more))
+
+    def notice(self):
+        return hook.autostart_notice(self.state, "fm")
+
+    def test_asks_once_per_version(self):
+        text = self.notice()
+        self.assertIn("fm hub autostart on", text)
+        self.assertIn("fm hub autostart off", text)
+        self.assertIn("ask", text.lower())
+        self.assertIsNone(self.notice())
+
+    def test_asks_again_after_the_next_update(self):
+        self.assertIsNotNone(self.notice())
+        self.version = "2.5.0"
+        self.assertIsNotNone(self.notice())
+        self.assertIsNone(self.notice())
+
+    def test_silent_after_a_decision(self):
+        for decision in (True, False):
+            self.config(autostart=decision)
+            self.assertIsNone(self.notice())
+        self.assertEqual(list(self.state.iterdir()), [])
+
+    def test_silent_for_a_team_hub_and_without_a_hub(self):
+        self.hubhome.save_config({"hub": "https://hub.example.com"})
+        self.assertIsNone(self.notice())
+        self.hubhome.save_config({"hub": "https://hub.example.com", "local": True})  # moved by fm hub login
+        self.assertIsNone(self.notice())
+        self.config()
+        self.hublocal.paths().bin.unlink()
+        self.assertIsNone(self.notice())
+
+    def test_the_prompt_hook_says_it(self):
+        out = io.BytesIO()
+        stdin = mock.Mock(buffer=io.BytesIO(json.dumps({"session_id": "s"}).encode()))
+        with mock.patch.object(hook, "_state_dir", lambda: self.state), \
+                mock.patch.object(hook, "hub_notice", lambda *a: "Team hub line."), \
+                mock.patch("sys.stdin", stdin), mock.patch("sys.stdout", mock.Mock(buffer=out)):
+            self.assertEqual(hook.main(["hook.py", "prompt"]), 0)
+        text = json.loads(out.getvalue())["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Team hub line. ", text)
+        self.assertIn("hub autostart on", text)
 
 
 class LargeInputTests(HookCase):
