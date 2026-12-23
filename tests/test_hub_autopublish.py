@@ -3,6 +3,7 @@
 the hub page of a published graph."""
 from __future__ import annotations
 
+import io
 import json
 import os
 from unittest import mock
@@ -10,7 +11,7 @@ from unittest import mock
 from tests.fakehub import error
 from tests.test_hub_client import TOKENS, run
 from tests.test_hub_sync import GITHUB, SyncTestCase
-from taskgraph import cli, hubhome, hubstate, hubsync, store
+from taskgraph import cli, hubcli, hubhome, hubstate, hubsync, sandbox, store
 
 MINIMAL = {"version": 1, "lang": "en", "task": {"key": "IMP-1", "title": "Imported"},
            "stages": ["plan", "code", "done"],
@@ -84,11 +85,31 @@ class AutoPublishTests(SyncTestCase):
         self.assertNotIn("hub", out)
         self.assertEqual(self.fake.requests, [])
 
-    def test_without_a_sign_in_the_graph_waits_and_goes_after_login(self):
+    def test_after_logout_the_graph_stays_local(self):
         hubhome.delete_credentials()
         code, out, err = self.init()
+        self.assertEqual(code, 0)
+        self.assertIn("warning: NEW-1 is not on the hub: not signed in", err)
+        self.assertIn("fm hub publish NEW-1", err)
+        self.assertNotIn("hub:", out)
+        self.assertIsNone(self.new_entry())
+        self.assertEqual(self.fake.requests, [])
+
+    def test_a_local_hub_queues_it_without_a_sign_in(self):
+        hubhome.save_config({"hub": self.fake.url, "local": True})
+        hubhome.delete_credentials()
+        with mock.patch("taskgraph.hublocal.is_local", lambda _c: False):
+            code, out, err = self.init()
+        self.assertEqual(code, 0)
+        self.assertIn("hub: NEW-1 waits to be published; it goes once you sign in", out)
+        self.assertIsNotNone(self.new_entry()["create"])
+
+    def test_a_sign_in_to_renew_queues_it_and_it_goes_after_login(self):
+        with mock.patch.object(hubsync, "_session",
+                               side_effect=hubsync.NotSignedIn("sign in again")):
+            code, out, err = self.init()
         self.assertEqual((code, err), (0, ""))
-        self.assertIn("hub: NEW-1 waits to be published until you sign in", out)
+        self.assertIn("hub: NEW-1 waits to be published; it goes once you sign in", out)
         self.assertEqual(self.fake.requests, [])
         entry = self.new_entry()
         self.assertIsNone(entry["id"])
@@ -144,6 +165,31 @@ class AutoPublishTests(SyncTestCase):
         self.assertEqual(self.fake.requests, [])
         self.assertIsNotNone(self.new_entry()["create"])
 
+    def test_a_paused_sync_queues_it_without_waiting(self):
+        hubstate.save_backoff({"failures": 1, "error": "down", "next_try": 10 ** 10})
+        code, out, err = self.init()
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("waits to be published; the next sync sends it", out)
+        self.assertEqual(self.fake.requests, [])
+        self.assertIsNotNone(self.new_entry()["create"])
+
+    def test_a_sandbox_that_cannot_read_the_hub_says_so(self):
+        with mock.patch.object(store, "hub_on", lambda: False), \
+                mock.patch.object(store, "hub_hidden", lambda: True), \
+                mock.patch.object(sandbox, "active", lambda: True):
+            code, out, err = self.init()
+        self.assertEqual(code, 0)
+        self.assertIn("run fm hub publish NEW-1 with approval to leave the sandbox", err)
+
+    def test_open_ignores_a_link_to_another_site(self):
+        self.init()
+        graphs = hubstate.load_registry()
+        hubstate.find(graphs, self.new)["url"] = "https://elsewhere.example/g/x"
+        hubstate.save_registry(graphs)
+        code, out, _ = run([str(self.new), "open", "--no-browser"])
+        self.assertEqual(code, 0)
+        self.assertTrue(out.strip().endswith("taskgraph.html"))
+
     def test_open_goes_to_the_hub_page_once_published(self):
         self.init()
         url = self.new_entry()["url"]
@@ -175,6 +221,15 @@ class PublishConfigTests(SyncTestCase):
         code, _, err = run(["hub", "config", "publish=always"])
         self.assertEqual(code, 2)
         self.assertIn("publish must be one of: auto, manual", err)
+
+    def test_login_says_new_graphs_go_to_the_hub(self):
+        out = io.StringIO()
+        hubcli._publish_notice(out)
+        self.assertIn(hubhome.PUBLISH_AUTO_LINE, out.getvalue())
+        hubhome.save_config({"hub": self.fake.url, "publish": "manual"})
+        out = io.StringIO()
+        hubcli._publish_notice(out)
+        self.assertEqual(out.getvalue(), "")
 
     def test_team_install_says_new_graphs_go_to_the_hub(self):
         code, out, _ = run(["hub", "install", "--team", "https://hub.example.com"])

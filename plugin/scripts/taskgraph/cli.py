@@ -572,16 +572,21 @@ def _hub_url(folder: Path) -> str | None:
         entry = hubstate.find(hubstate.load_registry(), folder)
     except Exception:  # ~/.flagman unreadable: the local page still opens
         return None
-    if entry is None or entry.get("hub") != config.get("hub"):
+    hub = config.get("hub")
+    if entry is None or not isinstance(hub, str) or entry.get("hub") != hub:
         return None
     url = entry.get("url")
-    return url if isinstance(url, str) and url.lower().startswith(("https://", "http://")) \
-        else None
+    # a page of the hub itself, whatever its answer to publish said
+    return url if isinstance(url, str) and url.startswith(hub.rstrip("/") + "/") else None
 
 
 def _auto_publish(folder: Path, out, err) -> None:
     """A new graph while the hub is on: hubsync.auto_publish decides (publish=auto)."""
     if not store.hub_on():
+        if sandbox.active() and store.hub_hidden():  # Windows: ~/.flagman is closed to it
+            err.write("warning: %s is not on the hub: the sandbox cannot read ~/.flagman; "
+                      "run fm hub publish %s with approval to leave the sandbox\n"
+                      % (folder.name, folder.name))
         return
     from . import hubsync
     hubsync.auto_publish(folder, out, err, "flagman-fm/%s" % _plugin_version())

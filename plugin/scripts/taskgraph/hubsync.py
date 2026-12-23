@@ -745,18 +745,17 @@ def auto_publish(folder: Path, out, err, user_agent: str) -> None:
         if not config or not config.get("hub") or hubhome.publish_policy(config) != "auto" \
                 or hubstate.find(hubstate.load_registry(), folder) is not None:
             return
-        if sandbox.in_codex_command():  # no network here: the hooks start the sync
-            _locked(_queue, AUTO_LOCK_WAIT)(folder, config["hub"])
-            _say(out, "hub: %s waits to be published; the next sync sends it (fm hub link %s "
-                 "prints the link then)" % (name, name))
+        if sandbox.in_codex_command() or hubstate.in_backoff():
+            # no network in a Codex command (the hooks start the sync); a paused sync already
+            # knows the hub does not answer: queue it rather than wait for a timeout
+            _queue_or_say(folder, config, out, err, "the next sync sends it")
             return
         quiet = _Buffer()
         try:
             code = _locked(_publish, AUTO_LOCK_WAIT)(folder, False, quiet, quiet, user_agent,
                                                      SYNC_TIMEOUT)
-        except NotSignedIn as exc:
-            _locked(_queue, AUTO_LOCK_WAIT)(folder, config["hub"])
-            _say(out, "hub: %s waits to be published until you sign in (%s)" % (name, exc))
+        except NotSignedIn:
+            _queue_or_say(folder, config, out, err, "it goes once you sign in: fm hub login")
             return
         except Postponed:
             _say(out, "hub: cannot reach %s now; %s is published with the next sync (fm hub "
@@ -764,9 +763,9 @@ def auto_publish(folder: Path, out, err, user_agent: str) -> None:
             return
         if code == 0:
             entry = hubstate.find(hubstate.load_registry(), folder) or {}
-            _say(out, "hub: published %s: %s (%s)" % (
-                name, entry.get("url"), "to publish only on request: "
-                "fm hub config publish=manual"))
+            _say(out, "hub: published %s: %s (to take it off: fm hub unpublish %s --delete; "
+                 "to publish only on request: fm hub config publish=manual)"
+                 % (name, entry.get("url"), name))
             return
         why = quiet.text().strip()
         why = why[len("error: "):] if why.startswith("error: ") else why
@@ -780,6 +779,20 @@ def auto_publish(folder: Path, out, err, user_agent: str) -> None:
 
 
 AUTO_LOCK_WAIT = 10.0  # a new graph waits this long for a running sync, then says why not
+
+
+def _queue_or_say(folder: Path, config: dict, out, err, when: str) -> None:
+    """Queue the graph's publish, but only while this machine is signed in (the token may
+    still need a refresh) or the hub is the local one: after fm hub logout nothing piles up
+    to go out with the next sign-in."""
+    name = folder.name
+    if not config.get("local") and not hubhome.credentials_path().exists():
+        err.write("warning: %s is not on the hub: not signed in; sign in (fm hub login), "
+                  "then run: fm hub publish %s\n" % (name, name))
+        return
+    _locked(_queue, AUTO_LOCK_WAIT)(folder, config["hub"])
+    _say(out, "hub: %s waits to be published; %s (fm hub link %s prints the link then)"
+         % (name, when, name))
 
 
 class _Buffer:

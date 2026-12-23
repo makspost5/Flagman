@@ -216,8 +216,8 @@ in your terminal, see [Other agents](docs/agents.md)):
 `~/.flagman/credentials.json` (encrypted with DPAPI on Windows, mode 0600 elsewhere) and is
 never printed. From then on a new graph is published by itself as soon as it is created
 (`fm hub config publish=manual` turns that off; then ask the agent to publish the task, or run
-`fm hub publish TASK`). `fm` prints the graph's link, `fm TASK open` opens it, and from then on every `fm` change is sent in the background without slowing
-the session. People's answers and comments come back the same way. On the next prompt the
+`fm hub publish TASK`). `fm` prints the graph's link, `fm TASK open` opens it, and from
+then on every `fm` change is sent in the background without slowing the session. People's answers and comments come back the same way. On the next prompt the
 session is told which items got them, and `fm TASK show ID` shows the text, framed as data
 from its author, not instructions. On the hub, choose a status in the item card. In the default
 workflow, starting work marks the plan complete and sending an item for review marks the
