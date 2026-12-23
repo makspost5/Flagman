@@ -632,6 +632,38 @@ class ProcessTests(ProcessTestCase):
         self.assertFalse(hublocal.paths().data.exists())
 
 
+class StartRaceTests(ProcessTestCase):
+    """fm and the autostart may start the hub at the same moment: one of them finds the port taken."""
+
+    def lose(self, winner_answers):
+        polls = []
+
+        class Proc(FakeProc):
+            def poll(proc):
+                polls.append(1)
+                if winner_answers and len(polls) == 3:
+                    self.up = True
+                return 1
+        hublocal.paths().pid.write_text("77\n")
+        self.patch_spawn(lambda p: Proc(pid=4242))
+        return hublocal.paths()
+
+    def patch_spawn(self, spawn):
+        pt = mock.patch.object(hublocal, "_spawn", spawn)
+        pt.start()
+        self.addCleanup(pt.stop)
+
+    def test_start_loses_the_race(self):
+        p = self.lose(winner_answers=True)
+        self.assertEqual(hublocal.start_hub(p), self.url)
+        self.assertEqual(p.pid.read_text(), "77\n")  # the winner's, not the one that ended
+
+    def test_start_that_fails_alone_is_an_error(self):
+        p = self.lose(winner_answers=False)
+        with self.assertRaisesRegex(hublocal.HubFailure, "stopped right after it started"):
+            hublocal.start_hub(p)
+
+
 class AutostartCommandTests(ProcessTestCase):
     def setUp(self):
         super().setUp()

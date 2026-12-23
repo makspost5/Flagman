@@ -176,6 +176,7 @@ def is_running(p: Paths) -> bool:
 _sleep = time.sleep  # tests replace these two
 _now = time.monotonic
 READY_WAIT = 15.0  # seconds for a started hub to answer /readyz
+RACE_WAIT = 2.0  # seconds for another start of the hub, which took the port first, to answer
 STOP_WAIT = 10.0  # seconds for a hub to exit after /api/v1/local/shutdown
 
 
@@ -231,13 +232,20 @@ def start_hub(p: Paths) -> str:
     if is_running(p):
         return url
     _no_sandbox("fm hub start")
+    before = _pid(p)
     proc = _spawn(p)
     p.pid.write_text("%d\n" % proc.pid, encoding="ascii")
     deadline = _now() + READY_WAIT
+    ended = None
     while True:
+        gone = proc.poll() is not None
         if is_running(p):
+            if gone and before and _pid(p) == proc.pid:  # the autostart was first: its hub.pid again
+                p.pid.write_text("%d\n" % before, encoding="ascii")
             return url
-        if proc.poll() is not None:
+        if gone and ended is None:
+            ended = _now()
+        if ended is not None and _now() - ended >= RACE_WAIT:
             raise HubFailure("the hub stopped right after it started: %s (log: %s)"
                              % (_log_tail(p) or "no output", p.log))
         if _now() > deadline:
