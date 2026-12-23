@@ -21,6 +21,8 @@ type localHub struct {
 	*hub
 	keyFile string
 	stopped chan struct{}
+	opened  []string // links the hub opened in the default browser
+	openErr error
 }
 
 // newLocalHub starts the sign-in in the local mode on the database st (a new one when nil),
@@ -37,7 +39,8 @@ func newLocalHub(t *testing.T, st *store.Store, dir string) *localHub {
 	lh := &localHub{keyFile: filepath.Join(dir, "local-owner.key"), stopped: make(chan struct{}, 4)}
 	lh.hub = newHubOn(t, st, nil, func(c *Config) {
 		c.BaseURL = localBase
-		c.Local = &LocalConfig{KeyFile: lh.keyFile, Owner: "ivan", Shutdown: func() { lh.stopped <- struct{}{} }}
+		c.Local = &LocalConfig{KeyFile: lh.keyFile, Owner: "ivan", Shutdown: func() { lh.stopped <- struct{}{} },
+			Open: func(link string) error { lh.opened = append(lh.opened, link); return lh.openErr }}
 	})
 	return lh
 }
@@ -224,7 +227,7 @@ func TestLocalOff(t *testing.T) {
 	h := newHub(t, nil, nil)
 	for _, c := range []struct{ method, path string }{
 		{"POST", "/api/v1/local/token"}, {"POST", "/api/v1/local/signin-link"},
-		{"POST", "/api/v1/local/shutdown"}, {"GET", "/auth/local?code=x"},
+		{"POST", "/api/v1/local/shutdown"}, {"GET", "/auth/local?code=x"}, {"POST", "/auth/local"},
 	} {
 		if rec := h.do(c.method, base+c.path, "", withKey(strings.Repeat("x", 43))); rec.Code != http.StatusNotFound {
 			t.Errorf("%s %s without the local mode: %d", c.method, c.path, rec.Code)

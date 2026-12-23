@@ -20,6 +20,8 @@ type pageData struct {
 	Proxy     bool
 	Emergency bool
 	Local     bool
+	Opened    bool   // the local hub has just opened the default browser
+	Confirm   string // the code of the link it opened: ask before signing this browser in
 	Next      string
 }
 
@@ -31,8 +33,15 @@ func (d pageData) Refused() bool { return d.Error == notAllowed }
 
 // ErrorRu is the Russian text of Error for the page's script, when there is one.
 func (d pageData) ErrorRu() string {
-	if d.Refused() {
+	switch d.Error {
+	case notAllowed:
 		return notAllowedRu
+	case openTooOften:
+		return openTooOftenRu
+	case openFailed:
+		return openFailedRu
+	case linkUsed:
+		return linkUsedRu
 	}
 	return ""
 }
@@ -74,8 +83,25 @@ var page = template.Must(template.New("signin").Parse(`<!DOCTYPE html>
   {{- if and .Proxy (not .Refused)}}
   <p class="hint" data-ru="Для входа откройте хаб по обычному адресу вашей компании.">This hub signs people in through the company's sign-in proxy. Open it by the hub's usual address.</p>
   {{- end}}
-  {{- if .Local}}
-  <p data-ru="Это локальный хаб. Чтобы войти, выполните в терминале fm hub open.">This is a local hub. To sign in, run <code>fm hub open</code> in a terminal.</p>
+  {{- if .Confirm}}
+  <p data-ru="Войти в локальный хаб в этом браузере? Продолжайте, только если вы сами только что нажали «Войти» на странице хаба.">Sign this browser in to your local hub? Continue only if you have just pressed Sign in on the hub's page.</p>
+  <form method="post" action="/auth/local">
+    <input type="hidden" name="code" value="{{.Confirm}}">
+    <button type="submit" data-ru="Войти в этом браузере">Sign this browser in</button>
+  </form>
+  {{- else if .Local}}
+  {{- if .Opened}}
+  <p role="status" data-ru="Продолжите в новой вкладке браузера по умолчанию, эту можно закрыть.">Continue in the new tab of your default browser; you can close this one.</p>
+  {{- end}}
+  <form method="post" action="/auth/local">
+    <input type="hidden" name="next" value="{{.Next}}">
+    <button type="submit" data-ru="{{if .Opened}}Открыть ещё раз{{else}}Войти{{end}}">{{if .Opened}}Open again{{else}}Sign in{{end}}</button>
+  </form>
+  {{- if .Opened}}
+  <p class="hint" data-ru="Ничего не открылось? Выполните в терминале fm hub open.">Nothing opened? Run <code>fm hub open</code> in a terminal.</p>
+  {{- else}}
+  <p class="hint" data-ru="Вход откроется в браузере по умолчанию. Если он не открылся, выполните в терминале fm hub open.">The sign-in opens in your default browser. If it does not, run <code>fm hub open</code> in a terminal.</p>
+  {{- end}}
   {{- end}}
   {{- if .Emergency}}
   <form method="post" action="/auth/emergency" class="emergency">
@@ -96,17 +122,26 @@ var page = template.Must(template.New("signin").Parse(`<!DOCTYPE html>
 `))
 
 func (s *Service) render(w http.ResponseWriter, r *http.Request, status int, errMsg string) {
+	s.write(w, status, s.pageData(r, errMsg))
+}
+
+func (s *Service) pageData(r *http.Request, errMsg string) pageData {
 	d := pageData{
 		Error:     errMsg,
 		OIDC:      s.oidc != nil,
 		Proxy:     len(s.cfg.TrustedProxies) > 0,
 		Emergency: s.cfg.EmergencyPassword != "",
 		Local:     s.cfg.Local != nil,
+		Opened:    errMsg == "" && r.URL.Query().Get("opened") == "1",
 		Next:      safeNext(r.URL.Query().Get("next")),
 	}
 	if id := FromContext(r.Context()); id.Kind == Web {
 		d.User, d.Via = &id.User, id.Via
 	}
+	return d
+}
+
+func (s *Service) write(w http.ResponseWriter, status int, d pageData) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
@@ -122,10 +157,15 @@ const (
 		"попросите администратора хаба добавить вас."
 )
 
-// SignInPage serves GET /signin: the sign-in page; shows who is signed in.
+// SignInPage serves GET /signin: the sign-in page; shows who is signed in. On the local hub a
+// link of its own pages with go=1 signs in without another click.
 func (s *Service) SignInPage(w http.ResponseWriter, r *http.Request) {
 	if FromContext(r.Context()).Refused {
 		s.render(w, r, http.StatusForbidden, notAllowed)
+		return
+	}
+	if s.cfg.Local != nil && localGo(r) {
+		s.openLocal(w, r, safeNext(r.URL.Query().Get("next")))
 		return
 	}
 	s.render(w, r, http.StatusOK, "")
@@ -302,6 +342,14 @@ func (s *Service) startSession(w http.ResponseWriter, r *http.Request, user User
 		s.render(w, r, http.StatusInternalServerError, "The hub could not save the sign-in. Try again.")
 		return
 	}
+	s.setSessionCookie(w, token)
+	s.audit("sign_in", "method", method, "user", user.ID, "login", user.Login, "role", string(user.Role),
+		"remote", s.clientAddr(r))
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, next, http.StatusSeeOther)
+}
+
+func (s *Service) setSessionCookie(w http.ResponseWriter, token string) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     s.cookieName("flagman_session"),
 		Value:    token,
@@ -311,10 +359,6 @@ func (s *Service) startSession(w http.ResponseWriter, r *http.Request, user User
 		Secure:   s.secure,
 		SameSite: http.SameSiteLaxMode,
 	})
-	s.audit("sign_in", "method", method, "user", user.ID, "login", user.Login, "role", string(user.Role),
-		"remote", s.clientAddr(r))
-	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
 // SignOut serves POST /auth/signout: ends the browser's session.

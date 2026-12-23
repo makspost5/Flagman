@@ -307,23 +307,31 @@ func (u *users) newSession(ctx context.Context, userID string, ttl time.Duration
 	return token, err
 }
 
-// session returns the user of a live session, and the issuer the person signed in with.
-func (u *users) session(ctx context.Context, token string) (User, string, bool, error) {
+// session returns the user of a live session, the issuer the person signed in with, and when
+// the session ends.
+func (u *users) session(ctx context.Context, token string) (User, string, time.Time, bool, error) {
 	var user User
 	var name sql.NullString
-	var issuer string
-	err := u.db.QueryRowContext(ctx, `SELECT u.id, u.login, u.name, u.role, u.issuer
+	var issuer, expires string
+	err := u.db.QueryRowContext(ctx, `SELECT u.id, u.login, u.name, u.role, u.issuer, s.expires_at
 		FROM web_sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = ? AND s.expires_at > ?`, hashToken(token), store.Stamp(u.now())).
-		Scan(&user.ID, &user.Login, &name, &user.Role, &issuer)
+		Scan(&user.ID, &user.Login, &name, &user.Role, &issuer, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
-		return User{}, "", false, nil
+		return User{}, "", time.Time{}, false, nil
 	}
 	if err != nil {
-		return User{}, "", false, err
+		return User{}, "", time.Time{}, false, err
 	}
 	user.Name = name.String
-	return user, issuer, true, nil
+	return user, issuer, store.ParseStamp(expires), true, nil
+}
+
+// extendSession lets a session that is still there live for ttl from now.
+func (u *users) extendSession(ctx context.Context, token string, ttl time.Duration) error {
+	_, err := u.db.ExecContext(ctx, "UPDATE web_sessions SET expires_at = ? WHERE token_hash = ?",
+		store.Stamp(u.now().Add(ttl)), hashToken(token))
+	return err
 }
 
 func (u *users) endSession(ctx context.Context, token string) error {

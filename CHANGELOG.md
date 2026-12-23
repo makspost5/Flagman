@@ -22,11 +22,17 @@ All notable changes to Flagman are listed here. The format follows
   `fm hub publish`; `fm hub login` and `fm hub install` say so when new graphs are published by
   themselves.
 - `fm TASK open` opens a published graph's hub page; `--local` opens the page in the folder.
+- **Sign in** on the local hub's pages works without a terminal: the hub opens a tab in your
+  default browser that asks whether to sign it in and brings you to the page you wanted
+  ([Sign in in the browser](docs/hub/local.md#sign-in-in-the-browser)). `fm hub open` works as
+  before.
 
 ### Changed
 
 - **New graphs are published by default** while a hub is set up (`publish=auto`). To keep a
   team hub to the graphs you publish yourself, run `fm hub config publish=manual`.
+- A browser stays signed in to the local hub for 90 days after its last use, not 12 hours. Team
+  hubs keep 12 hours.
 
 ### Fixed
 

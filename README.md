@@ -183,7 +183,8 @@ follow the task in the browser, answer its questions and leave comments. Without
 nothing changes: `fm` works only with local files as in 1.0, and nothing leaves your machine.
 
 **A hub for yourself** runs on your own computer, without Docker: type `/flagman:setup` in a
-Claude Code session or run `fm hub install --local`, then `fm hub open`. See
+Claude Code session or run `fm hub install --local`, then `fm hub open`. Later a bookmark is
+enough: the browser stays signed in, and **Sign in** on the hub's page needs no terminal. See
 [A local hub for yourself](docs/hub/local.md). A hub for the team is a server: see
 **Running a hub** below. Step by step, from setup to backups: [Using the hub](docs/hub/guide.md).
 
