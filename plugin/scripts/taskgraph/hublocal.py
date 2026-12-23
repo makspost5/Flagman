@@ -841,6 +841,7 @@ def _install_team(url: str, out, err) -> int:
     hubhome.save_config(config)
     out.write("ok: fm will use the hub %s\n" % url)
     out.write("sign in (it opens a page for you to confirm): fm hub login %s\n" % url)
+    _publish_notice(config, out)
     return 0
 
 
@@ -908,8 +909,14 @@ def _install_local(opts: dict, out, err, user_agent: str) -> int:
         hubcli._revoke_quietly(target, config, user_agent)
     out.write("ok: flagman-hub %s runs at %s (data in %s)\n" % (version, url, p.data))
     out.write("web: fm hub open\n")
+    _publish_notice(new, out)
     decide_autostart(opts["autostart"], p, out, err)
     return 0
+
+
+def _publish_notice(config: dict, out) -> None:
+    if hubhome.publish_policy(config) == "auto":
+        out.write(hubhome.PUBLISH_AUTO_LINE + "\n")
 
 
 # ---------------------------------------------------------------- autostart

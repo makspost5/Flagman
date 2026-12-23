@@ -17,7 +17,8 @@ import secrets
 import time
 from pathlib import Path
 
-from . import hubclient, hubhome, hubjournal, hubnotes, hubprep, hubstate, store, subgraphs
+from . import (hubclient, hubhome, hubjournal, hubnotes, hubprep, hubstate, sandbox, store,
+               subgraphs)
 from .hubclient import HubError, HubFailure, HubUnreachable, NotSignedIn
 from .hubstate import BLOCKING
 from .model import GraphError
@@ -623,10 +624,10 @@ def _pause(message: str, pause: float | None = None, retry_after: float | None =
 # ---------------------------------------------------------------- commands
 
 
-def _locked(fn):
+def _locked(fn, wait: float = LOCK_WAIT):
     def run(*args, **kwargs):
         lock = hubstate.Lock()
-        if not lock.acquire(wait=LOCK_WAIT):
+        if not lock.acquire(wait=wait):
             raise HubFailure("another fm hub command or sync is running; try again")
         try:
             return fn(*args, **kwargs)
@@ -653,7 +654,8 @@ def _spawn_if_marked() -> None:
         pass
 
 
-def _publish(folder: Path, overwrite: bool, out, err, user_agent: str) -> int:
+def _publish(folder: Path, overwrite: bool, out, err, user_agent: str,
+             timeout: float = COMMAND_TIMEOUT) -> int:
     config = _config()
     hub = config["hub"]
     graphs = hubstate.load_registry()
@@ -688,7 +690,7 @@ def _publish(folder: Path, overwrite: bool, out, err, user_agent: str) -> int:
             state["problem"] = None  # refused before: try again
         if entry is not None:
             hubstate.save_state(entry["id"], state)
-    sess = _session(config, user_agent, COMMAND_TIMEOUT)
+    sess = _session(config, user_agent, timeout)
     context = _context()
     try:  # the first snapshot already carries what the subgraphs say
         _follow_subgraphs(sess, entry or {"folder": str(folder)})
@@ -700,11 +702,7 @@ def _publish(folder: Path, overwrite: bool, out, err, user_agent: str) -> int:
         except hubprep.PrepareError as exc:
             err.write("error: %s\n" % exc)
             return 1
-        entry = {"folder": str(folder.resolve()), "hub": hub, "id": None, "url": None,
-                 "published_at": hubstate.now_iso(), "problem": None,
-                 "create": {"key": secrets.token_urlsafe(24),
-                            "body": hubprep.encode({"snapshot": snapshot}).decode("utf-8"),
-                            "first_try_at": time.time(), "reached_at": None}}
+        entry = _new_entry(folder, hub, snapshot)
         graphs.append(entry)
         hubstate.save_registry(graphs)  # stored before it is sent
     hubstate.unmark(folder)  # a write from now on marks it again
@@ -726,6 +724,97 @@ def _publish(folder: Path, overwrite: bool, out, err, user_agent: str) -> int:
     _mark_parents(folder)
     _say(out, "ok: %s is on the hub: %s" % (name, entry["url"]))
     return 0
+
+
+def _new_entry(folder: Path, hub: str, snapshot: dict) -> dict:
+    """A registry entry with its POST /graphs stored before it is first sent."""
+    return {"folder": str(folder.resolve()), "hub": hub, "id": None, "url": None,
+            "published_at": hubstate.now_iso(), "problem": None,
+            "create": {"key": secrets.token_urlsafe(24),
+                       "body": hubprep.encode({"snapshot": snapshot}).decode("utf-8"),
+                       "first_try_at": time.time(), "reached_at": None}}
+
+
+def auto_publish(folder: Path, out, err, user_agent: str) -> None:
+    """A graph command created a graph while publish=auto: put it on the hub now, or queue it
+    for the next sync. Never fails the command, which already succeeded; says in one line
+    what became of the graph."""
+    name = folder.name
+    try:
+        config = hubhome.load_config()
+        if not config or not config.get("hub") or hubhome.publish_policy(config) != "auto" \
+                or hubstate.find(hubstate.load_registry(), folder) is not None:
+            return
+        if sandbox.in_codex_command() or hubstate.in_backoff():
+            # no network in a Codex command (the hooks start the sync); a paused sync already
+            # knows the hub does not answer: queue it rather than wait for a timeout
+            _queue_or_say(folder, config, out, err, "the next sync sends it")
+            return
+        quiet = _Buffer()
+        try:
+            code = _locked(_publish, AUTO_LOCK_WAIT)(folder, False, quiet, quiet, user_agent,
+                                                     SYNC_TIMEOUT)
+        except NotSignedIn:
+            _queue_or_say(folder, config, out, err, "it goes once you sign in: fm hub login")
+            return
+        except Postponed:
+            _say(out, "hub: cannot reach %s now; %s is published with the next sync (fm hub "
+                 "link %s prints the link then)" % (config["hub"], name, name))
+            return
+        if code == 0:
+            entry = hubstate.find(hubstate.load_registry(), folder) or {}
+            _say(out, "hub: published %s: %s (to take it off: fm hub unpublish %s --delete; "
+                 "to publish only on request: fm hub config publish=manual)"
+                 % (name, entry.get("url"), name))
+            return
+        why = quiet.text().strip()
+        why = why[len("error: "):] if why.startswith("error: ") else why
+        err.write("warning: %s is not on the hub: %s; fix it, then run: fm hub publish %s\n"
+                  % (name, why, name))
+    except Exception as exc:  # the graph is there all the same; publish can be run by hand
+        err.write("warning: %s is not on the hub: %s; run: fm hub publish %s\n"
+                  % (name, str(exc) or type(exc).__name__, name))
+    finally:
+        _spawn_if_marked()
+
+
+AUTO_LOCK_WAIT = 10.0  # a new graph waits this long for a running sync, then says why not
+
+
+def _queue_or_say(folder: Path, config: dict, out, err, when: str) -> None:
+    """Queue the graph's publish, but only while this machine is signed in (the token may
+    still need a refresh) or the hub is the local one: after fm hub logout nothing piles up
+    to go out with the next sign-in."""
+    name = folder.name
+    if not config.get("local") and not hubhome.credentials_path().exists():
+        err.write("warning: %s is not on the hub: not signed in; sign in (fm hub login), "
+                  "then run: fm hub publish %s\n" % (name, name))
+        return
+    _locked(_queue, AUTO_LOCK_WAIT)(folder, config["hub"])
+    _say(out, "hub: %s waits to be published; %s (fm hub link %s prints the link then)"
+         % (name, when, name))
+
+
+class _Buffer:
+    def __init__(self) -> None:
+        self.parts: list = []
+
+    def write(self, text: str) -> None:
+        self.parts.append(text)
+
+    def text(self) -> str:
+        return "".join(self.parts)
+
+
+def _queue(folder: Path, hub: str) -> None:
+    """Store the graph's publish without sending it: the sync sends it once it can."""
+    graphs = hubstate.load_registry()
+    if hubstate.find(graphs, folder) is not None:
+        return
+    snapshot = hubprep.prepare(store.load(folder), _context())
+    graphs.append(_new_entry(folder, hub, snapshot))
+    hubstate.save_registry(graphs)
+    hubstate.mark(folder)
 
 
 def _mark_parents(folder: Path) -> None:

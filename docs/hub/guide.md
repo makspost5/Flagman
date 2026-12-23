@@ -75,10 +75,14 @@ change that text and run the command again.
 
 ## 4. Publish a new task
 
-Create the graph as before (`/flagman:graph create a graph for this task`), then ask the
-session to publish it, or:
+Create the graph as before (`/flagman:graph create a graph for this task`). While the hub is
+on, `fm` publishes it as soon as it is created and prints its link; `fm SHOP-1 open` opens it.
+If the hub cannot be reached, or the sign-in needs renewing, the graph waits and goes with the
+next sync; after `fm hub logout` it stays on your machine until you publish it. To publish
+only on request:
 
 ```
+fm hub config publish=manual # new graphs stay on this machine until you publish them
 fm hub publish SHOP-1        # prints the graph's link
 fm hub link SHOP-1           # prints it again
 ```
