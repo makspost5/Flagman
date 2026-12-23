@@ -239,3 +239,12 @@ class PublishConfigTests(SyncTestCase):
         code, out, _ = run(["hub", "install", "--team", "https://hub.example.com"])
         self.assertNotIn(hubhome.PUBLISH_AUTO_LINE, out)
 
+
+
+class OriginTests(SyncTestCase):
+    def test_the_same_hub_spelled_differently_is_the_same_origin(self):
+        self.assertEqual(cli._origin("https://Hub.Example:443/g/x"),
+                         cli._origin("https://hub.example"))
+        self.assertNotEqual(cli._origin("http://hub.example/g/x"),
+                            cli._origin("https://hub.example"))
+        self.assertIsNone(cli._origin("javascript:alert(1)"))

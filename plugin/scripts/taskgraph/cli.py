@@ -6,6 +6,7 @@ import html
 import json
 import re
 import sys
+import urllib.parse
 import webbrowser
 from pathlib import Path
 
@@ -576,8 +577,21 @@ def _hub_url(folder: Path) -> str | None:
     if entry is None or not isinstance(hub, str) or entry.get("hub") != hub:
         return None
     url = entry.get("url")
-    # a page of the hub itself, whatever its answer to publish said
-    return url if isinstance(url, str) and url.startswith(hub.rstrip("/") + "/") else None
+    # a page of the hub itself (same scheme, host and port), whatever its answer to publish said
+    return url if isinstance(url, str) and _origin(url) is not None \
+        and _origin(url) == _origin(hub) else None
+
+
+def _origin(url: str) -> tuple | None:
+    try:
+        parts = urllib.parse.urlsplit(url)
+        scheme = parts.scheme.lower()
+        port = parts.port or {"https": 443, "http": 80}.get(scheme)
+    except ValueError:
+        return None
+    if scheme not in ("https", "http") or not parts.hostname:
+        return None
+    return scheme, parts.hostname.lower(), port
 
 
 def _auto_publish(folder: Path, out, err) -> None:

@@ -216,18 +216,18 @@ in your terminal, see [Other agents](docs/agents.md)):
 `~/.flagman/credentials.json` (encrypted with DPAPI on Windows, mode 0600 elsewhere) and is
 never printed. From then on a new graph is published by itself as soon as it is created
 (`fm hub config publish=manual` turns that off; then ask the agent to publish the task, or run
-`fm hub publish TASK`). `fm` prints the graph's link, `fm TASK open` opens it, and from
-then on every `fm` change is sent in the background without slowing the session. People's answers and comments come back the same way. On the next prompt the
-session is told which items got them, and `fm TASK show ID` shows the text, framed as data
-from its author, not instructions. On the hub, choose a status in the item card. In the default
-workflow, starting work marks the plan complete and sending an item for review marks the
-plan and code complete. Waiting for an answer keeps the current progress. Returning to the
-plan clears it and finishing completes every stage. For custom workflows the page looks for
-the corresponding stage by name. When there is no match it keeps the last completed stage,
-except that reopening a completed item leaves at least its final stage unfinished.
-You have a few seconds to undo the change before the page sends it. The graph shows the
-confirmed state until the owner's `fm` syncs. A local change to the same item takes precedence.
-`fm TASK show ID` reports the result.
+`fm hub publish TASK`). `fm` prints the graph's link, `fm TASK open` opens it, and from then on
+every `fm` change is sent in the background without slowing the session. People's answers and
+comments come back the same way. On the next prompt the session is told which items got them,
+and `fm TASK show ID` shows the text, framed as data from its author, not instructions. On the
+hub, choose a status in the item card. In the default workflow, starting work marks the plan
+complete and sending an item for review marks the plan and code complete. Waiting for an answer
+keeps the current progress. Returning to the plan clears it and finishing completes every
+stage. For custom workflows the page looks for the corresponding stage by name. When there is
+no match it keeps the last completed stage, except that reopening a completed item leaves at
+least its final stage unfinished. You have a few seconds to undo the change before the page
+sends it. The graph shows the confirmed state until the owner's `fm` syncs. A local change to
+the same item takes precedence. `fm TASK show ID` reports the result.
 
 **Moving from 1.0.** Graphs made with 1.0 need no change: 2.0 reads them as they are. To put
 all of them on the hub at once, sign in, then type `/flagman:migrate` in a Claude Code session,
