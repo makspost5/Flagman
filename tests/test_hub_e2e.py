@@ -542,7 +542,8 @@ class LocalHubE2E(unittest.TestCase):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
-        out = self.fm("hub", "install", "--local", "--from", str(self.archive), "--port", str(port))
+        out = self.fm("hub", "install", "--local", "--from", str(self.archive), "--port", str(port),
+                      "--no-autostart")
         url = "http://127.0.0.1:%d" % port
         self.assertIn(url, out)
 

@@ -11,7 +11,8 @@ from . import hubclient, hubhome
 from .hubclient import HubError, HubFailure, clean
 
 COMMANDS = ("login", "logout", "config", "publish", "link", "status", "unpublish", "sync",
-            "pull", "migrate", "install", "start", "stop", "open", "uninstall", "backup", "restore")
+            "pull", "migrate", "install", "start", "stop", "open", "uninstall", "backup", "restore",
+            "autostart")
 GRAPH_COMMANDS = ("publish", "link", "status", "unpublish", "pull")  # take TASK and --root
 LOGIN_TIMEOUT = 10.0  # seconds per request while a person waits at the terminal
 DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
@@ -51,7 +52,7 @@ def run(args: list[str], out, err, user_agent: str, cwd: str = ".",
             return hubmigrate.migrate(rest, cwd, out, err, user_agent)
         except hubsync.HubUsage as exc:
             raise HubUsage(str(exc)) from None
-    if command in ("install", "start", "stop", "open", "uninstall", "backup", "restore"):
+    if command in ("install", "start", "stop", "open", "uninstall", "backup", "restore", "autostart"):
         from . import hublocal
         try:
             if command == "install":
@@ -60,6 +61,8 @@ def run(args: list[str], out, err, user_agent: str, cwd: str = ".",
                 return hublocal.start(rest, out)
             if command == "stop":
                 return hublocal.stop(rest, out, err)
+            if command == "autostart":
+                return hublocal.autostart(rest, out)
             if command == "open":
                 return hublocal.open_web(rest, out, user_agent)
             if command == "backup":
