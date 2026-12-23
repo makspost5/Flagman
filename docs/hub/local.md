@@ -190,7 +190,8 @@ The browser keeps the sign-in in a cookie of `127.0.0.1`, and browsers send such
 port of that address. So a program that serves pages on this computer (a container with a published
 port too) gets the cookie when your browser opens one of them, even by a redirect from another
 page, and can then use the hub as you until you sign out. If you run programs you do not trust that
-way, open the hub in a browser or a browser profile of its own. **Sign out** ends the sign-in of
+way, open the hub in a browser or a browser profile of its own, and sign in there with the link of
+`fm hub open --print` (the button opens the default browser). **Sign out** ends the sign-in of
 that browser; `fm hub install --local --new-key` ends all of them.
 
 The key does not protect the hub from programs that run as your user: they can read the key as

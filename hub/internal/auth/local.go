@@ -48,7 +48,7 @@ const (
 	issuerOwner  = "flagman-local"
 	subjectOwner = "owner"
 
-	// LocalLinkTTL is how long a sign-in link of fm hub open works.
+	// LocalLinkTTL is how long a sign-in link works, of fm hub open or of the button.
 	LocalLinkTTL = 2 * time.Minute
 
 	keyBytes = 32
@@ -258,14 +258,16 @@ func (s *Service) newLocalLink(next string, ask bool) string {
 	return code
 }
 
-// takeLocalLink uses a code up, unless its link has to ask first and asked is false.
+// takeLocalLink uses a code up. A link that has to ask first is neither used up nor good until
+// asked is true. An expired one still tells where it led.
 func (s *Service) takeLocalLink(code string, asked bool) (localLink, bool) {
 	s.local.mu.Lock()
 	defer s.local.mu.Unlock()
 	l, found := s.local.links[code]
-	if asked || !l.ask {
-		delete(s.local.links, code)
+	if l.ask && !asked {
+		return l, false
 	}
+	delete(s.local.links, code)
 	return l, found && s.now().Before(l.expires)
 }
 
@@ -308,8 +310,8 @@ func localGo(r *http.Request) bool {
 }
 
 const (
-	openTooOften   = "The hub has just opened your browser several times. Wait a minute, or run fm hub open in a terminal."
-	openTooOftenRu = "Хаб только что несколько раз открывал браузер. Подождите минуту или выполните в терминале fm hub open."
+	openTooOften   = "The hub has just opened your browser several times. Try again later, or run fm hub open in a terminal."
+	openTooOftenRu = "Хаб только что несколько раз открывал браузер. Попробуйте позже или выполните в терминале fm hub open."
 	openFailed     = "The hub could not open your browser. To sign in, run fm hub open in a terminal."
 	openFailedRu   = "Хаб не смог открыть браузер. Чтобы войти, выполните в терминале fm hub open."
 )
@@ -373,6 +375,7 @@ func (s *Service) LocalSignIn(w http.ResponseWriter, r *http.Request) {
 func (s *Service) finishLocal(w http.ResponseWriter, r *http.Request, code, method string) {
 	link, ok := s.takeLocalLink(code, method == "local_button")
 	if !ok {
+		r.URL.RawQuery = url.Values{"next": {safeNext(link.next)}}.Encode() // for the button on the page
 		s.render(w, r, http.StatusForbidden, linkUsed)
 		return
 	}

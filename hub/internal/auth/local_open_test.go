@@ -84,13 +84,28 @@ func TestLocalOpen(t *testing.T) {
 
 func TestLocalOpenedLinkExpires(t *testing.T) {
 	lh := newLocalHub(t, nil, t.TempDir())
-	lh.press("/", ownPage)
+	const keeps = `name="next" value="/g/abc"` // the next press still leads to the page they wanted
+	lh.press("/g/abc", ownPage)
+	lh.press("/g/abc", ownPage)
 	lh.clock.add(LocalLinkTTL + time.Second)
-	if rec := lh.do("GET", lh.opened[0], ""); rec.Code != http.StatusForbidden {
-		t.Errorf("page: %d", rec.Code)
+	if rec := lh.do("GET", lh.opened[0], ""); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), keeps) {
+		t.Errorf("page: %d %s", rec.Code, rec.Body)
 	}
-	if rec := lh.confirm(lh.opened[0], ownPage); rec.Code != http.StatusForbidden || len(rec.Result().Cookies()) != 0 {
-		t.Errorf("confirm: %d", rec.Code)
+	if rec := lh.confirm(lh.opened[1], ownPage); rec.Code != http.StatusForbidden || len(rec.Result().Cookies()) != 0 ||
+		!strings.Contains(rec.Body.String(), keeps) {
+		t.Errorf("confirm: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// Whatever serves the link, a code that has to ask does not sign in unasked.
+func TestLocalLinkIsNotTakenUnasked(t *testing.T) {
+	lh := newLocalHub(t, nil, t.TempDir())
+	code := lh.svc.newLocalLink("/", true)
+	if _, ok := lh.svc.takeLocalLink(code, false); ok {
+		t.Fatal("taken without asking")
+	}
+	if _, ok := lh.svc.takeLocalLink(code, true); !ok {
+		t.Fatal("not there after the refusal")
 	}
 }
 
@@ -154,7 +169,8 @@ func TestLocalOpenLimit(t *testing.T) {
 		}
 	}
 	rec := lh.press("/", ownPage)
-	if rec.Code != http.StatusTooManyRequests || len(lh.opened) != 5 || !strings.Contains(rec.Body.String(), "minute") {
+	if rec.Code != http.StatusTooManyRequests || len(lh.opened) != 5 || !strings.Contains(rec.Body.String(), "fm hub open") ||
+		strings.Contains(rec.Body.String(), "a minute") { // it may be an hour
 		t.Fatalf("sixth: %d, opened %d", rec.Code, len(lh.opened))
 	}
 	lh.link() // fm hub open still works
