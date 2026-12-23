@@ -24,19 +24,19 @@ Repeat it, or let your git server mirror on a schedule, to take new releases. Wi
 connection, carry the repository in as a file: `git bundle create flagman.bundle --all` on
 the connected side, `git clone --mirror flagman.bundle` on the other.
 
-Use the same release for the plugin and the hub: `v2.3.0` of the plugin with hub `2.3.0`.
+Use the same release for the plugin and the hub: `v2.4.0` of the plugin with hub `2.4.0`.
 
 ## 2. Add it on one machine
 
 In Claude Code, with the tag after `#`:
 
 ```
-/plugin marketplace add https://git.example.com/tools/flagman.git#v2.3.0
+/plugin marketplace add https://git.example.com/tools/flagman.git#v2.4.0
 /plugin install flagman@flagman
 /reload-plugins
 ```
 
-An SSH address works too (`git@git.example.com:tools/flagman.git#v2.3.0`): the server must be
+An SSH address works too (`git@git.example.com:tools/flagman.git#v2.4.0`): the server must be
 in `known_hosts` and the key usable without a prompt. Claude Code runs git with the machine's
 own credentials (SSH keys or a credential helper) and has no token of its own.
 
@@ -53,7 +53,7 @@ deliver it):
 {
   "extraKnownMarketplaces": {
     "flagman": {
-      "source": { "source": "git", "url": "https://git.example.com/tools/flagman.git", "ref": "v2.3.0" },
+      "source": { "source": "git", "url": "https://git.example.com/tools/flagman.git", "ref": "v2.4.0" },
       "autoUpdate": false
     }
   },
