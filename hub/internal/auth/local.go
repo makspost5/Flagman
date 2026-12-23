@@ -8,6 +8,11 @@ package auth
 // that signs the browser in, and a clean stop of the hub. The settings make sure the hub
 // listens on a loopback address only (config.localMode), and Middleware refuses requests
 // addressed to any other host.
+//
+// The button on the sign-in page needs no key. Everyone on the machine can reach the hub, and
+// a connection does not tell who made it, so the button signs in nobody: the hub opens a
+// one-time link in the default browser of the person it runs as, and says nothing of the link
+// to whoever pressed.
 
 import (
 	"context"
@@ -33,6 +38,9 @@ type LocalConfig struct {
 	KeyFile  string // the owner's key; made at the first start
 	Owner    string // the person's user name on this machine: the owner's login and name
 	Shutdown func() // stops the hub as SIGTERM does; nil = POST /api/v1/local/shutdown answers 501
+
+	// Open opens a sign-in link in the person's default browser: the button on the sign-in page.
+	Open func(link string) error
 }
 
 const (
@@ -45,6 +53,7 @@ const (
 	keyBytes     = 32
 	keyChars     = 43 // keyBytes in base64url without padding
 	maxLinks     = 20
+	maxOpens     = 5 // times a minute the button opens the browser; fm hub open has links left
 	localBodyMax = 1024
 )
 
@@ -55,7 +64,14 @@ type localState struct {
 	ownerID string
 
 	mu    sync.Mutex
-	links map[string]time.Time // one-time sign-in codes and when they expire
+	links map[string]localLink // by the one-time code
+
+	opens *limiter
+}
+
+type localLink struct {
+	expires time.Time
+	next    string // where the browser goes when it is signed in
 }
 
 // startLocal reads or makes the owner's key and adds the owner. It runs after startCheck,
@@ -65,7 +81,8 @@ type localState struct {
 func (s *Service) startLocal(ctx context.Context) error {
 	u, _ := url.Parse(s.cfg.BaseURL) // checked in New
 	s.local.host = u.Host
-	s.local.links = map[string]time.Time{}
+	s.local.links = map[string]localLink{}
+	s.local.opens = newLimiter(maxOpens, time.Minute)
 	key, made, err := ownerKey(s.cfg.Local.KeyFile)
 	if err != nil {
 		return err
@@ -205,41 +222,124 @@ func (s *Service) LocalLink(w http.ResponseWriter, r *http.Request) {
 	if !s.localKeyOK(w, r) {
 		return
 	}
-	now := s.now()
-	s.local.mu.Lock()
-	for c, exp := range s.local.links {
-		if !now.Before(exp) {
-			delete(s.local.links, c)
-		}
-	}
-	if len(s.local.links) >= maxLinks {
-		s.local.mu.Unlock()
+	code := s.newLocalLink("/")
+	if code == "" {
 		api.Error(w, http.StatusTooManyRequests, "too_many_requests", "too many sign-in links waiting; use one or wait")
 		return
 	}
-	code := randomToken()
-	s.local.links[code] = now.Add(LocalLinkTTL)
-	s.local.mu.Unlock()
 	w.Header().Set("Cache-Control", "no-store")
 	api.JSON(w, http.StatusOK, map[string]any{
-		"url":        s.cfg.BaseURL + "/auth/local?" + url.Values{"code": {code}}.Encode(),
+		"url":        s.localLinkURL(code),
 		"expires_in": int(LocalLinkTTL / time.Second),
 	})
 }
 
-// LocalSignIn serves GET /auth/local?code=: the link of LocalLink. The code works once.
+// newLocalLink makes a one-time code; "" when too many wait to be used.
+func (s *Service) newLocalLink(next string) string {
+	now := s.now()
+	s.local.mu.Lock()
+	defer s.local.mu.Unlock()
+	for c, l := range s.local.links {
+		if !now.Before(l.expires) {
+			delete(s.local.links, c)
+		}
+	}
+	if len(s.local.links) >= maxLinks {
+		return ""
+	}
+	code := randomToken()
+	s.local.links[code] = localLink{expires: now.Add(LocalLinkTTL), next: next}
+	return code
+}
+
+// takeLocalLink uses a code up.
+func (s *Service) takeLocalLink(code string) (localLink, bool) {
+	s.local.mu.Lock()
+	defer s.local.mu.Unlock()
+	l, found := s.local.links[code]
+	delete(s.local.links, code)
+	return l, found && s.now().Before(l.expires)
+}
+
+func (s *Service) localLinkURL(code string) string {
+	return s.cfg.BaseURL + "/auth/local?" + url.Values{"code": {code}}.Encode()
+}
+
+// LocalOpen serves POST /auth/local, the button on the sign-in page.
+func (s *Service) LocalOpen(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Local == nil {
+		http.NotFound(w, r)
+		return
+	}
+	// Read before the refusal, as in localKeyOK: on Windows unread bytes reset the connection.
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	formErr := r.ParseForm()
+	if !s.sameOrigin(r) { // another site must not open windows on this machine
+		http.Error(w, "the request did not come from the hub's own pages", http.StatusForbidden)
+		return
+	}
+	if formErr != nil {
+		s.render(w, r, http.StatusBadRequest, "The form could not be read.")
+		return
+	}
+	s.openLocal(w, r, safeNext(r.PostForm.Get("next")))
+}
+
+// localGo tells a click on a "Sign in" link of the hub's own pages (/signin?go=1), which opens
+// the browser at once, from every other way to that address. Browsers set these headers
+// themselves and pages cannot.
+func localGo(r *http.Request) bool {
+	return r.Method == http.MethodGet && r.URL.Query().Get("go") == "1" &&
+		r.Header.Get("Sec-Fetch-Site") == "same-origin" && r.Header.Get("Sec-Fetch-Mode") == "navigate" &&
+		r.Header.Get("Sec-Purpose") == ""
+}
+
+const (
+	openTooOften   = "The hub has just opened your browser several times. Wait a minute, or run fm hub open in a terminal."
+	openTooOftenRu = "Хаб только что несколько раз открывал браузер. Подождите минуту или выполните в терминале fm hub open."
+	openFailed     = "The hub could not open your browser. To sign in, run fm hub open in a terminal."
+	openFailedRu   = "Хаб не смог открыть браузер. Чтобы войти, выполните в терминале fm hub open."
+)
+
+// openLocal opens a one-time link in the owner's default browser. The answer is a redirect, so
+// that a reload or Back does not open the browser again.
+func (s *Service) openLocal(w http.ResponseWriter, r *http.Request, next string) {
+	w.Header().Set("Cache-Control", "no-store")
+	if FromContext(r.Context()).Kind == Web {
+		http.Redirect(w, r, next, http.StatusSeeOther)
+		return
+	}
+	r.URL.RawQuery = url.Values{"next": {next}}.Encode() // the page shown after a failure keeps it
+	code := ""
+	if s.local.opens.allow("", s.now()) {
+		code = s.newLocalLink(next)
+	}
+	if code == "" {
+		s.render(w, r, http.StatusTooManyRequests, openTooOften)
+		return
+	}
+	err := errors.New("this hub does not open browsers")
+	if s.cfg.Local.Open != nil {
+		err = s.cfg.Local.Open(s.localLinkURL(code))
+	}
+	if err != nil {
+		s.takeLocalLink(code)
+		s.log.Warn("local sign-in: open the browser", "err", err)
+		s.render(w, r, http.StatusInternalServerError, openFailed)
+		return
+	}
+	http.Redirect(w, r, "/signin?"+url.Values{"next": {next}, "opened": {"1"}}.Encode(), http.StatusSeeOther)
+}
+
+// LocalSignIn serves GET /auth/local?code=: a one-time link. The code works once.
 func (s *Service) LocalSignIn(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.Local == nil {
 		http.NotFound(w, r)
 		return
 	}
-	code := r.URL.Query().Get("code")
-	s.local.mu.Lock()
-	exp, found := s.local.links[code]
-	delete(s.local.links, code)
-	s.local.mu.Unlock()
-	if !found || !s.now().Before(exp) {
-		s.render(w, r, http.StatusForbidden, "This sign-in link is used or expired. Run fm hub open again.")
+	link, ok := s.takeLocalLink(r.URL.Query().Get("code"))
+	if !ok {
+		s.render(w, r, http.StatusForbidden, linkUsed)
 		return
 	}
 	owner, ok, err := userByID(r.Context(), s.users.db, s.local.ownerID)
@@ -248,8 +348,13 @@ func (s *Service) LocalSignIn(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, http.StatusInternalServerError, "The hub could not read its owner. Try again.")
 		return
 	}
-	s.startSession(w, r, owner, "local", "/")
+	s.startSession(w, r, owner, "local", link.next)
 }
+
+const (
+	linkUsed   = "This sign-in link is used or expired. Sign in again."
+	linkUsedRu = "Эта ссылка для входа уже использована или устарела. Войдите ещё раз."
+)
 
 // LocalShutdown serves POST /api/v1/local/shutdown: stops the hub cleanly. fm uses it because
 // on Windows it cannot send a running hub a signal that lets it finish.

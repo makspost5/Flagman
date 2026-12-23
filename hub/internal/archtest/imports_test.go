@@ -17,6 +17,7 @@ const module = "github.com/makspost5/Flagman/hub/"
 // A new package must be added here, and to ARCHITECTURE.md.
 var kinds = map[string]string{
 	"api":     "base",
+	"browser": "base",
 	"config":  "base",
 	"fsperm":  "base",
 	"metrics": "base",

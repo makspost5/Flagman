@@ -20,6 +20,7 @@ type pageData struct {
 	Proxy     bool
 	Emergency bool
 	Local     bool
+	Opened    bool // the local hub has just opened the default browser
 	Next      string
 }
 
@@ -31,8 +32,15 @@ func (d pageData) Refused() bool { return d.Error == notAllowed }
 
 // ErrorRu is the Russian text of Error for the page's script, when there is one.
 func (d pageData) ErrorRu() string {
-	if d.Refused() {
+	switch d.Error {
+	case notAllowed:
 		return notAllowedRu
+	case openTooOften:
+		return openTooOftenRu
+	case openFailed:
+		return openFailedRu
+	case linkUsed:
+		return linkUsedRu
 	}
 	return ""
 }
@@ -75,7 +83,14 @@ var page = template.Must(template.New("signin").Parse(`<!DOCTYPE html>
   <p class="hint" data-ru="Для входа откройте хаб по обычному адресу вашей компании.">This hub signs people in through the company's sign-in proxy. Open it by the hub's usual address.</p>
   {{- end}}
   {{- if .Local}}
-  <p data-ru="Это локальный хаб. Чтобы войти, выполните в терминале fm hub open.">This is a local hub. To sign in, run <code>fm hub open</code> in a terminal.</p>
+  {{- if .Opened}}
+  <p role="status" data-ru="Вход открыт в браузере по умолчанию, эту вкладку можно закрыть.">The sign-in is open in your default browser; you can close this tab.</p>
+  {{- end}}
+  <form method="post" action="/auth/local">
+    <input type="hidden" name="next" value="{{.Next}}">
+    <button type="submit" data-ru="{{if .Opened}}Открыть ещё раз{{else}}Войти{{end}}">{{if .Opened}}Open again{{else}}Sign in{{end}}</button>
+  </form>
+  <p class="hint" data-ru="Вход откроется в браузере по умолчанию. Если он не открылся, выполните в терминале fm hub open.">The sign-in opens in your default browser. If it does not, run <code>fm hub open</code> in a terminal.</p>
   {{- end}}
   {{- if .Emergency}}
   <form method="post" action="/auth/emergency" class="emergency">
@@ -102,6 +117,7 @@ func (s *Service) render(w http.ResponseWriter, r *http.Request, status int, err
 		Proxy:     len(s.cfg.TrustedProxies) > 0,
 		Emergency: s.cfg.EmergencyPassword != "",
 		Local:     s.cfg.Local != nil,
+		Opened:    errMsg == "" && r.URL.Query().Get("opened") == "1",
 		Next:      safeNext(r.URL.Query().Get("next")),
 	}
 	if id := FromContext(r.Context()); id.Kind == Web {
@@ -122,10 +138,15 @@ const (
 		"попросите администратора хаба добавить вас."
 )
 
-// SignInPage serves GET /signin: the sign-in page; shows who is signed in.
+// SignInPage serves GET /signin: the sign-in page; shows who is signed in. On the local hub a
+// link of its own pages with go=1 signs in without another click.
 func (s *Service) SignInPage(w http.ResponseWriter, r *http.Request) {
 	if FromContext(r.Context()).Refused {
 		s.render(w, r, http.StatusForbidden, notAllowed)
+		return
+	}
+	if s.cfg.Local != nil && localGo(r) {
+		s.openLocal(w, r, safeNext(r.URL.Query().Get("next")))
 		return
 	}
 	s.render(w, r, http.StatusOK, "")

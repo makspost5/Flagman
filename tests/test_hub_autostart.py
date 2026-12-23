@@ -320,6 +320,8 @@ class LinuxTests(AutostartCase):
         hubautostart.enable(self.p)
         text = self.unit.read_text(encoding="utf-8")
         self.assertIn("ExecStart=/bin/sh %s\n" % hubautostart._quote(str(self.p.root / "autostart.sh")), text)
+        # the hub opens the browser to sign the person in; a stop of the hub must not close it
+        self.assertIn("\nKillMode=process\n", text)
         self.assertIn("WantedBy=default.target\n", text)
         self.assertNotIn("Restart=", text)
         self.assertEqual(self.calls, [("enable", "flagman-hub.service")])

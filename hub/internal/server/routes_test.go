@@ -108,6 +108,7 @@ var routeTable = []route{
 	{"POST", "/auth/emergency", "POST /auth/emergency", "/internal/auth.(*Service).Emergency-fm"},
 	{"POST", "/auth/signout", "POST /auth/signout", "/internal/auth.(*Service).SignOut-fm"},
 	{"GET", "/auth/local", "GET /auth/local", "/internal/auth.(*Service).LocalSignIn-fm"},
+	{"POST", "/auth/local", "POST /auth/local", "/internal/auth.(*Service).LocalOpen-fm"},
 	{"POST", "/api/v1/local/token", "POST /api/v1/local/token", "/internal/auth.(*Service).LocalToken-fm"},
 	{"POST", "/api/v1/local/signin-link", "POST /api/v1/local/signin-link", "/internal/auth.(*Service).LocalLink-fm"},
 	{"POST", "/api/v1/local/shutdown", "POST /api/v1/local/shutdown", "/internal/auth.(*Service).LocalShutdown-fm"},
