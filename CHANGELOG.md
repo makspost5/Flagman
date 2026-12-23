@@ -11,8 +11,9 @@ All notable changes to Flagman are listed here. The format follows
 
 - The local hub can start when you log in to the computer, so a bookmark of its pages opens after
   a restart without a terminal. It is off until you say yes: `fm hub install --local` asks in a
-  terminal (`--autostart` and `--no-autostart` answer in advance), after an update an agent asks
-  once, and `fm hub autostart on` and `off` change it. No admin rights, no window
+  terminal (`--autostart` and `--no-autostart` answer in advance), an agent asks once after an
+  update while you have not decided, and `fm hub autostart on` and `off` change it. No admin
+  rights, no window
   ([Start at login](docs/hub/local.md#start-at-login)).
 
 ### Fixed

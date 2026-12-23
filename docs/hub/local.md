@@ -52,9 +52,9 @@ Intel Macs have no hub binary in the release: build the hub from source
 | `fm hub uninstall [--purge]` | stop and remove the hub; its data stays unless `--purge` (asks first; `--yes` skips the question) |
 | `fm hub backup [PATH]` / `fm hub restore FILE [--from URL]` | copy the database / put a copy back ([below](#backup-and-restore)) |
 
-When `fm` needs the hub (a sync, `publish`, `open`) and finds it stopped, it starts it. Inside a command in Codex it does not: Codex ends what its
-commands start, so the hooks start it instead, and `fm hub install` and `fm hub start` go in
-your own terminal.
+When `fm` needs the hub (a sync, `publish`, `open`) and finds it stopped, it starts it. Inside a
+command in Codex it does not: Codex ends what its commands start, so the hooks start it instead,
+and `fm hub install` and `fm hub start` go in your own terminal.
 
 ## Start at login
 
@@ -63,8 +63,8 @@ something started the hub again. With autostart on, the hub starts when you log 
 
 It is off until you say yes. `fm hub install --local` asks in a terminal (Enter means no);
 `--autostart` and `--no-autostart` answer in advance. Without a terminal nothing is turned on, and
-`fm` prints the command that does it. After an update of the plugin an agent asks you the same
-once, if you have not decided yet. `fm` remembers the answer and does not ask again; updating the
+`fm` prints the command that does it. While you have not decided, an agent asks you too: once
+after each update of the plugin. `fm` remembers a yes or a no and does not ask again; updating the
 hub keeps it. `fm hub autostart on` and `off` change it, and `fm hub status` shows it.
 
 It needs no admin rights and opens no window. What `fm` sets, and `off` and `fm hub uninstall`
@@ -73,12 +73,16 @@ remove:
 | System | Entry |
 |---|---|
 | Windows | `FlagmanHub` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, which runs `~/.flagman/hub/autostart.pyw` with your Python |
-| macOS | `~/Library/LaunchAgents/io.github.makspost5.flagman-hub.plist` |
-| Linux | the systemd user service `flagman-hub.service` in `~/.config/systemd/user` |
+| macOS | `~/Library/LaunchAgents/io.github.makspost5.flagman-hub.plist`, which runs `~/.flagman/hub/autostart.sh` |
+| Linux | the systemd user service `flagman-hub.service` in `~/.config/systemd/user`, which runs the same script |
 
-If you turn the entry off in the system's own settings (on Windows: Settings > Apps > Startup),
-`fm hub status` says so and `fm` leaves it off. If you move or remove the Python that `fm` used,
-`fm hub status` says that autostart is broken; `fm hub autostart on` sets it again.
+If you turn the entry off in the system's own settings (Settings > Apps > Startup on Windows,
+`systemctl --user disable flagman-hub` on Linux), `fm hub status` says so and an update leaves it
+off. On macOS `fm` asks launchd; it may not know of a switch turned off in Login Items.
+
+On Windows, if you move or remove the Python that `fm` used, `fm hub status` says that autostart is
+broken; `fm hub autostart on` sets it again. Python from the Microsoft Store cannot add startup
+entries: `fm` says so and changes nothing.
 
 ## What is where
 
@@ -90,7 +94,8 @@ If you turn the entry off in the system's own settings (on Windows: Settings > A
   data/local-owner.key   the owner's key
   data/backups/          the backups made before each update
   hub.log, hub.pid       the hub's log and process id
-  autostart.pyw          starts the hub when you log in (Windows, only with autostart on)
+  autostart.pyw          starts the hub when you log in (only with autostart on; autostart.sh on
+                         macOS and Linux)
 ```
 
 ## Backup and restore
