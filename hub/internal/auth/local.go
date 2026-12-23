@@ -134,6 +134,25 @@ func ownerKey(path string) (key string, made bool, err error) {
 	return key, true, nil
 }
 
+// renewLocal keeps the owner's browser signed in while they use the hub: the session starts
+// over when a day or more of it has passed, so that not every request writes to the database.
+// Only on GET: a sign-out must not be answered with a fresh cookie.
+func (s *Service) renewLocal(w http.ResponseWriter, r *http.Request, id Identity) {
+	if s.cfg.Local == nil || id.Via != "session" || r.Method != http.MethodGet ||
+		id.expires.Sub(s.now()) > s.cfg.SessionTTL-24*time.Hour {
+		return
+	}
+	c, err := r.Cookie(s.cookieName("flagman_session"))
+	if err != nil {
+		return
+	}
+	if err := s.users.extendSession(r.Context(), c.Value, s.cfg.SessionTTL); err != nil {
+		s.log.Warn("the session was not renewed", "err", err) // it still works until its end
+		return
+	}
+	s.setSessionCookie(w, c.Value)
+}
+
 // localKeyOK answers the request itself unless it is in the local mode and carries the owner's
 // key in "Authorization: Local KEY".
 func (s *Service) localKeyOK(w http.ResponseWriter, r *http.Request) bool {

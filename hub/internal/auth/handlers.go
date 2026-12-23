@@ -302,6 +302,14 @@ func (s *Service) startSession(w http.ResponseWriter, r *http.Request, user User
 		s.render(w, r, http.StatusInternalServerError, "The hub could not save the sign-in. Try again.")
 		return
 	}
+	s.setSessionCookie(w, token)
+	s.audit("sign_in", "method", method, "user", user.ID, "login", user.Login, "role", string(user.Role),
+		"remote", s.clientAddr(r))
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, next, http.StatusSeeOther)
+}
+
+func (s *Service) setSessionCookie(w http.ResponseWriter, token string) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     s.cookieName("flagman_session"),
 		Value:    token,
@@ -311,10 +319,6 @@ func (s *Service) startSession(w http.ResponseWriter, r *http.Request, user User
 		Secure:   s.secure,
 		SameSite: http.SameSiteLaxMode,
 	})
-	s.audit("sign_in", "method", method, "user", user.ID, "login", user.Login, "role", string(user.Role),
-		"remote", s.clientAddr(r))
-	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
 // SignOut serves POST /auth/signout: ends the browser's session.
