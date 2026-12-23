@@ -354,18 +354,22 @@ class HubEndToEndTest(unittest.TestCase):
         return tokens
 
     def publish(self, bob: Browser) -> str:
-        """A published graph is on the hub; later changes follow in the background."""
-        self.fm(TASK, "init", "End to end")
-        self.fm(TASK, "add", "A", "Pick the storage")
-        self.fm(TASK, "add", "B", "Write the migration", "after=A")
-        out = self.fm("hub", "publish", TASK)
-        m = re.search(r"ok: %s is on the hub: (%s/g/([a-z0-9]+))" % (TASK, re.escape(HUB)), out)
+        """A new graph goes to the hub by itself (publish=auto); later changes follow in the
+        background, and fm hub publish gives the same graph."""
+        out = self.fm(TASK, "init", "End to end")
+        m = re.search(r"hub: published %s: (%s/g/([a-z0-9]+))" % (TASK, re.escape(HUB)), out)
         self.assertIsNotNone(m, out)
         gid = m.group(2)
         snap = self.snapshot(bob, gid)  # anyone signed in reads it
         self.assertEqual(snap["rev"], 1)
         self.assertEqual(snap["snapshot"]["task"]["title"], "End to end")
-        self.assertEqual([it["id"] for it in snap["snapshot"]["items"]], ["A", "B"])
+        self.assertEqual(snap["snapshot"].get("items") or [], [])
+        self.fm(TASK, "add", "A", "Pick the storage")
+        self.fm(TASK, "add", "B", "Write the migration", "after=A")
+        out = self.fm("hub", "publish", TASK)
+        self.assertIn("ok: %s is on the hub: %s" % (TASK, m.group(1)), out)
+        _wait_for("A and B on the hub", lambda: [
+            it["id"] for it in self.snapshot(bob, gid)["snapshot"]["items"]] == ["A", "B"])
 
         self.fm(TASK, "start", "A")  # sent by the sync fm starts after the write
         _wait_for("A doing on the hub",
