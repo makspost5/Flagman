@@ -275,6 +275,7 @@ What needs you, and what the hub keeps a record of:
 |---|---|
 | `fm hub install --local` / `--team URL` | a hub for yourself on this machine ([local hub](docs/hub/local.md)) / set `fm` up for the team's hub |
 | `fm hub open [--print]` / `fm hub start` / `fm hub stop` / `fm hub uninstall [--purge]` | the local hub: open its pages signed in / start / stop / remove it |
+| `fm hub autostart [on\|off]` | the local hub: start it when you log in to the computer; off until you say yes ([local hub](docs/hub/local.md#start-at-login)) |
 | `fm hub backup [PATH]` / `fm hub restore FILE [--from URL]` | the local hub: copy its database / put a copy back, also one from a Docker hub ([local hub](docs/hub/local.md#backup-and-restore)) |
 | `fm hub login [URL]` / `fm hub logout` | sign in with the device flow / revoke the token and forget it |
 | `fm hub config [notes=manual\|agent\|agent-confirm] [ca_file=PATH]` | show or change the hub settings; `ca_file` for a hub with a private CA |

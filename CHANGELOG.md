@@ -5,6 +5,21 @@ All notable changes to Flagman are listed here. The format follows
 [Semantic Versioning](https://semver.org/): what stays stable within a major version is under
 [Compatibility](README.md#compatibility) in the README.
 
+## [Unreleased]
+
+### Added
+
+- The local hub can start when you log in to the computer, so a bookmark of its pages opens after
+  a restart without a terminal. It is off until you say yes: `fm hub install --local` asks in a
+  terminal (`--autostart` and `--no-autostart` answer in advance), after an update an agent asks
+  once, and `fm hub autostart on` and `off` change it. No admin rights, no window
+  ([Start at login](docs/hub/local.md#start-at-login)).
+
+### Fixed
+
+- `fm hub start` no longer fails when another start of the local hub took the port a moment
+  earlier.
+
 ## [2.3.0] - 2026-12-22
 
 Share a graph with people who have no access to your hub: a picture for a chat, or a snapshot
