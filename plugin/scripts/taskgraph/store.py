@@ -253,6 +253,11 @@ def replace(folder: Path, graph: dict, expect=_ANY) -> bool:
     return kept
 
 
+def keep_copy(folder: Path, old: bytes) -> None:
+    """Keep the graph's text from before a big change as taskgraph.js.bak."""
+    _write(Path(folder) / (FILE + ".bak"), old.decode("utf-8"))
+
+
 def hub_on() -> bool:
     """hubhome.hub_enabled() without importing the hub modules: graph commands load none of
     them while the hub is off."""

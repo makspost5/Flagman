@@ -349,6 +349,31 @@ def local_parents(folder: Path) -> list[Path]:
     return found
 
 
+def holding(folder: Path, iid: str) -> list[str]:
+    """The folders of the local subgraphs, at any depth, that have an item `iid`: a session may
+    still use the old command for an item that went to a subgraph (fm TASK extract)."""
+    def items(path: Path) -> list[dict]:
+        try:
+            return store.load(path).get("items") or []
+        except GraphError:
+            return []
+
+    found: list[str] = []
+    seen, level = {Path(folder).resolve()}, [Path(folder)]
+    for _ in range(model.SUB_DEPTH):
+        below = []
+        for cur in level:
+            for it in items(cur):
+                sub = it.get("sub")
+                nxt = sibling(cur, sub["task"]) if isinstance(sub, dict) and sub.get("task") else None
+                if nxt is not None and nxt.resolve() not in seen:
+                    seen.add(nxt.resolve())
+                    below.append(nxt)
+        found += [p.name for p in below if any(it.get("id") == iid for it in items(p))]
+        level = below
+    return found
+
+
 def _transient(exc) -> bool:
     """Worth asking again later (the sync's rule): 408, 429, 5xx, or not the hub's answer."""
     return exc.status in (408, 429) or exc.status >= 500 or \

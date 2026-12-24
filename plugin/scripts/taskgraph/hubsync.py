@@ -666,6 +666,13 @@ def publish(args: list, cwd: str, root: str | None, out, err, user_agent: str) -
         _spawn_if_marked()
 
 
+def settle_now(folder: Path, user_agent: str) -> bool:
+    try:
+        return _locked(settle)(folder, user_agent)
+    finally:
+        _spawn_if_marked()
+
+
 def _spawn_if_marked() -> None:
     """Writes made while a foreground command held the lock found it taken: sync them now."""
     try:
@@ -745,6 +752,37 @@ def _publish(folder: Path, overwrite: bool, out, err, user_agent: str,
     _mark_parents(folder)
     _say(out, "ok: %s is on the hub: %s" % (name, entry["url"]))
     return 0
+
+
+def settle(folder: Path, user_agent: str) -> bool:
+    """Send and take now what a published graph and the hub hold for each other, before items
+    leave the graph: an answer or a move that came for one of them later would find no item. False
+    for a graph that is not published. HubFailure (or HomeError) when it cannot be done."""
+    graphs = hubstate.load_registry()
+    entry = hubstate.find(graphs, folder)
+    if entry is None:
+        return False
+    config = _config()
+    if entry.get("hub") != config["hub"]:
+        raise HubFailure("%s is published on %s, and fm uses %s now"
+                         % (folder.name, entry.get("hub"), config["hub"]))
+    if sandbox.in_codex_command():
+        raise HubFailure("the sandbox of the command has no network")
+    for kind in ("want", "pull"):
+        hubstate.unmark(folder, kind)
+    try:
+        _sync_graph(_session(config, user_agent, COMMAND_TIMEOUT), entry, graphs, _context())
+    except BaseException as exc:
+        _mark(folder, ["want", "pull"])
+        if isinstance(exc, _Later):
+            raise HubFailure(str(exc)) from None
+        raise
+    hubstate.save_backoff(None)  # the hub answers: paused syncs may go
+    problem = entry.get("problem") or (
+        hubstate.load_state(entry["id"]).get("problem") if valid_id(entry.get("id")) else None)
+    if problem and problem.get("code") != "gone":  # a deleted graph has no answers
+        raise HubFailure(hubstate.describe_problem(problem, folder.name))
+    return True
 
 
 def _first_snapshot(folder: Path, context: dict) -> dict:

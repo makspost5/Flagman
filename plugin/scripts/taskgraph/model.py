@@ -102,7 +102,7 @@ def waiting_frames(graph: dict) -> dict[str, list[str]]:
     return out
 
 
-def _find_cycles(graph: dict) -> list[list[str]]:
+def find_cycles(graph: dict) -> list[list[str]]:
     """Cycles over dependencies and frames together: an item of a frame waits for every frame
     its own one names, and a frame is closed by its items. Ids of items and of groups are two
     name spaces, so a node is (kind, id)."""
@@ -303,7 +303,7 @@ def validate(graph: dict) -> list[str]:
                 problems.append("conflict %s/%s: unknown item '%s'" % (a, b, x))
         if a == b:
             problems.append("conflict: item '%s' conflicts with itself" % a)
-    for cyc in _find_cycles(graph):
+    for cyc in find_cycles(graph):
         problems.append("dependency cycle: " + " -> ".join(cyc))
     return problems
 
