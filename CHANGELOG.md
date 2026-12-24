@@ -5,7 +5,13 @@ All notable changes to Flagman are listed here. The format follows
 [Semantic Versioning](https://semver.org/): what stays stable within a major version is under
 [Compatibility](README.md#compatibility) in the README.
 
-## [Unreleased]
+## [2.5.0] - 2026-12-24
+
+Big graphs get easier to read: waves of work are drawn as frames that wait for each other, a group
+that grew too big moves to a graph of its own, and unlinked items sit together. An item's card says
+where its task and pull request are and holds a text to start an agent with. In a graph without
+waves mostly the unlinked items change their place. For waves on the hub update the hub as well (a
+local one: `fm hub install --local`) and the plugin on every computer that writes the graph.
 
 ### Added
 
@@ -13,11 +19,11 @@ All notable changes to Flagman are listed here. The format follows
   told by the address of its links or by the label `PR`, its other links, group, session and
   description.
   `fm TASK set ID link=URL` adds a link to an item, `link=-URL` removes it, and
-  `detail="text"` replaces its description.
+  `detail="text"` replaces its description (#146).
 - **Copy for the agent** in the card copies a text to start a session with: the item, its
   links, description, dependencies, conflicts and open question, and the `fm` commands to
   report with. On the hub only the graph's owner sees the button; notes of other people do not
-  go into the text.
+  go into the text (#146).
 - Waves of work: `fm TASK group W1 frame=on` draws a group as a frame around its items, and
   `fm TASK group W2 after=W1` makes the items of W2 wait until every item of W1 is done, with one
   arrow between the frames instead of one per item. The outline closes as items get done, a
@@ -25,23 +31,23 @@ All notable changes to Flagman are listed here. The format follows
   A hub says that it holds frames (`group_frames` in `features`); an older one gets the graph
   without them, and `fm show` says so. An older `fm` on another computer sends a graph it took
   from the hub without its frames: update the plugin on all of them. `fm hub pull` warns when it
-  takes a graph that lost its frames that way.
+  takes a graph that lost its frames that way (#147).
 - `fm TASK extract GROUP` moves the items of a group to a graph of their own next to this one and
   leaves one item linked to it. `--dry-run`, and a button on an open frame (not on a phone), show
   beforehand which links become links of the whole subgraph. A loop through the new item is
   refused, answers on the hub are taken first, and `taskgraph.js.bak` keeps the graph from before.
   A command that still names a moved item is told which graph it is in, and the reminders and
-  notices of a session follow its items.
+  notices of a session follow its items (#148).
 - `fm` finds a graph by its key when no folder has that name: `fm SHOP-1` works for a graph
-  in `.tasks/web-shop` whose key is `SHOP-1`.
+  in `.tasks/web-shop` whose key is `SHOP-1` (#146).
 
 ### Changed
 
 - Items with no dependencies and no active conflicts no longer fill the first layer of the
   graph. Two or more of them sit in a compact **Not linked** block under it, what needs you
-  first, and the finished ones are folded into one line.
+  first, and the finished ones are folded into one line (#146).
 - `link=ADDRESS|LABEL`, the wrong way round, is refused by `fm init`, `add` and `set` instead of
-  being saved as it is; a `|` inside an address is written `%7C`.
+  being saved as it is; a `|` inside an address is written `%7C` (#146).
 
 ## [2.4.0] - 2026-12-23
 
@@ -510,6 +516,7 @@ The baseline before 1.0.0, not tagged.
 - The `/flagman:graph` skill and the hook that reminds a session to update the graph when it
   edits `plan.md` or `status.md`.
 
+[2.5.0]: https://github.com/makspost5/Flagman/releases/tag/v2.5.0
 [2.4.0]: https://github.com/makspost5/Flagman/releases/tag/v2.4.0
 [2.3.0]: https://github.com/makspost5/Flagman/releases/tag/v2.3.0
 [2.2.0]: https://github.com/makspost5/Flagman/releases/tag/v2.2.0
