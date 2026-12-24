@@ -229,6 +229,8 @@ class PageTests(unittest.TestCase):
                 self.assertRegex(line, r'^fm ([\w.-]+|"[\w ._/:#@+-]*") [a-z]+ ([\w.-]+|"[\w ._/:#@+-]*")'
                                        r'( link=URL| "question")?$', repr(key))
         self.assertIn('fm "Мой/граф: 2#1" start 4', self._agent_text("Мой/граф: 2#1", "ru"))
+        # what is left must not name another graph: R&D is not RD
+        self.assertIn('fm "R_D" start 4', self._agent_text("R&D", "ru"))
 
     def test_agent_text_names_the_folder_when_it_is_known(self):
         ask = """fmGraph.agentText({graph: {task: {key: "%s"}}, item: TASKGRAPH.items[0], lang: "en",

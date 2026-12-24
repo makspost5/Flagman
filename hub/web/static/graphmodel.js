@@ -60,11 +60,11 @@
   // A key or an id as one word of a command. They can come from someone else's file, and the command
   // gets pasted into a shell. Only characters no shell reads as syntax stay, with or without the
   // quotes: PowerShell takes typographic quotes for quotes, and drops the quotes around an argument
-  // of fm.cmd, so cmd.exe would run what follows an "&". Without the rest the command may find no
-  // graph, which is better than running something.
+  // of fm.cmd, so cmd.exe would run what follows an "&". Anything else becomes "_": the command then
+  // finds no graph or item, which is better than running something or changing another one.
   function word(text) {
     const s = String(text);
-    return /^[\p{L}\p{N}._-]+$/u.test(s) ? s : '"' + s.replace(/[^\p{L}\p{M}\p{N} ._/:#@+-]/gu, "") + '"';
+    return /^[\p{L}\p{N}._-]+$/u.test(s) ? s : '"' + s.replace(/[^\p{L}\p{M}\p{N} ._/:#@+-]/gu, "_") + '"';
   }
 
   // The text "Copy for the agent" gives: the item, what it needs, and the commands to report with.

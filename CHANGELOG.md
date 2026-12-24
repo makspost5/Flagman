@@ -26,6 +26,8 @@ All notable changes to Flagman are listed here. The format follows
 - Items with no dependencies and no active conflicts no longer fill the first layer of the
   graph. Two or more of them sit in a compact **Not linked** block under it, what needs you
   first, and the finished ones are folded into one line.
+- `link=ADDRESS|LABEL`, the wrong way round, is refused by `fm init`, `add` and `set` instead of
+  being saved as it is; a `|` inside an address is written `%7C`.
 
 ## [2.4.0] - 2026-12-23
 
