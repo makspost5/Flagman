@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from pathlib import Path, PureWindowsPath
 
 STATUSES = ("todo", "doing", "wait-me", "review", "done")
@@ -102,7 +103,7 @@ def waiting_frames(graph: dict) -> dict[str, list[str]]:
     return out
 
 
-def _find_cycles(graph: dict) -> list[list[str]]:
+def find_cycles(graph: dict) -> list[list[str]]:
     """Cycles over dependencies and frames together: an item of a frame waits for every frame
     its own one names, and a frame is closed by its items. Ids of items and of groups are two
     name spaces, so a node is (kind, id)."""
@@ -158,6 +159,17 @@ def _is_id(value) -> bool:
 
 
 SUB_HUB_ID = re.compile(r"^[a-z0-9]{1,64}\Z")
+
+
+def word(text) -> str:
+    """A key, an id or a folder name as one word of a command to paste into a shell: the rule of
+    word() in graphmodel.js. They can come from someone else's file, so a character a shell may
+    read as syntax becomes "_"."""
+    s = str(text)
+    if re.fullmatch(r"[\w.-]+", s):
+        return s
+    return '"%s"' % "".join(c if c.isalnum() or c in " ._/:#@+-" or unicodedata.category(c)[0] == "M"
+                            else "_" for c in s)
 
 
 def is_folder_name(name) -> bool:
@@ -303,7 +315,7 @@ def validate(graph: dict) -> list[str]:
                 problems.append("conflict %s/%s: unknown item '%s'" % (a, b, x))
         if a == b:
             problems.append("conflict: item '%s' conflicts with itself" % a)
-    for cyc in _find_cycles(graph):
+    for cyc in find_cycles(graph):
         problems.append("dependency cycle: " + " -> ".join(cyc))
     return problems
 

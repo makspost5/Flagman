@@ -286,7 +286,7 @@ def _pull(folder: Path, gid: str | None, link: str | None, overwrite: bool, out,
     if problems and hidden and not model.validate(hubprep.without_frames(graph)):
         raise HubFailure("the hub's version does not go with the frames of the groups here, which "
                          "the hub does not hold: %s; change the frames (fm %s group ID after= or "
-                         "frame=off) and pull again" % ("; ".join(problems), _arg(str(folder))))
+                         "frame=off) and pull again with --overwrite" % ("; ".join(problems), _arg(str(folder))))
     if problems:
         raise HubFailure("the hub's version cannot be written as a graph: %s"
                          % "; ".join(problems))

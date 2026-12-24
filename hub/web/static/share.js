@@ -176,6 +176,7 @@
       to[i].style.cssText = css;
     }
     const x0 = box.x - (W - box.width) / 2, y0 = box.y - PAD;
+    clone.querySelectorAll(".frameFold, .frameMove").forEach(function (b) { b.remove(); }); // nothing to press in a picture
     clone.setAttribute("viewBox", x0 + " " + y0 + " " + W + " " + H);
     clone.setAttribute("width", String(W));
     clone.setAttribute("height", String(H));

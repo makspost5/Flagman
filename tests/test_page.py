@@ -496,6 +496,52 @@ class PageTests(unittest.TestCase):
                 it.update(status="done", stage=5)
         self.assertIn("w0>w2", self._eval(waves, graph))
 
+    def test_page_draws_a_dense_graph(self):
+        """Every item waits for all the earlier ones: the search for fewer crossings must end in time."""
+        graph = make_graph()
+        graph.update(conflicts=[], groups=[], items=[_item("n%d" % n, [{"id": "n%d" % k} for k in range(n)]) for n in range(30)])
+        self.assertEqual(self._eval("document.querySelectorAll('.edge').length", graph), 30 * 29 // 2)
+
+    def test_page_extract_plan(self):
+        """What the page shows before a group moves out is what fm works out: the same cases."""
+        cases = json.loads((ROOT / "docs" / "hub" / "fixtures" / "extract-cases.json").read_text(encoding="utf-8"))
+        graphs = [{"groups": c["groups"], "items": c["items"], "conflicts": c.get("conflicts_in", [])} for c in cases]
+        got = self._eval("""%s.map(g => { const p = fmGraph.extractPlan(g, "W2"), ids = a => a.map(i => i.id);
+          const title = id => g.groups.find(x => x.id === id).title;
+          return {moved: ids(p.moved), inside: p.inside, waves: p.waves.map(title), doing: ids(p.doing),
+            shared: p.shared.map(l => [l.a, l.b, l.stage]), stricter: p.stricter.map(l => [l.a, l.b, l.stage]),
+            conflicts: p.conflicts.map(c => [c.a, c.b]), cycle: p.cycle && p.cycle.map(n => (n.frame ? "group " : "") + n.id)}; })"""
+                         % json.dumps(graphs))
+        for case, page in zip(cases, got):
+            with self.subTest(case["name"]):
+                self.assertEqual(page["cycle"], case.get("cycle"))
+                if "cycle" not in case:
+                    self.assertEqual({k: v for k, v in page.items() if k != "cycle"}, {k: case[k] for k in page if k != "cycle"})
+
+    def test_page_shows_what_moves_to_a_subgraph(self):
+        run = """(() => { const at = id => document.querySelector('.frameMove[data-move="' + id + '"]'), card = document.getElementById("detail");
+          const text = q => Array.from(card.querySelectorAll(q), n => n.textContent), out = [];
+          at("4").dispatchEvent(new MouseEvent("click", {bubbles: true}));
+          out.push(text("h3"), text("h4"), text("li"), text("pre"));
+          document.querySelector('.node[data-id="b"]').dispatchEvent(new MouseEvent("click", {bubbles: true})); out.push(text("h3"));
+          at("W2").dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true})); out.push(text("h3"), text("dd")[0]);
+          document.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true})); out.push(card.hidden);
+          return out.concat([Array.from(document.querySelectorAll(".frameMove"), n => n.dataset.move)]); })()"""
+        got = self._eval(run, self._waves(), "?lang=en")
+        self.assertEqual(got[0], ["Wave <1>"])
+        self.assertEqual(got[1], ["! Become stricter", "! Conflicts", "! In progress now"])
+        self.assertEqual(got[2], ["b waits for 4", "x waits for a", "4 / b", "4"])
+        self.assertRegex(got[3][0], r"First show me what changes:\n  fm \S+ extract 4 --dry-run\nWhen I agree, move it:\n  fm \S+ extract 4\n")
+        self.assertEqual(got[4:], [["b \u00b7 Item b"], ["Wave 2"], "b, c, d", True, ["4", "W2"]])
+
+    def test_page_says_why_a_group_cannot_move(self):
+        graph = self._waves()
+        graph["items"].append(dict(_item("back", [{"id": "b"}])))
+        next(it for it in graph["items"] if it["id"] == "d")["deps"] = [{"id": "back"}]
+        got = self._eval("""(() => { document.querySelector('.frameMove[data-move="W2"]').dispatchEvent(new MouseEvent("click", {bubbles: true}));
+          const card = document.getElementById("detail"); return [Array.from(card.querySelectorAll("h4, li"), n => n.textContent), card.querySelectorAll(".agent").length]; })()""", graph, "?lang=en")
+        self.assertEqual(got, [["\u2717 It cannot move", "d waits for back", "back waits for b"], 0])
+
     def test_page_folds_frames(self):
         graph, ids = self._waves(), "Array.from(document.querySelectorAll('.node:not(.lone)'), n => n.dataset.id).join(' ')"
         fold = """(() => { const b = id => document.querySelector('.frameFold[data-fold="' + id + '"]'); const out = [];

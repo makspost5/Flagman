@@ -181,6 +181,29 @@ def _auto_graph(payload: dict, state_dir: Path, fm_cmd: str, patterns: list[str]
                               _nearby_graphs(cwd))
 
 
+def _went_along(task: Path, ses: str) -> list:
+    """The local subgraphs that have the session `ses` of the graph in `task`, as (folder, graph).
+    `fm TASK extract` leaves the notes of a session where they are, so its folder in the new graph
+    still points into the old one."""
+    from . import subgraphs
+    home, found = _norm(task) + os.sep, []
+    for path, graph in subgraphs.below(Path(task)):
+        for s in graph.get("sessions") or []:
+            if isinstance(s, dict) and s.get("id") == ses and isinstance(s.get("dir"), str) \
+                    and _norm(path / s["dir"]).startswith(home):
+                found.append((path, graph))
+                break
+    return found
+
+
+def _session_texts(graph: dict, ses: str, task: Path, fm_cmd: str) -> str:
+    """The reminder for a session, one line per graph it has items in."""
+    texts = [_session_text(g, ses, path, fm_cmd) for path, g in _went_along(task, ses)]
+    own = any(it.get("session") == ses and not isinstance(it.get("sub"), dict)
+              for it in graph.get("items") or [])
+    return "\n".join(([_session_text(graph, ses, task, fm_cmd)] if own or not texts else []) + texts)
+
+
 def handle_post_tool(payload: dict, state_dir: Path, fm_cmd: str,
                      patterns: list[str] | None = None, auto: str | None = None,
                      auto_min: int | None = None) -> str | None:
@@ -233,7 +256,7 @@ def handle_post_tool(payload: dict, state_dir: Path, fm_cmd: str,
         return None
     marker.write_text("", encoding="utf-8")
     if found is not None:
-        return _session_text(graph, found, task, fm_cmd)
+        return _session_texts(graph, found, task, fm_cmd)
     return _neutral_text(graph, task, fm_cmd)
 
 
@@ -310,6 +333,10 @@ def hub_notice(payload: dict, state_dir: Path, fm_cmd: str,
         return None
     sid = _safe(str(payload.get("session_id") or ""))
     bound = _read_map(_map_path(Path(state_dir), sid))
+    for key, ses in list(bound.items()):
+        if isinstance(ses, str):
+            for path, _ in _went_along(Path(key), ses):
+                bound.setdefault(_norm(path), ses)
     targets, seen = [], set()
     for g in graphs:
         key = _norm(g["folder"])

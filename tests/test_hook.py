@@ -14,7 +14,7 @@ from unittest import mock
 from pathlib import Path
 
 from tests import helpers
-from taskgraph import autograph, hook
+from taskgraph import autograph, extract, hook, model, store
 
 ROOT = helpers.ROOT
 HOOK_PY = ROOT / "plugin" / "scripts" / "hook.py"
@@ -49,6 +49,47 @@ class HookCase(unittest.TestCase):
         return hook.handle_post_tool(
             {"session_id": sid, "tool_input": {"file_path": str(path)}},
             self.state, TG)
+
+
+class MovedSessionTests(HookCase):
+    """fm TASK extract leaves a session's notes in the old folder: it still hears about its items."""
+
+    def setUp(self):
+        super().setUp()
+        self.task = self.task.resolve()  # as the reminder names it: no RUNNER~1, no /var link
+        graph = store.load(self.task)
+        for it in graph["items"]:
+            it["group"] = "MOVE" if it["session"] == "02" else it["group"]
+        graph["groups"].append({"id": "MOVE", "title": "Move"})
+        (self.task / store.FILE).write_text(model.dump(graph), encoding="utf-8")
+        self.new = self.task.parent / "moved"
+        extract.run(self.task, "MOVE", self.new)
+
+    def test_the_reminder_names_the_new_graph(self):
+        text = self.post(self.sess_file)
+        self.assertIn('"%s" start|next|done' % self.new, text)
+        self.assertNotIn('"%s" start|next|done' % self.task, text)
+
+    def test_a_broken_new_graph_does_not_silence_the_old_one(self):
+        good = (self.new / store.FILE).read_text(encoding="utf-8")
+        head = model.HEADER + model.PREFIX
+        for text in (b"\xff\xfe\x00", b"<<<<<<< HEAD", (head + '{"task": {"key": "x"}, "items": ["x"], "sessions": [1]};').encode(),
+                     (head + '{"items": 5};').encode(), (head + "[];").encode()):
+            with self.subTest(text):
+                (self.new / store.FILE).write_bytes(text)
+                hook.handle_prompt({"session_id": "s1"}, self.state)
+                self.assertIn('"%s" start|next|done' % self.task, self.post(self.sess_file))
+        (self.new / store.FILE).write_text(good, encoding="utf-8")
+
+    def test_the_hub_line_covers_the_new_graph(self):
+        self.post(self.sess_file)
+        entry = {"folder": str(self.new), "hub": "h", "id": "abc"}
+        with mock.patch.object(hook, "_published", return_value=[entry]), \
+                mock.patch("taskgraph.hubstate.mark"), mock.patch("taskgraph.hubstate.spawn"), \
+                mock.patch("taskgraph.hubjournal.notice", return_value=("a new answer", ["1"])) as notice:
+            text = hook.hub_notice({"session_id": "s1", "cwd": str(self.tmp)}, self.state, TG)
+        self.assertEqual(notice.call_args[0][:2], (entry, "02"))
+        self.assertIn("graph moved: a new answer", text)
 
 
 class PostToolTests(HookCase):

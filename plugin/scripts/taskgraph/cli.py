@@ -4,13 +4,15 @@ from __future__ import annotations
 import functools
 import html
 import json
+import os
 import re
 import sys
+import unicodedata
 import urllib.parse
 import webbrowser
 from pathlib import Path
 
-from . import model, sandbox, settings, store, subgraphs
+from . import extract, model, sandbox, settings, store, subgraphs
 from .model import GraphError
 
 USAGE = """\
@@ -48,6 +50,9 @@ usage: fm [--root DIR] TASK COMMAND [ARGS]   (arguments are key=value)
   group ID [title=] [estimate=] [frame=on|off] [after=ID,ID]
          frame=on draws the group's items inside a frame (a wave of work); after= makes it
          wait until every item of those groups is done, empty waits for nobody
+  extract GROUP [FOLDER] [--dry-run]    move the items of a group to a graph of their own next to
+         this one, by default TASK-GROUP; one item linked to it stays. --dry-run only shows
+         what changes
   session ID [name= dir= note= queue=a,b,c]
   conflict A B WHY      add;  conflict A B -   remove
   show [ID...] | check    show ID: the items, with their hub journal entries
@@ -148,7 +153,7 @@ def _find_item(graph: dict, iid: str) -> dict:
     for it in graph.get("items") or []:
         if it.get("id") == iid:
             return it
-    raise GraphError("unknown item '%s'" % iid)
+    raise UnknownItem(iid)
 
 
 def _item_lines(graph: dict, it: dict) -> list[str]:
@@ -176,6 +181,14 @@ def _check_status(value: str) -> str:
         raise GraphError("unknown status '%s'; statuses: %s"
                          % (value, ", ".join(model.STATUSES)))
     return value
+
+
+class UnknownItem(GraphError):
+    """No such item in the graph; it may have gone to a subgraph (see _run)."""
+
+    def __init__(self, iid: str) -> None:
+        super().__init__("unknown item '%s'" % iid)
+        self.iid = iid
 
 
 class LinkedItem(GraphError):
@@ -568,7 +581,7 @@ _UPDATE_COMMANDS = {"import": _cmd_import, "set": _cmd_set, "add": _cmd_add,
                     "session": _cmd_session, "conflict": _cmd_conflict,
                     **{n: (lambda f, a, n=n: _shortcut(n, f, a))
                        for n in ("start", "done", "ask", "next")}}
-_COMMANDS = {"init", "show", "check", "log", "open", "note", *_UPDATE_COMMANDS}
+_COMMANDS = {"init", "show", "check", "log", "open", "note", "extract", *_UPDATE_COMMANDS}
 
 
 PAGE_TEMPLATE = Path(__file__).resolve().parent.parent.parent / "page" / "taskgraph.html"
@@ -712,6 +725,81 @@ def _cmd_note(folder: Path, args: list[str], out) -> int:
         raise GraphError(str(exc)) from None
 
 
+def _cmd_extract(folder: Path, args: list[str], out, err) -> int:
+    dry = "--dry-run" in args
+    args = [a for a in args if a != "--dry-run"]
+    for a in args:
+        if unicodedata.category(a[:1] or "x") == "Pd":  # a mistyped --dry-run must not move anything
+            raise UsageError("extract has no option '%s'" % a)
+    pos, _ = _parse_args(args, set(), min_pos=1, max_pos=2, cmd="extract")
+    folder = Path(os.path.abspath(folder))
+    gid, new = pos[0], extract.target(folder, pos[0], pos[1] if len(pos) > 1 else None)
+    hidden = store.hub_hidden()
+    on_hub = not hidden and _published(folder)
+    graph = store.load(folder)
+    got = extract.plan(graph, gid, new.name, folder.name)  # refused before the hub is asked
+    if dry:
+        out.write("\n".join(extract.lines(graph, got, new.name, on_hub,
+                                          _drafts(folder, got.moved) if on_hub else [])) + "\n")
+        if hidden:
+            out.write(sandbox.HIDDEN + "\n")
+        out.write("nothing is changed; to do it: fm %s extract %s %s\n"
+                  % tuple(map(model.word, (folder.name, gid, new.name))))
+        return 0
+    if hidden:
+        raise GraphError("the hub may hold answers for these items, and its files are not readable "
+                         "here; nothing is changed") from PermissionError(".flagman")
+    settled = True
+    if on_hub:
+        from . import hubclient, hubhome, hubsync
+        try:
+            settled = hubsync.settle_now(folder, "flagman-fm/%s" % _plugin_version())
+        except (hubclient.HubFailure, hubhome.HomeError) as exc:
+            raise GraphError("the hub may hold answers for these items and fm cannot take them now "
+                             "(%s); nothing is changed%s"
+                             % (exc, ", try again later" if isinstance(exc, hubsync.NotNow) else "")
+                             ) from exc
+        drafts = _drafts(folder, got.moved)
+        if drafts:
+            name, numbers = model.word(folder.name), " ".join(map(str, drafts))
+            raise GraphError("notes about these items wait to be sent (draft %s); nothing is changed. "
+                             "Send them after the person says yes: fm %s note confirm %s; or throw "
+                             "them away: fm %s note drop %s"
+                             % (", ".join(map(str, drafts)), name, numbers, name, numbers))
+    got, graph = extract.run(folder, gid, new)
+    _refresh_page(folder)
+    out.write("\n".join(extract.lines(graph, got, new.name, on_hub)) + "\n")
+    out.write("ok: extract %s: %d items to %s (rev %d); the graph before it is in %s.bak\n"
+              % (gid, len(got.moved), new.name, graph["task"]["rev"], store.FILE))
+    if not settled:
+        err.write("warning: this graph was too big for the hub, so answers written there are not "
+                  "applied to the moved items; read them on the hub\n")
+    _auto_publish(new, out, err)
+    if on_hub and not _published(new):
+        out.write("hub: %s is not on the hub; to publish it: fm hub publish %s\n"
+                  % (new.name, model.word(new.name)))
+    return 0
+
+
+def _drafts(folder: Path, ids: list[str]) -> list[int]:
+    from . import hubhome, hubnotes
+    try:
+        return hubnotes.drafts_about(folder, ids)
+    except hubhome.HomeError as exc:
+        raise GraphError(str(exc)) from None
+
+
+def _published(folder: Path) -> bool:
+    """Is the graph on a hub, or on its way there? From the files only."""
+    if not store.hub_on():
+        return False
+    from . import hubhome, hubstate
+    try:
+        return hubstate.find(hubstate.load_registry(), folder) is not None
+    except hubhome.HomeError as exc:
+        raise GraphError(str(exc)) from None
+
+
 def _run(argv: list[str], cwd: str, out, err) -> int:
     args = list(argv)
     root = None
@@ -751,6 +839,29 @@ def _run(argv: list[str], cwd: str, out, err) -> int:
     if command not in _COMMANDS:
         raise UsageError("unknown command '%s'" % command)
     folder = store.resolve_task(task, cwd, root, need_graph=command not in ("init", "import"))
+    try:
+        return _run_on(folder, task, command, rest, out, err)
+    except UnknownItem as exc:
+        names = subgraphs.holding(folder, exc.iid)
+        if not names:
+            raise
+        raise GraphError("%s is in the subgraph %s: fm %s %s %s"
+                         % (exc.iid, " and ".join(names), model.word(names[0]), command,
+                            model.word(exc.iid))) from None
+    except GraphError as exc:  # dep, add after=, conflict, session queue=, note
+        where = []
+        for iid in dict.fromkeys(re.findall(r"unknown item '(.*?)'(?=;|\Z)", str(exc))):
+            names = subgraphs.holding(folder, iid)
+            if names:
+                where.append("%s is in the subgraph %s" % (iid, " and ".join(names)))
+        if not where:
+            raise
+        raise GraphError("; ".join([str(exc)] + where)) from exc
+
+
+def _run_on(folder: Path, task: str, command: str, rest: list[str], out, err) -> int:
+    if command == "extract":
+        return _cmd_extract(folder, rest, out, err)
     if command == "open":
         return _cmd_open(folder, rest, out)
     if command == "show":
@@ -823,6 +934,6 @@ def main(argv: list[str], cwd: str | None = None, out=None, err=None) -> int:
     except Exception as exc:  # GraphError, a hand-edited file, disk trouble: no traceback
         err.write("error: %s\n" % (str(exc) or type(exc).__name__))
         if sandbox.active() and sandbox.blocked(exc) \
-                and (argv[:1] in (["hub"], ["config"]) or "note" in argv[1:4]):
+                and (argv[:1] in (["hub"], ["config"]) or {"note", "extract"} & set(argv[1:4])):
             err.write(sandbox.HUB_HINT)
         return 1

@@ -173,7 +173,7 @@ def run(folder, graph: dict, args: list, out, context_fn) -> int:
         raise NoteUsage("KIND must be one of: %s" % ", ".join(KINDS))
     item = None if iid == WHOLE_GRAPH else iid
     if item is not None and not any(it.get("id") == item for it in graph.get("items") or []):
-        raise NoteError("no item '%s'" % item)
+        raise NoteError("unknown item '%s'" % item)
     if not text.strip():
         raise NoteUsage("note needs a text")
     try:
@@ -322,6 +322,14 @@ def show_lines(folder, ids: list | None = None) -> list:
     if entry is None or not hubstate.valid_id(entry.get("id")):
         return []
     return list_lines(entry["id"], folder.name, ids)
+
+
+def drafts_about(folder, ids: list) -> list:
+    """The numbers of the unsent drafts about the items `ids` of a published graph."""
+    entry = hubstate.find(hubstate.load_registry(), folder)
+    if entry is None or not hubstate.valid_id(entry.get("id")):
+        return []
+    return [d["n"] for d in load_drafts(entry["id"])["drafts"] if d.get("item") in ids]
 
 
 def counts(gid: str) -> tuple:

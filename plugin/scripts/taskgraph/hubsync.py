@@ -97,7 +97,9 @@ def _transient(exc: HubError) -> bool:
 
 
 def _later(exc: HubFailure) -> _Later:
-    return _Later(str(exc), getattr(exc, "retry_after", None))
+    later = _Later(str(exc), getattr(exc, "retry_after", None))
+    later.__cause__ = exc  # raised after the except: sandbox.blocked() looks for the first error
+    return later
 
 
 def _task_name(entry: dict) -> str:
@@ -272,14 +274,16 @@ def _wait_since(value, snapshot: dict) -> dict:
             if isinstance(k, str) and _is_int(v)}
 
 
-def _sync_graph(sess: hubclient.Session, entry: dict, graphs: list, context: dict) -> None:
+def _sync_graph(sess: hubclient.Session, entry: dict, graphs: list,
+                context: dict) -> HubError | None:
     """Bring one published graph up to date: push, then pull. Raises _Later when the hub
-    cannot be reached."""
+    cannot be reached; returns the hub's refusal to give the journal, if it refused."""
     _follow_subgraphs(sess, entry)
     _push_graph(sess, entry, graphs, context)
     if valid_id(entry.get("id")) and not entry.get("create"):
         _send_notes(sess, entry["id"])
-        _pull(sess, entry, context)
+        return _pull(sess, entry, context)
+    return None
 
 
 class _NoChange(Exception):
@@ -374,15 +378,15 @@ def _send_outbox(sess: hubclient.Session, gid: str) -> None:
 
 
 def _pull(sess: hubclient.Session, entry: dict, context: dict,
-          move_filter=None) -> None:
+          move_filter=None) -> HubError | None:
     """Pull journal entries after the cursor into the inbox (hubjournal.absorb; move_filter
-    as there)."""
+    as there). Returns the hub's refusal, if it refused."""
     gid = entry["id"]
     state = hubstate.load_state(gid)
     if (state.get("problem") or {}).get("code") == "gone":
-        return
+        return None
     since = state["seq"] if _is_int(state.get("seq")) and state["seq"] > 0 else 0
-    got, failure = [], None
+    got, failure, refusal = [], None, None
     try:
         for _ in range(PULL_PAGES):
             _, body, _ = sess.request("GET", "/api/v1/graphs/%s/entries?since=%d&limit=%d"
@@ -401,6 +405,8 @@ def _pull(sess: hubclient.Session, entry: dict, context: dict,
     except HubError as exc:
         if _transient(exc):
             failure = _later(exc)
+        else:
+            refusal = exc
         # refused otherwise (a deleted graph too: the next snapshot finds that out and says
         # so): the cursor stays, the next sync asks again
     except _Later as exc:
@@ -413,6 +419,7 @@ def _pull(sess: hubclient.Session, entry: dict, context: dict,
     hubstate.save_state(gid, state)
     if failure:
         raise failure
+    return refusal
 
 
 def _push_graph(sess: hubclient.Session, entry: dict, graphs: list, context: dict) -> None:
@@ -454,6 +461,8 @@ def _push_graph(sess: hubclient.Session, entry: dict, graphs: list, context: dic
         state["frames_hidden"] = hidden
     except (GraphError, hubprep.PrepareError) as exc:
         state["problem"] = {"code": "local", "message": str(exc)}
+        if isinstance(exc, hubprep.PrepareError):
+            state["problem"]["why"] = exc.code
         hubstate.save_state(gid, state)
         return
     if state.get("problem") or digest != state.get("sent"):
@@ -666,6 +675,13 @@ def publish(args: list, cwd: str, root: str | None, out, err, user_agent: str) -
         _spawn_if_marked()
 
 
+def settle_now(folder: Path, user_agent: str) -> bool:
+    try:
+        return _locked(settle)(folder, user_agent)
+    finally:
+        _spawn_if_marked()
+
+
 def _spawn_if_marked() -> None:
     """Writes made while a foreground command held the lock found it taken: sync them now."""
     try:
@@ -745,6 +761,52 @@ def _publish(folder: Path, overwrite: bool, out, err, user_agent: str,
     _mark_parents(folder)
     _say(out, "ok: %s is on the hub: %s" % (name, entry["url"]))
     return 0
+
+
+class NotNow(HubFailure):
+    """The hub cannot be reached, or not at the moment: the same command may work later."""
+
+
+TOO_BIG = ("too_many", "too_large")  # the graph as a whole is over a limit of the hub
+
+
+def settle(folder: Path, user_agent: str) -> bool:
+    """Send and take now what a published graph and the hub hold for each other, before items
+    leave the graph: an answer or a move that came for one of them later would find no item.
+    HubFailure (NotNow when it may pass) or HomeError when it cannot be done. A graph that is too
+    big for the hub is let through, since fewer items are what helps it: False, for answers are
+    not applied to a graph the hub does not hold as it is."""
+    graphs = hubstate.load_registry()
+    entry = hubstate.find(graphs, folder)
+    if entry is None:
+        return True
+    config = _config()
+    if entry.get("hub") != config["hub"]:
+        raise HubFailure("%s is published on %s, and fm uses %s now"
+                         % (folder.name, entry.get("hub"), config["hub"]))
+    for kind in ("want", "pull"):
+        hubstate.unmark(folder, kind)
+    try:
+        refusal = _sync_graph(_session(config, user_agent, COMMAND_TIMEOUT), entry, graphs, _context())
+    except BaseException as exc:
+        _mark(folder, ["want", "pull"])
+        if isinstance(exc, (_Later, HubUnreachable)):
+            raise NotNow(str(exc)) from exc
+        raise
+    hubstate.save_backoff(None)  # the hub answers: paused syncs may go
+    gid = entry.get("id")
+    state = hubstate.load_state(gid) if valid_id(gid) else {}
+    problem = entry.get("problem") or state.get("problem") or {}
+    if problem.get("code") == "gone" or (refusal is not None and refusal.status == 404):
+        return True  # a deleted graph has no answers
+    if problem.get("code") == "refused" and problem.get("hub_code") in TOO_BIG and state:
+        state["problem"] = None  # the next sync tries again, with fewer items
+        hubstate.save_state(gid, state)
+    elif problem and problem.get("why") not in TOO_BIG:
+        raise HubFailure(hubstate.describe_problem(problem, folder.name))
+    if refusal is not None:
+        raise HubFailure("the hub did not give what people wrote: %s" % refusal)
+    return not problem
 
 
 def _first_snapshot(folder: Path, context: dict) -> dict:

@@ -349,6 +349,40 @@ def local_parents(folder: Path) -> list[Path]:
     return found
 
 
+def below(folder: Path) -> list[tuple[Path, dict]]:
+    """The local subgraphs of the graph in `folder`, at any depth: (folder, graph), nearest first.
+    A broken one counts as empty: a hook must go on without it."""
+    def load(path: Path) -> dict:
+        try:
+            graph = store.load(path)
+            graph["task"]["key"]
+            return dict(graph, **{k: [x for x in graph.get(k) or [] if isinstance(x, dict)]
+                                  for k in ("items", "sessions")})
+        except (GraphError, OSError, ValueError, KeyError, TypeError, AttributeError):
+            return {}
+
+    found: list[tuple[Path, dict]] = []
+    seen, level = {Path(folder).resolve()}, [(Path(folder), load(folder))]
+    for _ in range(model.SUB_DEPTH):
+        nearer, level = level, []
+        for path, graph in nearer:
+            for it in graph.get("items") or []:
+                sub = it.get("sub")
+                nxt = sibling(path, sub["task"]) if isinstance(sub, dict) and sub.get("task") else None
+                if nxt is not None and nxt.resolve() not in seen:
+                    seen.add(nxt.resolve())
+                    level.append((nxt, load(nxt)))
+        found += level
+    return found
+
+
+def holding(folder: Path, iid: str) -> list[str]:
+    """The folders of the local subgraphs that have an item `iid`: a session may still use the
+    old command for an item that went to a subgraph (fm TASK extract)."""
+    return [path.name for path, graph in below(folder)
+            if any(it.get("id") == iid for it in graph.get("items") or [])]
+
+
 def _transient(exc) -> bool:
     """Worth asking again later (the sync's rule): 408, 429, 5xx, or not the hub's answer."""
     return exc.status in (408, 429) or exc.status >= 500 or \

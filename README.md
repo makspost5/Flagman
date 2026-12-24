@@ -348,6 +348,7 @@ same key are an error that names both folders.
 | `dep ID +DEP -DEPID [note=]` | add or remove dependencies; `DEP` is `ID[@STAGE][:part]` |
 | `sub ID TARGET` / `sub ID -` | link an item to a subgraph (a task folder next to this one, a hub graph URL or id) or unlink it; while linked, the item's status and stage are not set by hand |
 | `group ID [title= estimate= frame=on\|off after=ID,ID]` | create or update a group; `frame=on` draws its items inside a frame (a wave of work), `after=` makes the wave wait until every item of those groups is done, `after=` with nothing waits for nobody |
+| `extract GROUP [FOLDER] [--dry-run]` | move the items of a group to a graph of their own in a new folder next to this one (`TASK-GROUP` by default); one item linked to it stays. `--dry-run` only shows what changes: links to and from those items become links of the whole subgraph |
 | `session ID [name= dir= note= queue=a,b]` | create or update a session; its state comes from its items |
 | `conflict A B WHY` / `conflict A B -` | mark or clear a conflict between two items |
 | `show [ID...]` | short summary: done, waiting on you, in progress, ready, blocked, sessions; with ids, those items (and their team hub journal entries) |

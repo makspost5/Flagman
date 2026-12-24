@@ -173,9 +173,9 @@ svg .cflabel { paint-order: stroke; stroke: var(--canvas); stroke-width: 4; }
 svg .ftitle { font-weight: 650; font-size: 14px; } svg .fcount { font-size: 12px; fill: var(--muted); font-variant-numeric: tabular-nums; }
 svg .ftitle, svg .fcount { paint-order: stroke; stroke: var(--canvas); stroke-width: 5; stroke-linejoin: round; }
 svg .f-blocked .ftitle { fill: var(--muted); } svg .f-done .ftitle { fill: var(--done); }
-.frameFold, .frameHead.folded { cursor: pointer; }
-.frameFold rect, .fhit { fill: transparent; } .frameFold:hover rect, .frameFold:focus-visible rect { fill: var(--soft); }
-.frameFold path { fill: none; stroke: var(--muted); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.frameFold, .frameMove, .frameHead.folded { cursor: pointer; }
+.frameFold rect, .frameMove rect, .fhit { fill: transparent; } :is(.frameFold, .frameMove):is(:hover, :focus-visible) rect { fill: var(--soft); }
+.frameFold path, .frameMove path { fill: none; stroke: var(--muted); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .edge.inner { opacity: .7; } .edge.wave { stroke-width: 2.4; opacity: .8; } .edge.inner.dim, .edge.wave.dim { opacity: .15; } .edge.inner.hl, .edge.wave.hl { opacity: 1; }
 .edge.extra:not(.hl) { display: none; }
 .gate { fill: none; stroke: var(--wait); stroke-width: 4; stroke-linecap: round; }
@@ -197,6 +197,7 @@ svg .f-blocked .ftitle { fill: var(--muted); } svg .f-done .ftitle { fill: var(-
 .pipe span.done { background: var(--done); color: var(--on-state); } .pipe span.cur { outline: 2px solid var(--text); color: var(--text); }
 .ask { border-left: 3px solid var(--wait); padding: 5px 8px; background: var(--soft); border-radius: 0 6px 6px 0; margin: 6px 0; }
 .detail h4 { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 10px 0 3px; }
+.detail h4 + p.muted { margin: 0 0 4px; }
 .detail ul { margin: 0; padding-left: 16px; } .detail li { margin: 2px 0; }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 5px 18px; margin: 12px 0; padding: 10px 0; border-block: 1px solid var(--line); }
 .facts dt { color: var(--muted); } .facts dd { margin: 0; overflow-wrap: anywhere; }
@@ -550,6 +551,108 @@ details.item .body { padding: 6px 0 10px; }
       return way([[end, va], [end + 11, va], [end + 11, by], [start - TIP - 5, by], [start - TIP - 5, vb], [start - 1, vb]]);
     });
     return box;
+  }
+
+  // What changes when a group becomes a graph of its own (fm TASK extract): the rule of extract.py for
+  // showing it beforehand, checked by the same fixtures/extract-cases.json. The moved items, the
+  // dependencies that go along, the frames the group comes after, the links across the border as
+  // {a, b, stage} (a waits for b), the conflicts across it, the items somebody works on. cycle: the
+  // chain [{id, frame}] when the subgraph would wait for itself, which fm refuses.
+  function extractPlan(graph, gid) {
+    const items = graph.items || [], inner = items.filter(function (it) { return it.group === gid; });
+    const moved = new Set(inner.map(function (it) { return it.id; })), all = frames(graph);
+    const shared = [], stricter = [], conflicts = [];
+    let inside = 0;
+    items.forEach(function (it) {
+      (it.deps || []).forEach(function (d) {
+        const link = { a: it.id, b: d.id, stage: d.stage == null ? null : d.stage };
+        if (moved.has(it.id)) { if (moved.has(d.id)) inside++; else shared.push(link); } else if (moved.has(d.id)) stricter.push(link);
+      });
+    });
+    (graph.conflicts || []).forEach(function (c) {
+      if (moved.has(c.a) !== moved.has(c.b)) conflicts.push(moved.has(c.a) ? { a: c.a, b: c.b } : { a: c.b, b: c.a });
+    });
+    return { moved: inner, inside: inside, waves: all.has(gid) ? after(all.get(gid), all) : [], shared: shared, stricter: stricter,
+      conflicts: conflicts, cycle: wayBack(items, moved, all),
+      doing: inner.filter(function (it) { return ["doing", "review", "wait-me"].indexOf(it.status) >= 0; }) };
+  }
+  // The shortest way that leaves the moved items and comes back to them, over dependencies and frames.
+  function wayBack(items, moved, all) {
+    const byId = new Map(items.map(function (it) { return [it.id, it]; })), seen = new Set(), queue = [];
+    const go = function (id, frame, from) {
+      const key = (frame ? "f" : "i") + id;
+      if (!seen.has(key) && (frame ? all : byId).has(id)) { seen.add(key); queue.push({ id: id, frame: frame, from: from }); }
+    };
+    items.forEach(function (it) {
+      if (moved.has(it.id)) (it.deps || []).forEach(function (d) { if (!moved.has(d.id)) go(d.id, false, { id: it.id, frame: false, from: null }); });
+    });
+    for (let i = 0; i < queue.length; i++) {
+      let at = queue[i];
+      if (!at.frame && moved.has(at.id)) {
+        const chain = [];
+        for (; at; at = at.from) chain.unshift({ id: at.id, frame: at.frame });
+        return chain;
+      }
+      if (at.frame) all.get(at.id).items.forEach(function (it) { go(it.id, false, at); });
+      else {
+        const it = byId.get(at.id);
+        (it.deps || []).forEach(function (d) { go(d.id, false, at); });
+        if (all.has(it.group)) after(all.get(it.group), all).forEach(function (id) { go(id, true, at); });
+      }
+    }
+    return null;
+  }
+
+  const MOVE = {
+    ru: {
+      head: "Вынести в подграф", go: "Уйдут", to: "Куда", next: "новый граф рядом с этим",
+      here: "Здесь", stand: "один пункт, его статус считается по подграфу",
+      inside: (n) => ["Связи между ними: " + n, "Сохранятся как есть."],
+      shared: ["Станут общими", "Их будет ждать весь подграф, а в нём самом их не видно."],
+      stricter: ["Станут строже", "Будут ждать весь подграф."], conflicts: ["Конфликты", "Перейдут на пункт, который останется здесь."],
+      doing: ["Сейчас в работе", "Старая команда ответит, в каком графе пункт теперь."],
+      waits: (a, b) => a + " ждёт " + b, group: (name) => "группу «" + name + "»",
+      stop: ["Вынести нельзя", "Подграф ждал бы сам себя."],
+      ask: (title, key) => "Вынеси группу «" + title + "» графа" + (key && " " + key) + " в подграф. Сначала покажи мне, что изменится:",
+      then: "Когда я соглашусь, вынеси:", last: "Потом скажи, какие сессии надо предупредить о новых командах."
+    },
+    en: {
+      head: "Move to a subgraph", go: "Moves", to: "Where", next: "a new graph next to this one",
+      here: "Stays", stand: "one item, its status follows the subgraph",
+      inside: (n) => ["Dependencies between them: " + n, "They stay as they are."],
+      shared: ["Become common", "The whole subgraph waits for them, and it does not show them."],
+      stricter: ["Become stricter", "They wait for the whole subgraph."], conflicts: ["Conflicts", "They move to the item that stays here."],
+      doing: ["In progress now", "The old command answers which graph the item is in now."],
+      waits: (a, b) => a + " waits for " + b, group: (name) => "group \u201c" + name + "\u201d",
+      stop: ["It cannot move", "The subgraph would wait for itself."],
+      ask: (title, key) => "Move the group \u201c" + title + "\u201d of the graph" + (key && " " + key) + " to a subgraph. First show me what changes:",
+      then: "When I agree, move it:", last: "Then tell me which sessions need to know about the new commands."
+    }
+  };
+  // The card "Move to a subgraph" of a group: {head, title, facts: [[name, text]], parts: [{kind, title,
+  // note, rows}], text}. kind: "ok", "warn" or "stop"; text is for an agent, "" when fm would refuse.
+  // o: {graph, gid, lang, task}, task as in agentText.
+  function extractCard(o) {
+    const t = MOVE[o.lang] || MOVE.en, p = extractPlan(o.graph, o.gid), key = String((o.graph.task || {}).key || "");
+    const titles = new Map((o.graph.groups || []).map(function (g) { return [g.id, g.title || g.id]; }));
+    const title = titles.get(o.gid) || o.gid, stages = o.graph.stages || [], parts = [];
+    const part = function (kind, words, rows) { parts.push({ kind: kind, title: words[0], note: words[1], rows: rows }); };
+    const waits = function (l) { return t.waits(l.a, l.b + (l.stage === null ? "" : "@" + (stages[l.stage] || l.stage))); };
+    if (p.cycle) {
+      const name = function (n) { return n.frame ? t.group(titles.get(n.id)) : n.id; };
+      part("stop", t.stop, p.cycle.slice(1).map(function (n, i) { return t.waits(name(p.cycle[i]), name(n)); }));
+      return { head: t.head, title: title, facts: [], parts: parts, text: "" };
+    }
+    if (p.inside) part("ok", t.inside(p.inside), []);
+    const common = p.shared.map(waits).concat(p.waves.map(function (id) { return t.waits(title, t.group(titles.get(id))); }));
+    if (common.length) part("warn", t.shared, common);
+    if (p.stricter.length) part("warn", t.stricter, p.stricter.map(waits));
+    if (p.conflicts.length) part("warn", t.conflicts, p.conflicts.map(function (c) { return c.a + " / " + c.b; }));
+    if (p.doing.length) part("warn", t.doing, [p.doing.map(function (it) { return it.id; }).join(", ")]);
+    const fm = "  fm " + word(o.task || key || (TEXT[o.lang] || TEXT.en).folder) + " extract " + word(o.gid);
+    return { head: t.head, title: title, parts: parts,
+      facts: [[t.go, p.moved.map(function (it) { return it.id; }).join(", ")], [t.to, t.next], [t.here, t.stand]],
+      text: [t.ask(title, key), fm + " --dry-run", t.then, fm, t.last].join("\n") };
   }
 
   // An orthogonal polyline through flow-coordinate points [u, v], corners rounded by up to R.
@@ -969,7 +1072,7 @@ details.item .body { padding: 6px 0 10px; }
   }
 
   window.fmGraph = { linkInfo: linkInfo, linkInfos: linkInfos, agentText: agentText, loneItems: loneItems,
-    frames: frames, frameState: frameState, frameWords: frameWords, scene: scene };
+    frames: frames, frameState: frameState, frameWords: frameWords, extractPlan: extractPlan, extractCard: extractCard, scene: scene };
 })();
 /* graphmodel.js: end */
 </script>
@@ -1026,7 +1129,7 @@ details.item .body { padding: 6px 0 10px; }
       copyAgent: "Скопировать для агента", copied: "Скопировано", copyText: "Показать текст",
       copyFailed: "Не удалось скопировать: текст выделен, нажми Ctrl+C",
       lone: "Без связей", foldDone: function (n) { return "Готово: " + n; }, subgraph: "Подграф", subFollows: "статус и стадия считаются по нему",
-      waitsFor: "ждёт: ", waitsMore: function (n) { return "ждёт ещё " + n; }, foldFrame: "Свернуть", unfoldFrame: "Развернуть",
+      waitsFor: "ждёт: ", waitsMore: function (n) { return "ждёт ещё " + n; }, foldFrame: "Свернуть", unfoldFrame: "Развернуть", moveFrame: "Вынести в подграф",
       notify: "Уведомления", notifyTip: "Уведомлять, когда пункт начинает ждать тебя, а страница не в фокусе",
       notifyDenied: "Браузер запретил уведомления для этой страницы: разреши их в настройках сайта",
       notifyTitle: function (key) { return "Ждёт тебя · " + (key ? key + " · " : "") + "Flagman"; }
@@ -1077,7 +1180,7 @@ details.item .body { padding: 6px 0 10px; }
       copyAgent: "Copy for the agent", copied: "Copied", copyText: "Show the text",
       copyFailed: "Could not copy: the text is selected, press Ctrl+C",
       lone: "Not linked", foldDone: function (n) { return "Done: " + n; }, subgraph: "Subgraph", subFollows: "status and stage follow it",
-      waitsFor: "waits for: ", waitsMore: function (n) { return "waits for " + n + " more"; }, foldFrame: "Fold", unfoldFrame: "Unfold",
+      waitsFor: "waits for: ", waitsMore: function (n) { return "waits for " + n + " more"; }, foldFrame: "Fold", unfoldFrame: "Unfold", moveFrame: "Move to a subgraph",
       notify: "Notifications", notifyTip: "Notify me when an item starts waiting on me while the page is not focused",
       notifyDenied: "The browser blocked notifications for this page: allow them in the site settings",
       notifyTitle: function (key) { return "Waiting on you · " + (key ? key + " · " : "") + "Flagman"; }
@@ -1227,10 +1330,11 @@ details.item .body { padding: 6px 0 10px; }
     if (view.tab !== "graph") return;
     if (e.key === "0") fit();
     if (e.key === "+" || e.key === "-") zoomAt(box.clientWidth / 2, box.clientHeight / 2, e.key === "+" ? 1.25 : 0.8);
-    if ((e.key === "Enter" || e.key === " ") && e.target.matches(".node, .cfl, .fold, .frameFold")) {
+    if ((e.key === "Enter" || e.key === " ") && e.target.matches(".node, .cfl, .fold, .frameFold, .frameMove")) {
       e.preventDefault();
       if (e.target.matches(".fold")) toggleLone();
       else if (e.target.matches(".frameFold")) toggleFrame(e.target.dataset.fold);
+      else if (e.target.matches(".frameMove")) showMove(e.target.dataset.move);
       else if (e.target.matches(".node")) select(e.target.dataset.id);
       else showInfo(e.target.dataset);
     }
@@ -1564,8 +1668,10 @@ details.item .body { padding: 6px 0 10px; }
   // is worked on there.
   function agentHtml(it) {
     if (it.state === "done" || (it.sub && typeof it.sub === "object")) return "";
-    const text = window.fmGraph.agentText({ graph: G, item: it, lang: langOf(), met: depMet, task: FOLDER,
-      conflicts: conflictsOf(it.id).map(function (c) { return { id: c.a === it.id ? c.b : c.a, why: c.why }; }) });
+    return copyHtml(window.fmGraph.agentText({ graph: G, item: it, lang: langOf(), met: depMet, task: FOLDER,
+      conflicts: conflictsOf(it.id).map(function (c) { return { id: c.a === it.id ? c.b : c.a, why: c.why }; }) }));
+  }
+  function copyHtml(text) {
     return '<div class="agent"><button type="button" class="copy" data-copy>' + esc(tr.copyAgent) + "</button>" +
       "<details><summary>" + esc(tr.copyText) + "</summary><pre>" + esc(text) + "</pre></details></div>";
   }
@@ -1753,6 +1859,23 @@ details.item .body { padding: 6px 0 10px; }
     highlight(view.sel);
     box.querySelectorAll(".frameFold").forEach(function (b) { if (b.dataset.fold === id) b.focus({ preventScroll: true }); });
   }
+  // The card "Move to a subgraph" of a frame: what changes, and the text for an agent to do it with.
+  function showMove(id) {
+    if (!frames.has(id)) return;
+    clearSelection();
+    view.move = id;
+    const c = window.fmGraph.extractCard({ graph: G, gid: id, lang: langOf(), task: FOLDER });
+    $("detail").innerHTML = '<button class="close" type="button" aria-label="' + esc(tr.close) + '">×</button>' +
+      '<div class="muted">' + esc(c.head) + "</div><h3>" + esc(c.title) + "</h3>" +
+      (c.facts.length ? '<dl class="facts">' + c.facts.map(function (f) { return "<dt>" + esc(f[0]) + "</dt><dd>" + esc(f[1]) + "</dd>"; }).join("") + "</dl>" : "") +
+      c.parts.map(function (p) {
+        return "<h4>" + (p.kind === "ok" ? '<span class="ok">✓</span> ' : '<span class="no">' + (p.kind === "stop" ? "✗" : "!") + "</span> ") + esc(p.title) + '</h4><p class="muted">' + esc(p.note) + "</p>" +
+          (p.rows.length ? "<ul>" + p.rows.map(function (r) { return "<li>" + esc(r) + "</li>"; }).join("") + "</ul>" : "");
+      }).join("") + (c.text ? copyHtml(c.text) : "");
+    $("detail").hidden = false;
+    $("detail").scrollTop = 0;
+    $("detail").querySelector(".close").addEventListener("click", clearSelection);
+  }
   function frameLine(b) {
     const f = b.frame, done = f.items.filter(function (it) { return it.status === "done"; }).length;
     return '<g class="frame f-' + window.fmGraph.frameState(f) + (b.folded ? " folded" : "") + '" data-frame="' + esc(f.id) + '"><path class="fbase" d="' + b.d + '"/>' +
@@ -1760,14 +1883,18 @@ details.item .body { padding: 6px 0 10px; }
   }
   function frameHead(b) {
     const f = b.frame, y = b.y + (b.folded ? b.h / 2 + 5 : 24); // the button is on the right
-    const words = window.fmGraph.frameWords({ frame: f, waits: frameWaits(f), width: b.w - 14 - 44, phone: innerWidth <= 740, tr: tr });
+    const phone = innerWidth <= 740, name = f.group.title || f.id;
+    const right = b.w - (b.folded || phone ? 44 : 72); // no room on a phone, and no agent there to give the text to
+    const words = window.fmGraph.frameWords({ frame: f, waits: frameWaits(f), width: right - 14, phone: phone, tr: tr });
     return '<g class="frameHead f-' + window.fmGraph.frameState(f) + (b.folded ? " folded" : "") + '" data-frame="' + esc(f.id) + '">' +
       "<title>" + esc(words.tip) + "</title>" +
       (b.folded ? '<rect class="fhit" x="' + b.x + '" y="' + b.y + '" width="' + b.w + '" height="' + b.h + '" rx="12"/>' : "") +
       '<text class="ftitle" x="' + (b.x + 14) + '" y="' + y + '">' + esc(words.title) + "</text>" +
-      '<text class="fcount" x="' + (b.x + b.w - 44) + '" y="' + y + '" text-anchor="end">' + esc(words.note) + "</text>" +
+      '<text class="fcount" x="' + (b.x + right) + '" y="' + y + '" text-anchor="end">' + esc(words.note) + "</text>" +
+      (b.folded || phone ? "" : '<g class="frameMove" role="button" tabindex="0" data-move="' + esc(f.id) + '" aria-label="' + esc(tr.moveFrame + ": " + name) +
+        '" transform="translate(' + (b.x + b.w - 66) + "," + (y - 17) + ')"><title>' + esc(tr.moveFrame) + '</title><rect width="28" height="24" rx="6"/><path d="M13,6 h-5 v11 h11 v-5 M15,6 h4 v4 M19,6 l-6,6"/></g>') +
       '<g class="frameFold" role="button" tabindex="0" data-fold="' + esc(f.id) + '" aria-expanded="' + !b.folded +
-      '" aria-label="' + esc((b.folded ? tr.unfoldFrame : tr.foldFrame) + ": " + (f.group.title || f.id)) + '" transform="translate(' + (b.x + b.w - 38) + "," + (y - 17) + ')">' +
+      '" aria-label="' + esc((b.folded ? tr.unfoldFrame : tr.foldFrame) + ": " + name) + '" transform="translate(' + (b.x + b.w - 38) + "," + (y - 17) + ')">' +
       '<rect width="28" height="24" rx="6"/><path d="' + (b.folded ? "M10,7 l5,5 l-5,5" : "M9,10 l5,5 l5,-5") + '"/></g></g>';
   }
 
@@ -1898,6 +2025,7 @@ details.item .body { padding: 6px 0 10px; }
     info.hidden = true;
     if (view.sel !== id) $("detail").scrollTop = 0;
     const it = byId[id]; if (!it) return;
+    view.move = null;
     const textOpen = view.sel === id && !!$("detail").querySelector(".agent details[open]");
     view.sel = id;
     const inside = frames.has(it.group) && folded.has(it.group);
@@ -1912,7 +2040,7 @@ details.item .body { padding: 6px 0 10px; }
   }
   function clearSelection() {
     info.hidden = true;
-    view.sel = null;
+    view.sel = view.move = null;
     $("detail").hidden = true;
     $("detail").replaceChildren();
     highlight(null);
@@ -1959,12 +2087,14 @@ details.item .body { padding: 6px 0 10px; }
   // After a redraw: select the same item again; drop the selection only if the item is gone from the data.
   function applySelection() {
     if (view.sel && byId[view.sel]) select(view.sel);
+    else if (view.move && G && frames.has(view.move)) showMove(view.move);
     else if (view.sel && G) clearSelection();
     else { $("detail").hidden = true; highlight(null); }
   }
   document.addEventListener("click", function (e) {
     if (dragged) { dragged = false; return; }
     if (e.target.closest(".fold")) { toggleLone(); return; }
+    const move = e.target.closest(".frameMove"); if (move) { showMove(move.dataset.move); return; }
     const frame = e.target.closest(".frameFold, .frameHead.folded"); if (frame) { toggleFrame(frame.dataset.fold || frame.dataset.frame); return; }
     const warning = e.target.closest(".cfl"); if (warning) { showInfo(warning.dataset); return; }
     const n = e.target.closest(".node");

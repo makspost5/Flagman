@@ -67,7 +67,7 @@
       progress: "Ход работы", copyAgent: "Скопировать для агента", copied: "Скопировано", copyText: "Показать текст",
       copyFailed: "Не удалось скопировать: текст выделен, нажмите Ctrl+C",
       lone: "Без связей", foldDone: function (n) { return "Готово: " + n; },
-      waitsFor: "ждёт: ", waitsMore: function (n) { return "ждёт ещё " + n; }, foldFrame: "Свернуть", unfoldFrame: "Развернуть",
+      waitsFor: "ждёт: ", waitsMore: function (n) { return "ждёт ещё " + n; }, foldFrame: "Свернуть", unfoldFrame: "Развернуть", moveFrame: "Вынести в подграф",
       notes: "Заметки", noNotes: "Заметок пока нет.",
       writeNote: "Написать заметку", close: "Закрыть",
       pick: "Выберите пункт на графе или в списке, чтобы увидеть его карточку.",
@@ -161,7 +161,7 @@
       progress: "Progress", copyAgent: "Copy for the agent", copied: "Copied", copyText: "Show the text",
       copyFailed: "Could not copy: the text is selected, press Ctrl+C",
       lone: "Not linked", foldDone: function (n) { return "Done: " + n; },
-      waitsFor: "waits for: ", waitsMore: function (n) { return "waits for " + n + " more"; }, foldFrame: "Fold", unfoldFrame: "Unfold",
+      waitsFor: "waits for: ", waitsMore: function (n) { return "waits for " + n + " more"; }, foldFrame: "Fold", unfoldFrame: "Unfold", moveFrame: "Move to a subgraph",
       notes: "Notes", noNotes: "No notes yet.",
       writeNote: "Write a note", close: "Close",
       pick: "Pick an item in the graph or the list to see its card.",
@@ -413,10 +413,11 @@
     if (view.tab !== "graph") return;
     if (e.key === "0") fit();
     if (e.key === "+" || e.key === "-") zoomAt(box.clientWidth / 2, box.clientHeight / 2, e.key === "+" ? 1.25 : 0.8);
-    if ((e.key === "Enter" || e.key === " ") && e.target.matches(".node, .cfl, .fold, .frameFold")) {
+    if ((e.key === "Enter" || e.key === " ") && e.target.matches(".node, .cfl, .fold, .frameFold, .frameMove")) {
       e.preventDefault();
       if (e.target.matches(".fold")) toggleLone();
       else if (e.target.matches(".frameFold")) toggleFrame(e.target.dataset.fold);
+      else if (e.target.matches(".frameMove")) showMove(e.target.dataset.move);
       else if (e.target.matches(".node")) select(e.target.dataset.id);
       else showInfo(e.target.dataset);
     }
@@ -674,6 +675,7 @@
   // What entries change: the answered marks, the hints, the list and the card.
   function refresh() {
     if (!G) return;
+    if (isMine() !== ownersView) renderGraph(view.dir);
     markAnswered();
     setTitle();
     paintHints();
@@ -727,6 +729,7 @@
     paintSnapshotBanner(T.title || (SNAP && SNAP.title) || "");
     paintHandover();
     setTitle();
+    if (G && isMine() !== ownersView) queueRefresh(); // the buttons of the owner come or go
   }
 
   // An admin on the web hands the graph to another person (POST .../owner). The box sits
@@ -1000,12 +1003,13 @@
   const feed = h("div", { class: "feed" }), composer = h("div", { class: "composer" });
   const notebookHead = h("div", { class: "nbHead" }), filters = h("div", { class: "scope" });
   notebook.append(notebookHead, filters, feed, composer);
-  detail.append(notebook);
+  const moveCard = h("div", { class: "moveCard" });
+  detail.append(notebook, moveCard);
   let scope = "all", taskFilter = null, target = "", composerKey = null;
   function showNotebook(id) {
     info.hidden = true;
     view.notes = true;
-    view.sel = null;
+    view.sel = view.move = null;
     setHash(null);
     scope = id ? "task" : "all";
     taskFilter = id;
@@ -1105,18 +1109,21 @@
     $("noteCount").textContent = String(entries.size - hiddenRecords);
     notesBtn.setAttribute("aria-expanded", String(!!view.notes));
     notesBtn.classList.toggle("on", !!view.notes);
-    const open = !!it || view.notes;
+    if (it || view.notes || !frames.has(view.move) || !isMine()) view.move = null;
+    const open = !!it || view.notes || !!view.move;
     if (open !== panelOpen) {
       panelOpen = open;
       detail.hidden = !open;
       mainBox.classList.toggle("nodetail", !open);
     }
     detail.classList.toggle("writing", !!view.notes);
+    detail.classList.toggle("moving", !!view.move);
     if (!it && picker && cardMove.contains(picker.trigger)) dismissPicker();
     if (!view.notes && picker && composer.contains(picker.trigger)) dismissPicker();
     if (!view.notes && feed.firstChild) feed.replaceChildren();
     if (!open) return;
     if (view.notes) { paintNotebook(journalEntries()); return; }
+    if (view.move) { paintMove(); return; }
     const closer = action("close", tr.close, closeCard, "×");
     fill(cardInfo, closer, itemHead(it));
     const mk = JSON.stringify([it.id, snap.rev, it.status, langOf(), it.move && it.move.entry.seq, !!sending.has(it.id), failures.has(it.id)]);
@@ -1191,11 +1198,33 @@
 
   // The text the owner gives to an agent, or null: fm changes only one's own graph, nobody takes
   // a finished item, and one that stands for a subgraph is worked on there.
+  let ownersView = false; // the graph is drawn with the buttons of its owner
+  function isMine() { return !SNAP && !!myId && !!meta && !!meta.owner && meta.owner.id === myId; }
   function agentTextOf(it) {
-    const mine = !SNAP && !!myId && !!meta && !!meta.owner && meta.owner.id === myId;
-    if (!mine || it.state === "done" || it.sub != null) return null;
+    if (!isMine() || it.state === "done" || it.sub != null) return null;
     return window.fmGraph.agentText({ graph: G, item: it, lang: langOf(), met: depMet, answered: it.answered,
       conflicts: conflictsOf(it.id).map(function (c) { return { id: c.a === it.id ? c.b : c.a, why: c.why }; }) });
+  }
+  // The card "Move to a subgraph" of a frame: what changes, and the text for an agent to do it with.
+  let paintedMove = null;
+  function showMove(id) {
+    if (!frames.has(id) || !isMine()) return;
+    info.hidden = true;
+    view.notes = false; view.sel = null; view.move = id;
+    detail.scrollTop = 0;
+    setHash(null);
+    paintSelection();
+  }
+  function paintMove() {
+    const c = window.fmGraph.extractCard({ graph: G, gid: view.move, lang: langOf() }), key = JSON.stringify(c);
+    if (key === paintedMove) return; // the text may be open and selected
+    paintedMove = key;
+    fill(moveCard, action("close", tr.close, clearSelection, "×"), h("div", { class: "muted" }, c.head), h("h3", null, c.title),
+      c.facts.length ? h("dl", { class: "facts" }, c.facts.map(function (f) { return [h("dt", null, f[0]), h("dd", null, f[1])]; })) : null,
+      c.parts.map(function (p) {
+        return [h("h4", null, h("span", { class: p.kind === "ok" ? "ok" : "no" }, p.kind === "ok" ? "✓" : p.kind === "stop" ? "✗" : "!"), " ", p.title), h("p", { class: "muted" }, p.note),
+          p.rows.length ? h("ul", null, p.rows.map(function (r) { return h("li", null, r); })) : null];
+      }), c.text ? agentBlock(c.text) : null);
   }
   function agentBlock(text) {
     const pre = h("pre", null, text), more = h("details", null, h("summary", null, tr.copyText), pre);
@@ -1673,8 +1702,10 @@
     box.querySelectorAll(".frameFold").forEach(function (b) { if (b.dataset.fold === id) b.focus({ preventScroll: true }); });
   }
   function frameNodes(b) {
-    const f = b.frame, y = b.y + (b.folded ? b.h / 2 + 5 : 24), width = b.w - 14 - 44; // the button is on the right
-    const words = window.fmGraph.frameWords({ frame: f, waits: frameWaits(f), width: width, phone: innerWidth <= 740, tr: tr });
+    const f = b.frame, y = b.y + (b.folded ? b.h / 2 + 5 : 24), phone = innerWidth <= 740, name = f.group.title || f.id;
+    const move = !b.folded && !phone && isMine(); // no room on a phone, and no agent there to give the text to
+    const right = b.w - (move ? 72 : 44), width = right - 14; // the buttons are on the right
+    const words = window.fmGraph.frameWords({ frame: f, waits: frameWaits(f), width: width, phone: phone, tr: tr });
     const cls = " f-" + window.fmGraph.frameState(f) + (b.folded ? " folded" : "");
     return {
       line: s("g", { class: "frame" + cls, "data-frame": f.id }, s("path", { class: "fbase", d: b.d }),
@@ -1682,9 +1713,11 @@
       head: s("g", { class: "frameHead" + cls, "data-frame": f.id, "data-width": width }, s("title", null, words.tip),
         b.folded ? s("rect", { class: "fhit", x: b.x, y: b.y, width: b.w, height: b.h, rx: 12 }) : null,
         s("text", { class: "ftitle", x: b.x + 14, y: y }, words.title),
-        s("text", { class: "fcount", x: b.x + b.w - 44, y: y, "text-anchor": "end" }, words.note),
+        s("text", { class: "fcount", x: b.x + right, y: y, "text-anchor": "end" }, words.note),
+        move ? s("g", { class: "frameMove", role: "button", tabindex: 0, "data-move": f.id, "aria-label": tr.moveFrame + ": " + name, transform: "translate(" + (b.x + b.w - 66) + "," + (y - 17) + ")" },
+          s("title", null, tr.moveFrame), s("rect", { width: 28, height: 24, rx: 6 }), s("path", { d: "M13,6 h-5 v11 h11 v-5 M15,6 h4 v4 M19,6 l-6,6" })) : null,
         s("g", { class: "frameFold", role: "button", tabindex: 0, "data-fold": f.id, "aria-expanded": String(!b.folded),
-          "aria-label": (b.folded ? tr.unfoldFrame : tr.foldFrame) + ": " + (f.group.title || f.id), transform: "translate(" + (b.x + b.w - 38) + "," + (y - 17) + ")" },
+          "aria-label": (b.folded ? tr.unfoldFrame : tr.foldFrame) + ": " + name, transform: "translate(" + (b.x + b.w - 38) + "," + (y - 17) + ")" },
           s("rect", { width: 28, height: 24, rx: 6 }), s("path", { d: b.folded ? "M10,7 l5,5 l-5,5" : "M9,10 l5,5 l5,-5" })))
     };
   }
@@ -1700,6 +1733,7 @@
       fill(box, h("div", { class: "empty" }, tr.empty));
       return;
     }
+    ownersView = isMine();
     const TB = dir === "tb";
     const size = window.fmCard(cards, details, TB), small = window.fmCard(cards, "lone", false), top = size.top;
     const sizesOf = function (card, inner) {
@@ -1857,7 +1891,7 @@
     info.hidden = true;
     if (view.sel !== id) $("detail").scrollTop = 0;
     if (!own(byId, id)) return;
-    view.sel = id; view.notes = false;
+    view.sel = id; view.notes = false; view.move = null;
     const it = byId[id], inside = frames.has(it.group) && folded.has(it.group);
     if (inside) setFolded(it.group, false);
     if (inside || (it.state === "done" && !view.loneDone && lone.indexOf(it) >= 0)) renderGraph(view.dir); // it is folded
@@ -1867,7 +1901,7 @@
   function clearSelection() {
     info.hidden = true;
     view.notes = false;
-    view.sel = null;
+    view.sel = view.move = null;
     setHash(null);
     paintSelection();
   }
@@ -1911,6 +1945,7 @@
   document.addEventListener("click", function (e) {
     if (dragged) { dragged = false; return; }
     if (e.target.closest(".fold")) { toggleLone(); return; }
+    const move = e.target.closest(".frameMove"); if (move) { showMove(move.dataset.move); return; }
     const frame = e.target.closest(".frameFold, .frameHead.folded"); if (frame) { toggleFrame(frame.dataset.fold || frame.dataset.frame); return; }
     const warning = e.target.closest(".cfl"); if (warning) { showInfo(warning.dataset); return; }
     const n = e.target.closest(".node");

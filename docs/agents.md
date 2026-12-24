@@ -54,10 +54,10 @@ network. What this means for Flagman:
   checked. Approve it outside the sandbox to have it checked. The status of an item linked to a
   hub graph comes from the hub, so in the sandbox it changes when the hooks next sync the graph
   at the end of a turn.
-- **`fm hub ...`, `fm TASK note ...` and `fm config KEY=VALUE`**: need the network or files in your
-  home folder. On Windows so does `fm TASK show` for people's notes from the hub: the sandbox
-  cannot read `~/.flagman` there. Codex asks you to approve running them outside the sandbox, or
-  run them in your own terminal.
+- **`fm hub ...`, `fm TASK note ...`, `fm config KEY=VALUE`, and `fm TASK extract` of a published
+  graph**: need the network or files in your home folder. On Windows so does `fm TASK show` for
+  people's notes from the hub: the sandbox cannot read `~/.flagman` there. Codex asks you to
+  approve running them outside the sandbox, or run them in your own terminal.
 
 - **`fm hub install` and `fm hub start`** start the local hub, a program that must outlive the
   command, and Codex ends what its commands start, even outside the sandbox: run them in your own

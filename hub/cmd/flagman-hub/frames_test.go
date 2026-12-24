@@ -173,4 +173,27 @@ func TestFramesInBrowser(t *testing.T) {
 	if want := []string{"b c d o x", "c", `["4"]`}; !slices.Equal(linked, want) {
 		t.Errorf("a link into a folded frame: %q, want %q", linked, want)
 	}
+
+	// Only the owner moves a frame to a subgraph: the text is a command for their own fm.
+	const move = `var button = function (id) { return all(".frameMove").find(function (b) { return b.dataset.move === id; }); };
+    var card = document.getElementById("detail"), text = function (q) { return Array.from(card.querySelectorAll(q)).filter(function (n) { return n.offsetParent; }).map(function (n) { return n.textContent; }).join(" / "); };`
+	var none int
+	inPage(t, browser, f, "maria", th.base+"/g/"+id, ready, lib+`setTimeout(function () { done(all(".frameMove").length); }, 300);`, &none)
+	if none != 0 {
+		t.Errorf("%d buttons to move a frame for someone who does not own the graph", none)
+	}
+	var moving []string
+	inPage(t, browser, f, "ivan", th.base+"/g/"+id, `document.querySelector(".frameMove")`, lib+move+`
+    document.querySelector('dialog [lang="en"]').click();
+    button("4").dispatchEvent(new MouseEvent("click", {bubbles: true}));
+    var got = [text("h3"), text("h4"), text("li"), String(card.querySelectorAll(".moveCard pre")[0].textContent.indexOf("fm SHOP-2 extract 4 --dry-run") > 0)];
+    document.querySelector('.node[data-id="b"]').dispatchEvent(new MouseEvent("click", {bubbles: true})); got.push(text("h3"));
+    button("W2").dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true})); got.push(text("h3"), text("dd"));
+    document.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true})); got.push(String(card.hidden));
+    done(got);`, &moving)
+	if want := []string{"Wave 1 " + xss("frame"), "! Become stricter / ! Conflicts / ! In progress now",
+		"b waits for 4 / x waits for a / 4 / b / 4", "true", "b · Item b with a title long enough to take the second line", "Wave 2",
+		"b, c, d / a new graph next to this one / one item, its status follows the subgraph", "true"}; !slices.Equal(moving, want) {
+		t.Errorf("moving to a subgraph: %q, want %q", moving, want)
+	}
 }
