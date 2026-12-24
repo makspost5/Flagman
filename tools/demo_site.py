@@ -56,7 +56,7 @@ def parse_scenario(text: str) -> list[tuple[str, list[str]]]:
 def record(scenario: str) -> list[dict]:
     """Run the scenario on a copy of the demo graph; one {caption, graph} per step."""
     frames = []
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, demo_hub.empty_home(tmp):
         folder = Path(tmp) / ".tasks" / "SHOP-1"
         folder.mkdir(parents=True)
         shutil.copy(DEMO / "taskgraph.js", folder / "taskgraph.js")

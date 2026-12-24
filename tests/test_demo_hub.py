@@ -8,12 +8,14 @@ import importlib.util
 import re
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
-from tests import helpers  # noqa: F401  (puts plugin/scripts on sys.path)
+from tests import helpers  # puts plugin/scripts on sys.path
 from tests.browser import find_browser, run_headless
 from tests.test_hub_protocol import snapshot_problems
+from taskgraph import hubhome, hubstate
 
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = ROOT / "hub" / "web" / "static"
@@ -116,6 +118,15 @@ class DataTests(unittest.TestCase):
 
 
 class BuildTests(unittest.TestCase):
+    def test_building_the_demo_publishes_nothing(self):
+        """fm publishes a new graph by itself; the demo's graphs are not the builder's work."""
+        with tempfile.TemporaryDirectory() as home:
+            helpers.clean_env(self, Path(home))
+            hubhome.save_config({"hub": "http://127.0.0.1:9"})
+            hubhome.save_credentials("http://127.0.0.1:9", {"id": "u_1", "login": "ivan", "name": None}, "a", "r", time.time() + 3000)
+            demo_hub.build_data(demo_site.record((ROOT / "examples" / "demo" / "scenario.txt").read_text(encoding="utf-8")))
+            self.assertEqual(hubstate.load_registry(), [])
+
     def test_build_writes_the_pages_under_a_folder(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = demo_hub.build(Path(tmp) / "hub", frames())
