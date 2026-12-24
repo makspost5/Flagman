@@ -56,6 +56,7 @@ class MovedSessionTests(HookCase):
 
     def setUp(self):
         super().setUp()
+        self.task = self.task.resolve()  # as the reminder names it: no RUNNER~1, no /var link
         graph = store.load(self.task)
         for it in graph["items"]:
             it["group"] = "MOVE" if it["session"] == "02" else it["group"]
