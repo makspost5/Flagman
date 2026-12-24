@@ -139,11 +139,11 @@ class PageTests(unittest.TestCase):
         self.assertGreaterEqual(float(dom.first("body")["data-left"]), 0)
         self.assertLess(float(dom.first("body")["data-left"]), 1000)
 
-    def _eval(self, expression: str, graph: dict | None = None):
+    def _eval(self, expression: str, graph: dict | None = None, query: str = "", window: str = ""):
         """The value of a JavaScript expression on the page, by way of JSON."""
         dom = self._open(model.dump(graph or make_graph()) + """
         window.addEventListener("load", () => { document.body.dataset.value = JSON.stringify(%s); });
-        """ % expression)
+        """ % expression, query, window=window)
         self.assertIn("data-value", dom.first("body"), dom.err_text())
         return json.loads(dom.first("body")["data-value"])
 
@@ -220,6 +220,118 @@ class PageTests(unittest.TestCase):
         graph["items"] = [i for i in graph["items"] if i["id"] in ("1", "2", "3", "4", "t")]
         graph["conflicts"] = []
         self.assertEqual(self._eval(ids, graph), [])
+
+    FACTS = "Array.from(document.querySelectorAll('#detail .facts > *'), e => e.textContent)"
+
+    def test_page_card_facts(self):
+        graph = make_graph()
+        graph["items"][3].update(
+            details=["Cart, address."], files=["sessions/02-x/status.md"],
+            links=[{"label": "Checkout", "href": "https://jira.example.com/browse/SHOP-105"},
+                   {"label": "", "href": "https://github.com/o/r/pull/7"},
+                   {"label": "Mockup", "href": "https://x/doc"},
+                   {"label": "Trap", "href": "javascript:alert(1)//x/pull/1"}])
+        self.assertEqual(self._eval(self.FACTS, graph, "#4"),
+                         ["Task", "SHOP-105", "PR", "#7", "Links", "Mockup, Trap",
+                          "Files", "sessions/02-x/status.md", "Group", "Group", "Session", "02-x"])
+        card = "document.getElementById('detail').%s"
+        self.assertIn("Description", self._eval(card % "innerText.replace(/DESCRIPTION/, 'Description')", graph, "#4"))
+        self.assertIn("Cart, address.", self._eval(card % "textContent", graph, "#4"))
+        self.assertEqual(self._eval("Array.from(document.querySelectorAll('#detail .facts a'), a => a.href)",
+                                    graph, "#4")[:3],
+                         ["https://jira.example.com/browse/SHOP-105", "https://github.com/o/r/pull/7",
+                          "https://x/doc"])
+        graph["items"][3]["links"] = [{"label": "Cost $& $1 <b>", "href": "https://x/pull/7?a=$&b='\""}]
+        self.assertEqual(self._eval("document.querySelector('#detail .facts [title]').title", graph, "#4"),
+                         "Cost $& $1 <b> \u00b7 https://x/pull/7?a=$&b='\"")
+
+    def test_page_card_without_links(self):
+        graph = make_graph()
+        graph["items"][3].update(group=None, session=None)
+        self.assertEqual(self._eval(self.FACTS, graph, "#4"),
+                         ["Task", "no link", "PR", "not yet"])
+        # nothing is missing in a finished item
+        self.assertEqual(self._eval(self.FACTS, graph, "#1"), ["Group", "Group", "Session", "01-a"])
+
+    def test_page_copy_for_the_agent(self):
+        script = """
+        window.addEventListener("load", () => {
+          const said = [];
+          Object.defineProperty(navigator, "clipboard", {configurable: true,
+            value: {writeText: t => { said.push(t.split("\\n")[0]); return %s; }}});
+          document.execCommand = () => false;
+          document.querySelector("#detail [data-copy]").click();
+          setTimeout(() => {
+            document.body.dataset.value = JSON.stringify([said,
+              document.querySelector("#detail [data-copy]").textContent,
+              document.querySelector("#detail .agent details").open, String(getSelection()).split("\\n")[0]]);
+          }, 100);
+        });
+        """
+        graph, first = make_graph(), "Take item 4 of the graph K-1: Item 4"
+        for answer, expect in (("Promise.resolve()", [[first], "Copied", False, ""]),
+                               ("Promise.reject(new Error('no'))",
+                                [[first], "Could not copy: the text is selected, press Ctrl+C", True, first])):
+            dom = self._open(model.dump(graph) + script % answer, "#4")
+            self.assertEqual(json.loads(dom.first("body")["data-value"]), expect)
+
+    def test_page_offers_no_text_for_items_nobody_takes(self):
+        graph = make_graph()
+        graph["items"][2]["sub"] = {"hub": "abc"}
+        has = "!!document.querySelector('#detail [data-copy]')"
+        self.assertEqual([self._eval(has, graph, "#" + i) for i in "1234"], [False, True, False, True])
+
+    LONE = """(() => {
+      const at = n => n.getBoundingClientRect(), all = Array.from(document.querySelectorAll(".node"));
+      const lone = all.filter(n => n.matches(".lone")), rest = all.filter(n => !n.matches(".lone"));
+      const hit = all.some((a, i) => all.some((b, j) => { const p = at(a), q = at(b);
+        return j > i && p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1; }));
+      const fold = document.querySelector(".fold");
+      return {lone: lone.map(n => n.dataset.id), rest: rest.length, hit: hit, fold: fold && fold.textContent,
+        below: !rest.length || Math.min(...lone.map(n => at(n).top)) > Math.max(...rest.map(n => at(n).bottom)),
+        err: document.getElementById("err").textContent, scale: parseInt(document.getElementById("scale").textContent)};
+    })()"""
+
+    def _lone_graph(self, states: str, linked: bool = True) -> dict:
+        graph = make_graph()
+        if not linked:
+            graph["items"] = []
+        names = {"t": "todo", "d": "done", "g": "doing", "w": "wait-me", "r": "review"}
+        for n, s in enumerate(states):
+            graph["items"].append(dict(_item("L%d" % n, []), status=names[s],
+                                       title="A rather long title of the item number %d to wrap" % n))
+        return graph
+
+    def test_page_gathers_unlinked_items(self):
+        for query in ("?dir=lr", "?dir=tb"):
+            got = self._eval(self.LONE, self._lone_graph("tdgwtd"), query)
+            self.assertEqual((got["lone"], got["rest"], got["fold"].strip(), got["err"]),
+                             (["L3", "L2", "L0", "L4"], 4, "\u25b8 Done: 2", ""), query)
+            self.assertTrue(got["below"], got)
+            self.assertFalse(got["hit"], got)
+
+    def test_page_with_no_links_at_all(self):
+        got = self._eval(self.LONE, self._lone_graph("t" * 15, linked=False), "?dir=lr")
+        self.assertEqual((len(got["lone"]), got["rest"], got["fold"], got["hit"], got["err"]),
+                         (15, 0, None, False, ""))
+        self.assertGreater(got["scale"], 60)
+        got = self._eval(self.LONE, self._lone_graph("ddd", linked=False), "?dir=tb")
+        self.assertEqual((got["lone"], got["fold"].strip(), got["err"]), ([], "\u25b8 Done: 3", ""))
+
+    def test_page_unfolds_finished_unlinked_items(self):
+        graph = self._lone_graph("tdd")
+        press = """(() => { document.querySelector(".fold").%s; return %s; })()"""
+        ids = "Array.from(document.querySelectorAll('.lone'), n => n.dataset.id)"
+        key = "dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}))"
+        click = "dispatchEvent(new MouseEvent('click', {bubbles: true}))"
+        for act in (click, key):
+            self.assertEqual(self._eval(press % (act, ids), graph), ["L0", "L1", "L2"])
+        # a link to a folded item opens the fold, and so does choosing it elsewhere on the page
+        self.assertEqual(self._eval(ids, graph, "#L1"), ["L0", "L1", "L2"])
+        graph["history"] = [{"rev": 1, "at": "2026-01-02T03:04:05", "msg": "done L2 status=done"}]
+        self.assertEqual(self._eval(
+            "(() => { document.querySelector('#changeList [data-go=\"L2\"]').click(); return %s; })()" % ids,
+            graph), ["L0", "L1", "L2"])
 
     def test_page_renders_items(self):
         g = make_graph()
