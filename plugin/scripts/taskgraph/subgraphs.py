@@ -349,29 +349,34 @@ def local_parents(folder: Path) -> list[Path]:
     return found
 
 
-def holding(folder: Path, iid: str) -> list[str]:
-    """The folders of the local subgraphs, at any depth, that have an item `iid`: a session may
-    still use the old command for an item that went to a subgraph (fm TASK extract)."""
-    def items(path: Path) -> list[dict]:
+def below(folder: Path) -> list[tuple[Path, dict]]:
+    """The local subgraphs of the graph in `folder`, at any depth: (folder, graph), nearest first."""
+    def load(path: Path) -> dict:
         try:
-            return store.load(path).get("items") or []
+            return store.load(path)
         except GraphError:
-            return []
+            return {}
 
-    found: list[str] = []
-    seen, level = {Path(folder).resolve()}, [Path(folder)]
+    found: list[tuple[Path, dict]] = []
+    seen, level = {Path(folder).resolve()}, [(Path(folder), load(folder))]
     for _ in range(model.SUB_DEPTH):
-        below = []
-        for cur in level:
-            for it in items(cur):
+        nearer, level = level, []
+        for path, graph in nearer:
+            for it in graph.get("items") or []:
                 sub = it.get("sub")
-                nxt = sibling(cur, sub["task"]) if isinstance(sub, dict) and sub.get("task") else None
+                nxt = sibling(path, sub["task"]) if isinstance(sub, dict) and sub.get("task") else None
                 if nxt is not None and nxt.resolve() not in seen:
                     seen.add(nxt.resolve())
-                    below.append(nxt)
-        found += [p.name for p in below if any(it.get("id") == iid for it in items(p))]
-        level = below
+                    level.append((nxt, load(nxt)))
+        found += level
     return found
+
+
+def holding(folder: Path, iid: str) -> list[str]:
+    """The folders of the local subgraphs that have an item `iid`: a session may still use the
+    old command for an item that went to a subgraph (fm TASK extract)."""
+    return [path.name for path, graph in below(folder)
+            if any(it.get("id") == iid for it in graph.get("items") or [])]
 
 
 def _transient(exc) -> bool:

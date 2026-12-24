@@ -129,8 +129,10 @@ fm SHOP-1 open
 - A group that grew too big can become such a graph: `fm SHOP-1 extract ops --dry-run` shows what
   changes, `fm SHOP-1 extract ops` moves its items to the new folder `SHOP-1-ops` and leaves one
   item in their place. What waited for one of them waits for the whole subgraph then. The graph
-  from before is kept in `taskgraph.js.bak`, and a session that still uses an old command is told
-  where its item went. On the page the same is behind the arrow next to the one that folds a frame.
+  from before the last such move is kept in `taskgraph.js.bak`, and a session that still uses an
+  old command is told where its item went. The notes of a session stay in its folder: its
+  reminders name the new graph from the next edit there on. On the page a wave (a frame with two
+  or more items) has a button for this, next to the one that folds it.
 - A **conflict** marks two items in different sessions that touch the same thing. They can
   still run in parallel, but the second one to change the shared code rebases on the first.
   Items that conflict a lot belong in one session, one after the other.

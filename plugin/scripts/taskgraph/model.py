@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from pathlib import Path, PureWindowsPath
 
 STATUSES = ("todo", "doing", "wait-me", "review", "done")
@@ -158,6 +159,17 @@ def _is_id(value) -> bool:
 
 
 SUB_HUB_ID = re.compile(r"^[a-z0-9]{1,64}\Z")
+
+
+def word(text) -> str:
+    """A key, an id or a folder name as one word of a command to paste into a shell: the rule of
+    word() in graphmodel.js. They can come from someone else's file, so a character a shell may
+    read as syntax becomes "_"."""
+    s = str(text)
+    if re.fullmatch(r"[\w.-]+", s):
+        return s
+    return '"%s"' % "".join(c if c.isalnum() or c in " ._/:#@+-" or unicodedata.category(c)[0] == "M"
+                            else "_" for c in s)
 
 
 def is_folder_name(name) -> bool:

@@ -59,7 +59,7 @@ class ExtractTests(unittest.TestCase):
                       {"id": "02", "name": "cat", "queue": ["A"]}, {"id": "03", "name": "ops", "dir": "", "queue": []},
                       {"id": "04", "name": "abs", "dir": "D:\\notes", "queue": ["P2"]}],
             items=[item("A", "W1"), item("P1", "W2", session="03", status="doing", stage=0, summary="half", files=["notes/p1.md", "https://e.example/x", "/abs", "D:/x"],
-                                         details=["Why"], links=[{"label": "PR", "href": "https://e.example/1"}]),
+                                         details=["Why"], links=[{"label": "PR", "href": "https://e.example/1"}, {"label": "Note", "href": "notes/n.md"}]),
                    item("B", None), item("P2", "W2", session="03", sub={"task": "OTHER"})],
             history=[{"rev": 1, "at": "2026-01-01T00:00:00", "msg": "init"}])
         self.assertEqual(model.validate(graph), [])

@@ -9,6 +9,7 @@ docs/hub/fixtures/extract-cases.json has the cases, which the pages follow too.
 from __future__ import annotations
 
 import copy
+import re
 from pathlib import Path
 from typing import NamedTuple
 
@@ -46,7 +47,7 @@ def plan(graph: dict, gid: str, name: str, home: str) -> Plan:
                          % (gid, "1 item" if inner else "no items"))
     moved = {it["id"] for it in inner}
     title = group.get("title") or gid
-    item = _free_id(gid, {it["id"] for it in items} - moved)
+    item = _free_id(gid, {it["id"] for it in items})  # also not a moved one: old commands name it
 
     shared = [(it["id"], d["id"], d.get("stage")) for it in inner for d in it.get("deps") or []
               if d["id"] not in moved]
@@ -58,7 +59,8 @@ def plan(graph: dict, gid: str, name: str, home: str) -> Plan:
     parent = _parent(graph, inner, moved, item, title, gid, name)
     _refuse_cycle(graph, parent, item, moved, gid)
     titles = {g["id"]: g.get("title") or g["id"] for g in graph.get("groups") or []}
-    waves = [titles[a] for a in (model.frames(graph).get(gid) or {}).get("after") or []]
+    filled = {it.get("group") for it in items}  # an empty frame holds nobody
+    waves = [titles[a] for a in (model.frames(graph).get(gid) or {}).get("after") or [] if a in filled]
     return Plan(child, parent, item, title, [it["id"] for it in inner],
                 sum(len(it.get("deps") or []) for it in inner) - len(shared), waves,
                 shared, stricter, across,
@@ -81,6 +83,8 @@ def _child(graph: dict, inner: list[dict], moved: set, title: str, name: str, ho
         it["deps"] = [d for d in it.get("deps") or [] if d["id"] in moved]
         if it.get("files"):
             it["files"] = [_from(home, f) for f in it["files"]]
+        for link in it.get("links") or []:
+            link["href"] = _from(home, link.get("href"))
         child["items"].append(it)
     used = {it.get("session") for it in inner}
     for ses in graph.get("sessions") or []:
@@ -96,7 +100,7 @@ def _child(graph: dict, inner: list[dict], moved: set, title: str, name: str, ho
 
 def _from(home: str, path):
     """`path`, relative to the old folder, as seen from the new one."""
-    if not isinstance(path, str) or not path or path[0] in "/\\~" or ":" in path:
+    if not isinstance(path, str) or not path or path[0] in "/\\~#?" or ":" in path:
         return path
     return "../%s/%s" % (home, path)
 
@@ -195,17 +199,21 @@ def _refuse_cycle(graph: dict, parent: dict, item: str, moved: set, gid: str) ->
             gid, ", ".join("%s waits for %s" % pair for pair in zip(chain, chain[1:]))))
 
 
+# Not a folder name on Windows, or not the one that was asked for: the task folder may travel.
+_ODD_NAME = re.compile(r"""[<>"|?*\x00-\x1f]|[. ]\Z|\A(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|\Z)""", re.I)
+
+
 def target(folder: Path, gid: str, name: str | None) -> Path:
-    """The folder of the new graph, next to the old one; refused when there is something."""
+    """The folder of the new graph, next to the old one; refused when there is something. `folder`
+    is absolute: "." has no name and no parent."""
     folder = Path(folder)
     name = name or "%s-%s" % (folder.name, gid)
-    if not model.is_folder_name(name):
-        raise GraphError("'%s' cannot be a folder name; give one: fm %s extract %s FOLDER"
-                         % (name, folder.name, gid))
+    again = "fm %s extract %s FOLDER" % (model.word(folder.name), model.word(gid))
+    if not model.is_folder_name(name) or _ODD_NAME.search(name):
+        raise GraphError("'%s' cannot be a folder name; give one: %s" % (name, again))
     out = folder.parent / name
     if out.exists() or out.is_symlink():
-        raise GraphError("%s exists already; give another folder: fm %s extract %s FOLDER"
-                         % (name, folder.name, gid))
+        raise GraphError("%s exists already; give another folder: %s" % (name, again))
     return out
 
 
@@ -215,10 +223,11 @@ def run(folder: Path, gid: str, new: Path) -> tuple[Plan, dict]:
     written the new one is removed again. Returns the plan and the old graph as written."""
     folder, new = Path(folder), Path(new)
     made: list[Plan] = []
+    before: list[bytes] = []
 
     def change(graph: dict) -> str:
         got = plan(graph, gid, new.name, folder.name)
-        old = (folder / store.FILE).read_bytes()
+        before.append((folder / store.FILE).read_bytes())
         try:
             new.mkdir()
         except OSError as exc:
@@ -226,7 +235,7 @@ def run(folder: Path, gid: str, new: Path) -> tuple[Plan, dict]:
         made.append(got)
         # the history goes to the hub with the graph: no folder names in it
         store.update(new, lambda _: "extracted: %d items" % len(got.moved), create=got.child)
-        store.keep_copy(folder, old)
+        store.keep_copy(folder, before[0])
         graph.clear()
         graph.update(got.parent)
         return "extract %s: %d items to a subgraph" % (gid, len(got.moved))
@@ -234,10 +243,19 @@ def run(folder: Path, gid: str, new: Path) -> tuple[Plan, dict]:
     try:
         graph, _ = store.update(folder, change)
     except BaseException:
-        if made:  # the folder is ours: it did not exist before
+        # The folder is ours: it did not exist before. Stopped after the old graph was written
+        # (Ctrl+C while the hub is told), it holds the only copy of the items and stays.
+        if made and _still(folder / store.FILE, before[0]):
             _remove(new)
         raise
     return made[0], graph
+
+
+def _still(path: Path, text: bytes) -> bool:
+    try:
+        return path.read_bytes() == text
+    except OSError:
+        return False  # not known: keep what there is
 
 
 def _remove(new: Path) -> None:
@@ -262,6 +280,7 @@ _TEXT = {
         "waits": "%s waits for %s", "group": "group %s",
         "conflicts": "conflicts move to %s: %s",
         "doing": "in progress: %s; tell their sessions that the commands are fm %s ... now",
+        "drafts": "unsent notes about them (draft %s) are to be sent or dropped before the move",
         "progress": "the subgraph counts as one item here, so the share of finished items changes",
         "notes": "notes and history of these items on the hub stay with the old graph",
     },
@@ -274,14 +293,16 @@ _TEXT = {
         "waits": "%s ждёт %s", "group": "группу %s",
         "conflicts": "конфликты перейдут на %s: %s",
         "doing": "в работе: %s; скажите их сессиям, что команды теперь fm %s ...",
+        "drafts": "неотправленные заметки о них (черновик %s) надо отправить или удалить до выноса",
         "progress": "подграф считается здесь одним пунктом, поэтому доля готового изменится",
         "notes": "заметки и история этих пунктов на хабе останутся в старом графе",
     },
 }
 
 
-def lines(graph: dict, got: Plan, new: str, on_hub: bool) -> list[str]:
-    """What the extraction changes, in the graph's language."""
+def lines(graph: dict, got: Plan, new: str, on_hub: bool, drafts: list = ()) -> list[str]:
+    """What the extraction changes, in the graph's language. `drafts`: the numbers of the note
+    drafts about the moved items."""
     tr = _TEXT.get(graph.get("lang"), _TEXT["en"])
     stages = graph.get("stages") or []
 
@@ -300,7 +321,9 @@ def lines(graph: dict, got: Plan, new: str, on_hub: bool) -> list[str]:
     if got.conflicts:
         out.append(tr["conflicts"] % (got.item, ", ".join("%s / %s" % c for c in got.conflicts)))
     if got.doing:
-        out.append(tr["doing"] % (", ".join(got.doing), new))
+        out.append(tr["doing"] % (", ".join(got.doing), model.word(new)))
+    if drafts:
+        out.append(tr["drafts"] % ", ".join(map(str, drafts)))
     out.append(tr["progress"])
     if on_hub:
         out.append(tr["notes"])

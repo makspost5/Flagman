@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,7 +14,7 @@ from tests import helpers
 from tests.fakehub import error
 from tests.test_hub_client import run
 from tests.test_hub_journal import JournalTestCase
-from taskgraph import cli, extract, hubstate, model, store
+from taskgraph import cli, extract, hubstate, hubsync, model, store
 from taskgraph.model import GraphError
 
 
@@ -102,6 +104,58 @@ class ExtractCommandTests(unittest.TestCase):
         self.assertEqual(self.files(), before)
         self.assertEqual(sorted(p.name for p in self.root.iterdir()), sorted([self.name, "taken"]))
 
+        for args in (("W2", "--dryrun"), ("W2", "--help"), ("-n", "W2")):
+            self.assertEqual(self.fm("extract", *args)[0], 2, args)
+        self.assertEqual(self.files(), before)
+
+    def test_names_that_are_no_folders_everywhere(self):
+        before = self.files()
+        for name in ("wave.", "wave ", "con", "NUL.txt", "a?b", "a\nb", "a|b", ".", "..", ""):
+            with self.subTest(name):
+                self.assertEqual(self.fm("extract", "W2", name)[0], 1 if name else 0)
+                if name:
+                    self.assertEqual(self.files(), before)
+        self.assertTrue((self.root / (self.name + "-W2")).is_dir(), "an empty name is the default one")
+
+    def test_the_graph_of_the_current_folder(self):
+        old = os.getcwd()
+        self.addCleanup(os.chdir, old)
+        os.chdir(self.folder)
+        code, out, err = self.fm("extract", "W2", task=".")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("2 items to %s-W2" % self.name, out)
+        self.assertTrue((self.root / (self.name + "-W2") / store.FILE).is_file())
+
+    def test_commands_that_name_a_moved_item_say_where_it_is(self):
+        self.fm("extract", "W2", "wave-two")
+        self.assertEqual(self.fm("session", "01", "name=pay")[0], 0)
+        for args in (("dep", "Z", "+P2"), ("add", "N", "New", "after=P2"), ("conflict", "Z", "P2", "x"),
+                     ("session", "01", "queue=Z,P2")):
+            with self.subTest(args):
+                code, _, err = self.fm(*args)
+                self.assertEqual(code, 1)
+                self.assertRegex(err, "unknown item 'P2'.*; P2 is in the subgraph wave-two$")
+
+    def test_the_printed_commands_hold_no_shell_syntax(self):
+        graph = store.load(self.folder)
+        for g in graph["groups"]:
+            g["id"] = "$(x)`y`" if g["id"] == "W2" else g["id"]
+        for it in graph["items"]:
+            it["group"] = "$(x)`y`" if it["group"] == "W2" else it["group"]
+        (self.folder / store.FILE).write_text(model.dump(graph), encoding="utf-8")
+        for args in (("extract", "$(x)`y`", "--dry-run"), ("extract", "$(x)`y`", "a:b")):
+            _, out, err = self.fm(*args)
+            command = (out + err)[(out + err).rindex(": fm "):]
+            self.assertNotRegex(command, r"[$`()]", args)
+
+    def test_stopped_after_the_old_graph_was_written(self):
+        """Then the new graph has the only copy of the items."""
+        with mock.patch.object(store, "_notify_hub", side_effect=[None, KeyboardInterrupt]), \
+                self.assertRaises(KeyboardInterrupt):
+            extract.run(self.folder, "W2", self.root / "wave-two")
+        self.assertEqual([it["id"] for it in store.load(self.folder)["items"]], ["A", "W2", "Z", "S1", "S2"])
+        self.assertEqual([it["id"] for it in store.load(self.root / "wave-two")["items"]], ["P1", "P2"])
+
     def test_a_failed_write_leaves_no_new_graph(self):
         before = (self.folder / store.FILE).read_bytes()
         real = store._write
@@ -171,6 +225,59 @@ class ExtractOnHubTests(JournalTestCase):
         self.assertEqual((self.folder / store.FILE).read_bytes(), before)
         self.assertFalse(self.new.exists())
         self.assertTrue(hubstate.requested(), "what waited is still queued")
+
+    def test_drafts_about_the_items_come_first(self):
+        self.assertEqual(run(["hub", "config", "notes=agent-confirm"])[0], 0)
+        for iid in ("1", "2", "3"):
+            self.assertEqual(self.fm("note", iid, "question", "text " + iid)[0], 0)
+        out = self.fm("extract", "N", "moved-here", "--dry-run")[1]
+        self.assertIn("unsent notes about them (draft 2, 3)", out)
+        code, _, err = self.fm("extract", "N", "moved-here")
+        self.assertEqual(code, 1)
+        self.assertIn("note confirm 2 3; or throw them away", err)
+        self.assertFalse(self.new.exists())
+        self.assertEqual(self.fm("note", "drop", "2", "3")[0], 0)
+        self.assertEqual(self.fm("extract", "N", "moved-here")[0], 0)
+        self.assertIn("2 is in the subgraph moved-here", self.fm("note", "2", "question", "x")[2])
+
+    def test_a_graph_too_big_for_the_hub_can_be_split(self):
+        state = hubstate.load_state(self.gid)
+        for problem in ({"code": "local", "message": "too_many at items", "why": "too_many"},
+                        {"code": "refused", "hub_code": "too_large", "field": None, "message": "x"}):
+            hubstate.save_state(self.gid, dict(state, problem=problem))
+            with mock.patch.object(hubsync, "_push_graph"):
+                hubsync.settle(self.folder, "x")
+        self.assertIsNone(hubstate.load_state(self.gid)["problem"], "the next sync sends it again")
+        for problem in ({"code": "local", "message": "a secret", "why": "secret"},
+                        {"code": "refused", "hub_code": "invalid", "field": None, "message": "x"}):
+            hubstate.save_state(self.gid, dict(state, problem=problem))
+            with mock.patch.object(hubsync, "_push_graph"), self.assertRaises(hubsync.HubFailure) as ctx:
+                hubsync.settle(self.folder, "x")
+            self.assertNotIsInstance(ctx.exception, hubsync.NotNow)
+
+    def test_no_change_when_the_hub_gives_no_journal(self):
+        self.fake.handlers.insert(0, ("GET", re.compile(r"/api/v1/graphs/\w+/entries.*"),
+                                      lambda *_: error(403, "forbidden")))
+        code, _, err = self.fm("extract", "N", "moved-here")
+        self.assertEqual(code, 1)
+        self.assertIn("the hub did not give what people wrote", err)
+        self.assertNotIn("try again later", err)
+        self.assertFalse(self.new.exists())
+
+    def test_no_change_while_the_hubs_files_are_closed(self):
+        with mock.patch.object(store, "hub_hidden", return_value=True), \
+                mock.patch.dict(os.environ, {"CODEX_SANDBOX": "x"}):
+            code, _, err = self.fm("extract", "N", "moved-here")
+            self.assertEqual(code, 1)
+            self.assertIn("approval to leave the sandbox", err)
+            code, out, _ = self.fm("extract", "N", "moved-here", "--dry-run")
+            self.assertEqual(code, 0)
+            self.assertIn("hub: not readable in this sandbox", out)
+        self.assertFalse(self.new.exists())
+
+    def test_a_command_approved_to_leave_the_sandbox(self):
+        with mock.patch.dict(os.environ, {"CODEX_THREAD_ID": "x"}):
+            self.assertEqual(self.fm("extract", "N", "moved-here")[0], 0)
 
     def test_no_change_while_the_hub_holds_another_version(self):
         self.graph_hub.graphs[self.gid]["rev"] += 5

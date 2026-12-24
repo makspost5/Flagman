@@ -188,7 +188,7 @@ class CheckTests(NotesTestCase):
 
     def test_bad_command_lines(self):
         cases = [(("note", "2", "comment", "x"), 2, "KIND must be one of"),
-                 (("note", "9", "decision", "x"), 1, "no item '9'"),
+                 (("note", "9", "decision", "x"), 1, "unknown item '9'"),
                  (("note", "2", "decision"), 2, "note needs ID KIND TEXT"),
                  (("note", "2", "decision", "  "), 2, "note needs a text"),
                  (("note", "2", "decision", chr(0x200b)), 2, "note needs a text")]
