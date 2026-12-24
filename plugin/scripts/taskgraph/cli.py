@@ -45,7 +45,9 @@ usage: fm [--root DIR] TASK COMMAND [ARGS]   (arguments are key=value)
          graph URL or id); its status then follows the subgraph (no manual status or
          stage). sub ID -  unlinks
   dep ID (+DEP | -DEPID)... [note=TEXT]      DEP is ID[@STAGE][:part]
-  group ID [title=] [estimate=]
+  group ID [title=] [estimate=] [frame=on|off] [after=ID,ID]
+         frame=on draws the group's items inside a frame (a wave of work); after= makes it
+         wait until every item of those groups is done, empty waits for nobody
   session ID [name= dir= note= queue=a,b,c]
   conflict A B WHY      add;  conflict A B -   remove
   show [ID...] | check    show ID: the items, with their hub journal entries
@@ -158,6 +160,8 @@ def _item_lines(graph: dict, it: dict) -> list[str]:
                                     ", session %s" % it["session"] if it.get("session") else "")]
     if it.get("status") == "wait-me" and it.get("wait"):
         lines.append("  waits on the user: %s" % it["wait"])
+    for held in model.held_by(graph, it):
+        lines.append("  waits for group %s" % held)
     if it.get("summary"):
         lines.append("  summary: %s" % it["summary"])
     return lines
@@ -453,8 +457,42 @@ def _cmd_sub(folder: Path, args: list[str], err=None):
     return store.update(folder, change)
 
 
-def _cmd_group(folder: Path, args: list[str]):
-    pos, o = _parse_args(args, {"title", "estimate"}, min_pos=1, max_pos=1, cmd="group")
+def _change_frame(groups: list[dict], grp: dict, frame: str | None, after: str | None) -> str:
+    """frame= and after= of `fm group`; returns what goes to the history."""
+    if frame not in (None, "on", "off"):
+        raise GraphError("frame must be on or off")
+    words = ""
+    if after is not None:
+        names = _split_list(after)
+        if names and frame == "off":
+            raise GraphError("after= needs a frame; drop frame=off")
+        grp.pop("after", None)
+        if names:
+            grp["after"] = names
+            for g in groups:  # both ends of the link are frames
+                if g is grp or g.get("id") in names:
+                    g["frame"] = 1
+        words += " after=%s" % ",".join(names)
+    if frame == "on":
+        grp["frame"] = 1
+        words += " frame=on"
+    elif frame == "off":
+        if grp.get("after"):
+            raise GraphError("group '%s' waits for %s; drop that first: after="
+                             % (grp["id"], ", ".join(grp["after"])))
+        waiting = [g["id"] for g in groups if grp["id"] in (g.get("after") or [])]
+        if waiting:
+            raise GraphError("group '%s' is waited for by %s; drop that first: group %s after="
+                             % (grp["id"], ", ".join(waiting), waiting[0]))
+        grp.pop("frame", None)
+        words += " frame=off"
+    return words
+
+
+def _cmd_group(folder: Path, args: list[str], err=None):
+    pos, o = _parse_args(args, {"title", "estimate", "frame", "after"}, min_pos=1, max_pos=1,
+                         cmd="group")
+    frame, after = _one(o, "frame"), _one(o, "after")
 
     def change(graph: dict) -> str:
         groups = graph.setdefault("groups", [])
@@ -467,9 +505,14 @@ def _cmd_group(folder: Path, args: list[str]):
         for key in ("title", "estimate"):
             if key in o:
                 grp[key] = o[key][0]
-        return "%s group %s" % (verb, pos[0])
+        return "%s group %s%s" % (verb, pos[0], _change_frame(groups, grp, frame, after))
 
-    return store.update(folder, change)
+    graph, msg = store.update(folder, change)
+    if after and err is not None:
+        for a in _split_list(after):
+            if not any(it.get("group") == a for it in graph.get("items") or []):
+                err.write("note: group %s has no items yet, so it holds nothing\n" % a)
+    return graph, msg
 
 
 def _cmd_session(folder: Path, args: list[str]):
@@ -753,6 +796,8 @@ def _run(argv: list[str], cwd: str, out, err) -> int:
     handler = _cmd_init if command == "init" else _UPDATE_COMMANDS[command]
     if command == "sub":
         handler = functools.partial(_cmd_sub, err=err)
+    elif command == "group":
+        handler = functools.partial(_cmd_group, err=err)
     new_graph = command in ("init", "import") and not (folder / store.FILE).exists()
     try:
         graph, msg = handler(folder, rest)

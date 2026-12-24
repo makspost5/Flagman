@@ -347,7 +347,7 @@ same key are an error that names both folders.
 | `rm ID` | remove an item (refused while something refers to it) |
 | `dep ID +DEP -DEPID [note=]` | add or remove dependencies; `DEP` is `ID[@STAGE][:part]` |
 | `sub ID TARGET` / `sub ID -` | link an item to a subgraph (a task folder next to this one, a hub graph URL or id) or unlink it; while linked, the item's status and stage are not set by hand |
-| `group ID [title= estimate=]` | create or update a group |
+| `group ID [title= estimate= frame=on\|off after=ID,ID]` | create or update a group; `frame=on` draws its items inside a frame (a wave of work), `after=` makes the wave wait until every item of those groups is done, `after=` with nothing waits for nobody |
 | `session ID [name= dir= note= queue=a,b]` | create or update a session; its state comes from its items |
 | `conflict A B WHY` / `conflict A B -` | mark or clear a conflict between two items |
 | `show [ID...]` | short summary: done, waiting on you, in progress, ready, blocked, sessions; with ids, those items (and their team hub journal entries) |
@@ -438,7 +438,7 @@ data folder (`~/.flagman` if unset).
 { "version": 1, "lang": "en",
   "task": { "key", "title", "links": [{label, href}], "due", "updated", "rev" },
   "stages": ["plan", "code", ...],
-  "groups": [{ "id", "title", "estimate" }],
+  "groups": [{ "id", "title", "estimate", "frame"?: 1, "after"?: ["group id"] }],
   "sessions": [{ "id", "name", "dir", "note", "queue": [item ids] }],
   "items": [{ "id", "title", "group", "session", "stage", "status", "wait",
               "deps": [{ "id", "stage"?, "kind"?, "note" }],
@@ -446,6 +446,10 @@ data folder (`~/.flagman` if unset).
   "conflicts": [{ "a", "b", "why" }],
   "history": [{ "rev", "at", "msg" }] }
 ```
+
+A group with `frame` is drawn as a frame around its items. With `after` it waits: its items
+that are not started become `ready` only when every item of the frames it names is done (an
+empty frame holds nobody).
 
 `stage` is an index into `stages` (`-1` = not started); the last stage means done.
 A session has no stored state: `fm show` and the page derive it from the session's items

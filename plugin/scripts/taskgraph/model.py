@@ -67,20 +67,74 @@ def dump(graph: dict) -> str:
     return HEADER + PREFIX + json.dumps(graph, ensure_ascii=False, indent=1) + ";\n"
 
 
+def frames(graph: dict) -> dict[str, dict]:
+    """The groups drawn as frames (waves), by id, in their order."""
+    return {g["id"]: g for g in graph.get("groups") or []
+            if _is_id(g.get("id")) and g.get("frame") == 1}
+
+
+def _frame_items(graph: dict) -> dict[str, list[dict]]:
+    out: dict[str, list[dict]] = {gid: [] for gid in frames(graph)}
+    for it in graph.get("items") or []:
+        if it.get("id") is not None and it.get("group") in out:
+            out[it["group"]].append(it)
+    return out
+
+
+def closed_frames(graph: dict) -> set[str]:
+    """The frames with items, all of them done."""
+    return {gid for gid, items in _frame_items(graph).items()
+            if items and all(it.get("status") == "done" for it in items)}
+
+
+def waiting_frames(graph: dict) -> dict[str, list[str]]:
+    """The frames that wait, with the frames that hold them: those they name in `after` that
+    have items not done yet. An empty frame holds nobody. Waiting is not passed on: a frame
+    waits only for the frames it names."""
+    all_frames, items, closed = frames(graph), _frame_items(graph), closed_frames(graph)
+    out: dict[str, list[str]] = {}
+    for gid, grp in all_frames.items():
+        after = grp.get("after")
+        held = [a for a in after if isinstance(a, str) and items.get(a) and a not in closed] \
+            if isinstance(after, list) else []
+        if held:
+            out[gid] = held
+    return out
+
+
 def _find_cycles(graph: dict) -> list[list[str]]:
-    deps: dict[str, list[str]] = {}
+    """Cycles over dependencies and frames together: an item of a frame waits for every frame
+    its own one names, and a frame is closed by its items. Ids of items and of groups are two
+    name spaces, so a node is (kind, id)."""
+    all_frames = frames(graph)
+
+    def after(gid) -> list[str]:
+        value = (all_frames.get(gid) or {}).get("after") if isinstance(gid, str) else None
+        return [a for a in value if isinstance(a, str) and a in all_frames and a != gid] \
+            if isinstance(value, list) else []
+
+    waves = _cycles_of({("group", gid): [("group", a) for a in after(gid)] for gid in all_frames})
+    deps: dict[tuple, list[tuple]] = {}
     for it in graph.get("items") or []:
         if it.get("id") is None:
             continue
-        deps.setdefault(it["id"], [])
-        for d in it.get("deps") or []:
-            if d.get("id") != it["id"]:
-                deps[it["id"]].append(d.get("id"))
-    cycles: list[list[str]] = []
-    state: dict[str, int] = {}  # 1 = on stack, 2 = finished
-    stack: list[str] = []
+        node = deps.setdefault(("", it["id"]), [])
+        node += [("", d.get("id")) for d in it.get("deps") or [] if d.get("id") != it["id"]]
+        if not waves:  # else every item in them would report the same cycle again
+            node += [("group", a) for a in after(it.get("group"))]
+    if not waves:
+        for gid, items in _frame_items(graph).items():
+            deps[("group", gid)] = [("", it["id"]) for it in items]
+    return [["group %s" % name if kind else name for kind, name in cycle]
+            for cycle in waves + _cycles_of(deps)]
 
-    def visit(node: str) -> None:
+
+def _cycles_of(deps: dict[tuple, list[tuple]]) -> list[list[tuple]]:
+    cycles: list[list[tuple]] = []
+    state: dict[tuple, int] = {}  # 1 = on stack, 2 = finished
+    stack: list[tuple] = []
+
+    def visit(node: tuple) -> None:
         state[node] = 1
         stack.append(node)
         for nxt in deps.get(node, []):
@@ -132,6 +186,36 @@ def _sub_problems(iid: str, sub) -> list[str]:
     return out
 
 
+def _frame_problems(graph: dict, group_ids: set[str]) -> list[str]:
+    out: list[str] = []
+    framed = frames(graph)
+    for g in graph.get("groups") or []:
+        gid = g.get("id")
+        if not _is_id(gid):
+            continue
+        if "frame" in g and (g["frame"] != 1 or isinstance(g["frame"], bool)):
+            out.append("group '%s': frame must be 1" % gid)
+            continue
+        if "after" not in g:
+            continue
+        after = g["after"]
+        if not isinstance(after, list) or not all(_is_id(a) for a in after):
+            out.append("group '%s': after must be a list of group ids" % gid)
+        elif after and gid not in framed:
+            out.append("group '%s': waits for groups but is not a frame" % gid)
+        else:
+            for a in dict.fromkeys(after):
+                if a == gid:
+                    out.append("group '%s': waits for itself" % gid)
+                elif a not in group_ids:
+                    out.append("group '%s': waits for unknown group '%s'" % (gid, a))
+                elif a not in framed:
+                    out.append("group '%s': waits for '%s', which is not a frame" % (gid, a))
+                elif after.count(a) > 1:
+                    out.append("group '%s': waits for '%s' twice" % (gid, a))
+    return out
+
+
 def validate(graph: dict) -> list[str]:
     problems: list[str] = []
     version = graph.get("version")
@@ -171,6 +255,7 @@ def validate(graph: dict) -> list[str]:
                                 % (kind, n, row.get("id")))
     group_ids = {g.get("id") for g in graph.get("groups") or [] if _is_id(g.get("id"))}
     session_ids = {s.get("id") for s in graph.get("sessions") or [] if _is_id(s.get("id"))}
+    problems.extend(_frame_problems(graph, group_ids))
     for it in items:
         iid = it.get("id")
         if not _is_id(iid):
@@ -241,6 +326,8 @@ def stringify_ids(graph: dict) -> None:
 
     for g in rows("groups"):
         fix(g, "id")
+        if isinstance(g, dict) and isinstance(g.get("after"), list):
+            g["after"] = [conv(a) for a in g["after"]]
     for s in rows("sessions"):
         fix(s, "id")
         if isinstance(s, dict) and isinstance(s.get("queue"), list):
@@ -258,7 +345,7 @@ def normalize_import(graph: dict) -> None:
     """Fill in what imported JSON may leave out, in place: stage names in
     items[].stage and deps[].stage become indexes, a missing version is the
     current one, a session `state` (no longer
-    stored) is dropped. Values that do not resolve are left for validate()."""
+    stored) is dropped, `frame` true or false of a group is 1 or nothing. Values that do not resolve are left for validate()."""
     def stage(value):
         if isinstance(value, str):
             try:
@@ -279,6 +366,10 @@ def normalize_import(graph: dict) -> None:
     for s in graph.get("sessions") or []:
         if isinstance(s, dict):
             s.pop("state", None)
+    for g in graph.get("groups") or []:
+        if isinstance(g, dict) and isinstance(g.get("frame"), bool):
+            if g.pop("frame"):
+                g["frame"] = 1
 
 
 def history(graph: dict) -> list[dict]:
@@ -359,6 +450,7 @@ def item_states(graph: dict) -> dict[str, str]:
     items = [it for it in graph.get("items") or [] if it.get("id") is not None]
     by_id = {it["id"]: it for it in items}
     last = len(graph.get("stages") or []) - 1
+    held = waiting_frames(graph)
     states: dict[str, str] = {}
     for it in items:
         status = it.get("status")
@@ -366,7 +458,7 @@ def item_states(graph: dict) -> dict[str, str]:
             states[it["id"]] = status
             continue
         hard = [d for d in it.get("deps") or [] if d.get("kind") != "part"]
-        met = all(_dep_met(by_id, last, d) for d in hard)
+        met = it.get("group") not in held and all(_dep_met(by_id, last, d) for d in hard)
         states[it["id"]] = "ready" if met else "blocked"
     return states
 
@@ -397,6 +489,21 @@ def session_states(graph: dict) -> dict[str, str]:
     return result
 
 
+def frame_progress(items: list[dict]) -> str:
+    return "%d/%d" % (sum(1 for it in items if it.get("status") == "done"), len(items))
+
+
+def held_by(graph: dict, it: dict) -> list[str]:
+    """What holds an item that is not started: "G (Group) 1/4" for every frame its own waits for."""
+    if it.get("status") != "todo":
+        return []
+    all_frames, items = frames(graph), _frame_items(graph)
+    return ["%s%s %s" % (a, " (%s)" % all_frames[a]["title"]
+                         if all_frames[a].get("title") not in (None, "", a) else "",
+                         frame_progress(items[a]))
+            for a in waiting_frames(graph).get(it.get("group"), [])]
+
+
 def _ids(ids: list[str]) -> str:
     shown = ids[:MAX_IDS_PER_LINE]
     text = ", ".join(shown)
@@ -425,6 +532,7 @@ def summary_lines(graph: dict) -> list[str]:
         if ids:
             lines.append("%s: %s" % (label, _ids(ids)))
     blocked = with_state("blocked")
+    held = waiting_frames(graph)
     if blocked:
         by_id = {it["id"]: it for it in items}
         last = len(graph.get("stages") or []) - 1
@@ -432,10 +540,17 @@ def summary_lines(graph: dict) -> list[str]:
         for bid in blocked[:MAX_IDS_PER_LINE]:
             missing = [d["id"] for d in by_id[bid].get("deps") or []
                        if d.get("kind") != "part" and not _dep_met(by_id, last, d)]
+            missing += ["group %s" % a for a in held.get(by_id[bid].get("group"), [])]
             parts.append("%s (needs %s)" % (bid, ", ".join(missing)))
         extra = len(blocked) - len(parts)
         lines.append("blocked: " + ", ".join(parts)
                      + (" (+%d more)" % extra if extra > 0 else ""))
+    in_frames = _frame_items(graph)
+    if in_frames:
+        lines.append("frames: " + _ids([
+            "%s %s%s" % (gid, frame_progress(own) if own else "empty",
+                         " (waits for %s)" % ", ".join(held[gid]) if own and gid in held else "")
+            for gid, own in in_frames.items()]))
     sessions = [s for s in graph.get("sessions") or [] if s.get("id") is not None]
     if sessions:
         ses_states = session_states(graph)
