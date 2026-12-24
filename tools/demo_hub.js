@@ -80,12 +80,35 @@
         if (j !== undefined && j !== i && p.edges.length < 36) p.edges.push([j, i]);
       });
     });
+    waveEdges(items.slice(0, n), g.snapshot.groups || [], p.edges).forEach(function (e) { if (p.edges.length < 36) p.edges.push(e); });
     (g.snapshot.conflicts || []).forEach(function (c) {
       var a = index[c.a], b = index[c.b];
       if (a !== undefined && b !== undefined && a !== b && items[a].status !== "done" &&
           items[b].status !== "done" && p.conflicts.length < 36) p.conflicts.push([a, b]);
     });
     return p;
+  }
+  // As waveEdges in hub/internal/graphs/rules.go: from the ends of a wave to the starts of the next.
+  function waveEdges(items, groups, deps) {
+    var inside = deps.filter(function (e) { return items[e[0]].group === items[e[1]].group; });
+    var depth = items.map(function () { return 0; }), out = [];
+    items.forEach(function () { inside.forEach(function (e) { depth[e[1]] = Math.max(depth[e[1]], depth[e[0]] + 1); }); });
+    var framed = {}; groups.forEach(function (g) { if (g.frame) framed[g.id] = true; });
+    var pick = function (id, side) { // side 0: nothing in the group comes after the item; 1: before it
+      var all = items.map(function (it, i) { return i; }).filter(function (i) { return framed[id] && items[i].group === id; });
+      var some = all.filter(function (i) { return !inside.some(function (e) { return e[side] === i; }); });
+      return some.length ? some : all;
+    };
+    groups.forEach(function (g) {
+      var first = pick(g.id, 1);
+      (g.after || []).forEach(function (before) {
+        var last = pick(before, 0); if (before === g.id || !first.length || !last.length) return;
+        var deepest = last.reduce(function (a, b) { return depth[b] > depth[a] ? b : a; });
+        last.forEach(function (i) { if (i !== deepest) out.push([i, first[0]]); });
+        first.forEach(function (i) { out.push([deepest, i]); });
+      });
+    });
+    return out;
   }
   function list(q) {
     var archived = q.get("archived") === "1", hideDone = q.get("show_completed") === "0";

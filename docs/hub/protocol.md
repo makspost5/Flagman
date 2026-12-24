@@ -484,7 +484,7 @@ The list can change between requests. Each graph includes a `preview` object.
 | Field | Meaning |
 |---|---|
 | `statuses` | Status of each of the first 18 items in snapshot order, or all if fewer. |
-| `edges` | Up to 36 pairs of zero-based indexes into `statuses`, from prerequisite to dependent. |
+| `edges` | Up to 36 pairs of zero-based indexes into `statuses`, from prerequisite to dependent. A frame that comes `after` another adds pairs from the items that one ends with to those it starts with. |
 | `conflicts` | Up to 36 pairs in the sample where neither item is done. |
 | `partial` | True when any of these limits truncated the drawing. Counts still cover the whole graph. |
 | `notes` | Journal entries other than hide records. A hidden entry counts once, as in the notebook. |

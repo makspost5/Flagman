@@ -98,6 +98,7 @@ func summarize(body []byte) summary {
 			Key   *string `json:"key"`
 			Title *string `json:"title"`
 		} `json:"task"`
+		Groups    []previewGroup    `json:"groups"`
 		Items     []previewItem     `json:"items"`
 		Conflicts []previewConflict `json:"conflicts"`
 	}
@@ -109,7 +110,7 @@ func summarize(body []byte) summary {
 		s.key, s.title = nonEmpty(snap.Task.Key), nonEmpty(snap.Task.Title)
 	}
 	s.total = len(snap.Items)
-	s.preview = makePreview(snap.Items, snap.Conflicts)
+	s.preview = makePreview(snap.Items, snap.Conflicts, snap.Groups)
 	for _, it := range snap.Items {
 		if it.Status == "wait-me" {
 			s.waiting++
@@ -254,6 +255,7 @@ type preview struct {
 
 type previewItem struct {
 	ID     string `json:"id"`
+	Group  string `json:"group"`
 	Status string `json:"status"`
 	Deps   []struct {
 		ID string `json:"id"`
@@ -265,7 +267,13 @@ type previewConflict struct {
 	B string `json:"b"`
 }
 
-func makePreview(items []previewItem, conflicts []previewConflict) *preview {
+type previewGroup struct {
+	ID    string   `json:"id"`
+	Frame int      `json:"frame"`
+	After []string `json:"after"`
+}
+
+func makePreview(items []previewItem, conflicts []previewConflict, groups []previewGroup) *preview {
 	n := min(len(items), previewItems)
 	p := &preview{Statuses: make([]string, n), Edges: [][2]int{}, Conflicts: [][2]int{}, Partial: n < len(items)}
 	index := make(map[string]int, n)
@@ -284,6 +292,13 @@ func makePreview(items []previewItem, conflicts []previewConflict) *preview {
 			}
 		}
 	}
+	for _, e := range waveEdges(items[:n], groups, p.Edges) {
+		if len(p.Edges) == previewLinks {
+			p.Partial = true
+			break
+		}
+		p.Edges = append(p.Edges, e)
+	}
 	for _, c := range conflicts {
 		a, okA := index[c.A]
 		b, okB := index[c.B]
@@ -296,4 +311,74 @@ func makePreview(items []previewItem, conflicts []previewConflict) *preview {
 		}
 	}
 	return p
+}
+
+// waveEdges stands for the arrows between frames, which a drawing of single items lacks. The items
+// a wave ends with (nothing in it comes after them) lead to those the next one starts with: the
+// last of the ends to every start, so that all of them are drawn after the wave, and the other
+// ends to the first start.
+func waveEdges(items []previewItem, groups []previewGroup, deps [][2]int) [][2]int {
+	members := map[string][]int{}
+	for _, g := range groups {
+		if g.Frame != 0 {
+			members[g.ID] = nil
+		}
+	}
+	for i, it := range items {
+		if m, ok := members[it.Group]; ok {
+			members[it.Group] = append(m, i)
+		}
+	}
+	depth, starts, ends := make([]int, len(items)), make([]bool, len(items)), make([]bool, len(items))
+	for i := range items {
+		starts[i], ends[i] = true, true
+	}
+	for range items { // enough rounds for the longest chain, and a cycle stops too
+		for _, e := range deps {
+			if items[e[0]].Group == items[e[1]].Group {
+				ends[e[0]], starts[e[1]] = false, false
+				depth[e[1]] = max(depth[e[1]], depth[e[0]]+1)
+			}
+		}
+	}
+	pick := func(group string, from []bool) []int {
+		var out []int
+		for _, i := range members[group] {
+			if from[i] {
+				out = append(out, i)
+			}
+		}
+		if out == nil { // a cycle has no end
+			return members[group]
+		}
+		return out
+	}
+	var out [][2]int
+	for _, g := range groups {
+		if len(members[g.ID]) == 0 {
+			continue
+		}
+		first := pick(g.ID, starts)
+		for _, before := range g.After {
+			if before == g.ID || len(members[before]) == 0 {
+				continue
+			}
+			last := pick(before, ends)
+			deepest := last[0]
+			for _, i := range last {
+				if depth[i] > depth[deepest] {
+					deepest = i
+				}
+			}
+			for _, i := range last {
+				if i != deepest {
+					out = append(out, [2]int{i, first[0]})
+				}
+			}
+			for _, i := range first {
+				out = append(out, [2]int{deepest, i})
+			}
+		}
+	}
+	return out
 }
