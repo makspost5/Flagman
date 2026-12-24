@@ -387,6 +387,143 @@ class PageTests(unittest.TestCase):
             "(() => { document.querySelector('#changeList [data-go=\"L2\"]').click(); return %s; })()" % ids,
             graph), ["L0", "L1", "L2"])
 
+    def _waves(self) -> dict:
+        """Two waves, a frame of one item, a loose group; group "4" has the id of an item."""
+        graph = make_graph()
+        graph["groups"] = [{"id": "4", "title": "Wave <1>", "frame": 1}, {"id": "W2", "title": "Wave 2", "frame": 1, "after": ["4"]},
+                           {"id": "ONE", "title": "Alone", "frame": 1}, {"id": "G", "title": "Group"}]
+        rows = [("a", "4", "done", []), ("4", "4", "doing", []), ("b", "W2", "todo", ["4"]), ("c", "W2", "todo", ["b", "o"]),
+                ("d", "W2", "wait-me", []), ("o", "ONE", "todo", []), ("x", "G", "todo", ["a"]), ("l1", "G", "todo", []), ("l2", None, "done", [])]
+        graph["items"] = [dict(_item(i, [{"id": d} for d in deps]), group=g, status=s, stage=1 if s == "done" else -1)
+                          for i, g, s, deps in rows]
+        graph["conflicts"] = [{"a": "4", "b": "b", "why": "one file"}]
+        return graph
+
+    FRAMES = """(() => {
+      const at = n => n.getBoundingClientRect(), all = q => Array.from(document.querySelectorAll(q));
+      const over = (p, q) => p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1;
+      const inside = (p, q) => p.left >= q.left - 1 && p.right <= q.right + 1 && p.top >= q.top - 1 && p.bottom <= q.bottom + 1;
+      const byId = {}, bad = []; TASKGRAPH.items.forEach(it => { byId[it.id] = it; });
+      const frames = all(".frame"), nodes = all(".node").map(n => [n.dataset.id, at(n.querySelector(".box"))]);
+      nodes.forEach(([a, p], i) => nodes.slice(i + 1).forEach(([b, q]) => { if (over(p, q)) bad.push(a + " over " + b); }));
+      frames.forEach((f, i) => { const box = at(f.querySelector(".fbase"));
+        frames.slice(i + 1).forEach(g => { if (over(box, at(g.querySelector(".fbase")))) bad.push("frame over frame"); });
+        nodes.forEach(([id, p]) => {
+          const mine = byId[id].group === f.dataset.frame && !f.matches(".folded");
+          if (mine ? !inside(p, box) : over(p, box)) bad.push(id + " and frame " + f.dataset.frame);
+        });
+        const head = all(".frameHead").find(h => h.dataset.frame === f.dataset.frame);
+        const texts = Array.from(head.querySelectorAll("text"), at);
+        if (texts.some(t => !inside(t, box)) || over(texts[0], texts[1])) bad.push("title of " + f.dataset.frame);
+      });
+      return {frames: frames.map(f => f.dataset.frame + " " + f.getAttribute("class")), bad: bad, nodes: nodes.map(n => n[0]).sort().join(" "),
+        waves: all(".edge.wave").map(e => e.dataset.fa + ">" + e.dataset.fb), gates: all(".gate").length,
+        edges: all(".edge:not(.wave)").map(e => (e.dataset.a || "") + ">" + (e.dataset.b || "") + " " + e.getAttribute("class")).sort(),
+        progress: all(".fprog").map(p => p.getAttribute("stroke-dasharray")),
+        heads: all(".frameHead").map(h => Array.from(h.querySelectorAll("text"), t => t.textContent).join(" | ")),
+        err: document.getElementById("err").textContent};
+    })()"""
+
+    def test_page_draws_frames(self):
+        for query, window in (("?dir=lr", ""), ("?dir=tb", ""), ("?dir=lr", "420,900"), ("?dir=tb", "420,900")):
+            got = self._eval(self.FRAMES, self._waves(), query, window)
+            self.assertEqual((got["err"], got["bad"]), ("", []), query)
+            self.assertEqual(got["frames"], ["4 frame f-doing", "W2 frame f-blocked"])
+            self.assertEqual(got["nodes"], "4 a b c d l1 o x", "the finished unlinked one is folded")
+            self.assertEqual((got["waves"], got["gates"], got["progress"]), (["4>W2"], 1, ["50 100"]))
+            self.assertEqual(got["edges"], ["4>b edge unmet extra", "a>x edge met", "b>c edge unmet inner", "o>c edge unmet"])
+        self.assertEqual(got["heads"][0], "Wave <1> | 1 / 2")
+        self.assertRegex(got["heads"][1], r"^Wave 2 \| (waits for: Wave <1>  \u00b7  |waits for 1 more  \u00b7  |)0 / 3$")
+
+    def test_page_draws_a_closed_wave(self):
+        graph = self._waves()
+        graph["items"][1]["status"] = "done"
+        got = self._eval(self.FRAMES, graph)
+        self.assertEqual((got["frames"], got["gates"]), (["4 frame f-done", "W2 frame f-wait-me"], 0))
+        self.assertEqual(self._eval("TASKGRAPH.items.map(i => i.id + ' ' + i.state)", graph)[2:4], ["b ready", "c blocked"])
+
+    def test_page_draws_any_frame(self):
+        """An item outside between two of a frame, a cycle, many items, a frame without items."""
+        graph = make_graph()
+        graph["groups"] = [{"id": g, "title": "A long name of the frame " + g, "frame": 1, "after": a}
+                           for g, a in (("P", []), ("Q", ["P", "NONE", "Q"]), ("NONE", ["P"]), ("BIG", ["Q"]), ("LOOP", []))]
+        rows = [("p1", "P", []), ("out", None, ["p1"]), ("p2", "P", ["out"]), ("p3", "P", ["p1"]), ("p4", "P", ["p1", "p3"]),
+                ("q1", "Q", ["in"]), ("q2", "Q", ["in", "p1"]), ("q3", "Q", []), ("in", None, []), ("end", None, ["q1", "q2", "q3", "b3"]),
+                ("l1", "LOOP", ["l2"]), ("l2", "LOOP", ["l1"]), ("l3", "LOOP", ["l2", "end"])]
+        rows += [("b%d" % n, "BIG", ["in"] if n in (5, 6) else []) for n in range(17)]
+        graph["items"] = [dict(_item(i, [{"id": d} for d in deps]), group=g) for i, g, deps in rows]
+        for query in ("?dir=lr", "?dir=tb"):
+            got = self._eval(self.FRAMES, graph, query)
+            self.assertEqual((got["err"], got["bad"]), ("", []), query)
+            self.assertEqual(sorted(f.split()[0] for f in got["frames"]), ["BIG", "LOOP", "P", "Q"])
+            self.assertEqual(sorted(got["waves"]), ["P>Q", "Q>BIG"])
+            self.assertEqual(len(got["edges"]), 2 + 3 + 3 + 4 + 4 + 2)
+
+    def test_page_frame_states(self):
+        """The rule of the frames is the one of model.py: the same cases, all in one graph."""
+        cases = json.loads((ROOT / "docs" / "hub" / "fixtures" / "frame-states.json").read_text(encoding="utf-8"))
+        graph, states, closed = make_graph(), {}, set()
+        graph.update(stages=["plan", "done"], groups=[], sessions=[], items=[], conflicts=[])
+        for n, case in enumerate(cases):
+            name = ("%d:%%s" % n).__mod__
+            for g in case["groups"]:
+                graph["groups"].append(dict(g, id=name(g["id"]), **({"after": [name(a) for a in g["after"]]} if "after" in g else {})))
+            for it in case["items"]:
+                graph["items"].append(dict(_item(name(it["id"]), []), **dict(
+                    it, id=name(it["id"]), group=name(it["group"]) if it.get("group") else None,
+                    deps=[dict(d, id=name(d["id"])) for d in it.get("deps", [])])))
+            states.update({name(k): v for k, v in case["states"].items()})
+            closed |= {name(g) for g in case["closed"]}
+        got = self._eval("[TASKGRAPH.items.map(i => [i.id, i.state]), Array.from(fmGraph.frames(TASKGRAPH).values()).filter(f => f.closed).map(f => f.id)]", graph)
+        self.assertEqual(dict(got[0]), states)
+        self.assertEqual(set(got[1]), closed)
+
+    def test_page_folds_frames(self):
+        graph, ids = self._waves(), "Array.from(document.querySelectorAll('.node:not(.lone)'), n => n.dataset.id).join(' ')"
+        fold = """(() => { const b = id => document.querySelector('.frameFold[data-fold="' + id + '"]'); const out = [];
+          const note = () => out.push(%s, document.activeElement.dataset.fold || "", localStorage.getItem("fm-folded:" + location.pathname));
+          b("4").dispatchEvent(new MouseEvent("click", {bubbles: true})); note();
+          b("W2").dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true})); note();
+          out.push((%s));
+          document.querySelector('.frameHead.folded[data-frame="4"] text').dispatchEvent(new MouseEvent("click", {bubbles: true})); note();
+          return out; })()""" % (ids, self.FRAMES)
+        got = self._eval(fold, graph)
+        self.assertEqual(got[:6], ["b c d o x", "4", '["4"]', "o x", "W2", '["4","W2"]'])
+        both = got[6]
+        self.assertEqual((both["bad"], both["frames"]), ([], ["4 frame f-doing folded", "W2 frame f-blocked folded"]))
+        self.assertEqual((both["waves"], both["edges"]), (["4>W2"], [">x edge met", "o> edge unmet"]), "arrows hold on to the line")
+        self.assertEqual(got[7:], ["a 4 o x", "4", '["W2"]'])
+        # the browser remembers it, and choosing an item inside opens the frame
+        seed = 'localStorage.setItem("fm-folded:" + location.pathname, \'["W2"]\');'
+        for hash_, want in (("", "a 4 o x"), ("#c", "a 4 b c d o x")):
+            dom = self._open(model.dump(graph) + seed + """
+            window.addEventListener("load", () => { document.body.dataset.value = JSON.stringify(%s); });""" % ids, hash_)
+            self.assertEqual(json.loads(dom.first("body")["data-value"]), want, hash_)
+        dom = self._open(model.dump(graph) + seed.replace('["W2"]', "{broken") + """
+            window.addEventListener("load", () => { document.body.dataset.value = JSON.stringify(%s); });""" % ids)
+        self.assertEqual(json.loads(dom.first("body")["data-value"]), "a 4 b c d o x")
+
+    def test_page_shows_a_needless_arrow_only_for_its_items(self):
+        shown = """Array.from(document.querySelectorAll(".edge")).filter(e => getComputedStyle(e).display !== "none" && e.matches(".hl"))
+            .map(e => (e.dataset.a || e.dataset.fa) + ">" + (e.dataset.b || e.dataset.fb)).sort()"""
+        self.assertEqual(self._eval("getComputedStyle(document.querySelector('.edge.extra')).display", self._waves()), "none")
+        self.assertEqual(self._eval(shown, self._waves(), "#4"), ["4>b"])
+        self.assertEqual(self._eval(shown, self._waves(), "#c"), ["4>W2", "b>c", "o>c"], "and what its wave waits for")
+
+    def test_page_tells_what_a_wave_waits_for(self):
+        graph = self._waves()
+        self.assertIn("Wave 2 \u00b7 waits for: Wave <1>", self._eval(self.FACTS, graph, "#b"))
+        self.assertIn("Its group waits for: Wave <1>", self._eval("document.querySelector('#detail .agent pre').textContent", graph, "#b"))
+        self.assertNotIn("Its group", self._eval("document.querySelector('#detail .agent pre').textContent", graph, "#4"))
+        self.assertIn("Wave 2 \u2190 Wave <1>", self._eval("document.getElementById('hints').textContent", graph))
+        got = self._eval("Array.from(document.querySelectorAll('#list h2, #list .item > summary'), e => e.textContent)", graph, "?tab=list")
+        self.assertEqual(got, [
+            "Wave <1> \u00b7 1 / 2", "4 \u00b7 Item 4 In progress", "a \u00b7 Item a Done",
+            "Wave 2 \u00b7 0 / 3 waits for: Wave <1>", "d \u00b7 Item d Waiting on you", "b \u00b7 Item b Waiting on others \u2014 waits for: 4 (done)",
+            "c \u00b7 Item c Waiting on others \u2014 waits for: b (done), o (done)",
+            "Alone \u00b7 0 / 1", "o \u00b7 Item o Ready to start \u2014 no session",
+            "Ready to start \u00b7 2", "x \u00b7 Item x \u2014 no session", "l1 \u00b7 Item l1 \u2014 no session", "Done \u00b7 1", "l2 \u00b7 Item l2"])
+
     def test_page_renders_items(self):
         g = make_graph()
         g["task"]["rev"] = 7

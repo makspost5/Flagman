@@ -168,6 +168,20 @@ svg .cflabel { paint-order: stroke; stroke: var(--canvas); stroke-width: 4; }
 .fold { cursor: pointer; outline: none; }
 .fold rect { fill: transparent; } .fold:hover rect, .fold:focus-visible rect { fill: var(--soft); }
 .fold text { fill: var(--done); font-weight: 600; font-size: 12.5px; }
+.frame path { fill: none; }
+.fbase { stroke: color-mix(in srgb, var(--done) 25%, var(--line)); stroke-width: 1.4; }
+.f-blocked .fbase { stroke: var(--unmet); stroke-dasharray: 5 5; stroke-opacity: .8; }
+.fprog { stroke: var(--done); stroke-width: 2.4; stroke-linecap: round; }
+svg .ftitle { font-weight: 650; font-size: calc(14px * var(--gf)); } svg .fcount { font-size: calc(12px * var(--gf)); fill: var(--muted); font-variant-numeric: tabular-nums; }
+svg .ftitle, svg .fcount { paint-order: stroke; stroke: var(--canvas); stroke-width: 5; stroke-linejoin: round; }
+svg .f-blocked .ftitle { fill: var(--muted); } svg .f-done .ftitle { fill: var(--done); }
+.frameFold, .frameHead.folded { cursor: pointer; }
+.frameFold rect, .fhit { fill: transparent; } .frameFold:hover rect, .frameFold:focus-visible rect { fill: var(--soft); }
+.frameFold path { fill: none; stroke: var(--muted); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.edge.wave { stroke-width: calc(var(--edge-w) + .9px); opacity: calc(var(--edge-op) + .35); } .edge.wave.dim { opacity: .15; } .edge.wave.hl { opacity: 1; }
+.edge.extra:not(.hl) { display: none; }
+.gate { fill: none; stroke: var(--wait); stroke-width: 4; stroke-linecap: round; }
+@media (max-width: 740px) { svg .ftitle { font-size: calc(17px * var(--gf)); } svg .fcount { font-size: calc(14px * var(--gf)); } }
 
 .ref { border: 0; background: none; padding: 0 1px; color: var(--doing); cursor: pointer;
   font: 600 12px/1 ui-monospace, SFMono-Regular, Consolas, monospace; }
@@ -183,6 +197,7 @@ svg .cflabel { paint-order: stroke; stroke: var(--canvas); stroke-width: 4; }
 .row:hover { background: var(--soft); }
 .row.sel { background: var(--soft); }
 .why { color: var(--muted); font-size: 12px; }
+.rowState { color: var(--state); font-size: 12px; font-weight: 600; }
 .detail h4 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 14px 0 3px; }
 .detail ul { margin: 0; padding-left: 16px; } .detail li { margin: 2px 0; overflow-wrap: anywhere; }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 5px 18px; margin: 12px 0; padding: 10px 0; border-block: 1px solid var(--line); }

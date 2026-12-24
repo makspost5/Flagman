@@ -8,9 +8,8 @@
 // with text nodes; links are made only from http and https URLs. hub/web/web_test.go fails
 // on innerHTML and its relatives.
 //
-// The layout of the graph is the one of the local page, plugin/page/taskgraph.html; it is
-// ported here function by function (layers by dependency depth, fewer crossings, one track
-// per bent arrow). A change to the layout there belongs here too.
+// Where the cards, frames and arrows of the graph stand is worked out in graphmodel.js, for
+// this page and for the local one (plugin/page/taskgraph.html); each page draws them itself.
 (function () {
   "use strict";
 
@@ -68,7 +67,7 @@
       progress: "Ход работы", copyAgent: "Скопировать для агента", copied: "Скопировано", copyText: "Показать текст",
       copyFailed: "Не удалось скопировать: текст выделен, нажмите Ctrl+C",
       lone: "Без связей", foldDone: function (n) { return "Готово: " + n; },
-      waitsFor: "ждёт: ",
+      waitsFor: "ждёт: ", waitsMore: function (n) { return "ждёт ещё " + n; }, foldFrame: "Свернуть", unfoldFrame: "Развернуть",
       notes: "Заметки", noNotes: "Заметок пока нет.",
       writeNote: "Написать заметку", close: "Закрыть",
       pick: "Выберите пункт на графе или в списке, чтобы увидеть его карточку.",
@@ -162,7 +161,7 @@
       progress: "Progress", copyAgent: "Copy for the agent", copied: "Copied", copyText: "Show the text",
       copyFailed: "Could not copy: the text is selected, press Ctrl+C",
       lone: "Not linked", foldDone: function (n) { return "Done: " + n; },
-      waitsFor: "waits for: ",
+      waitsFor: "waits for: ", waitsMore: function (n) { return "waits for " + n + " more"; }, foldFrame: "Fold", unfoldFrame: "Unfold",
       notes: "Notes", noNotes: "No notes yet.",
       writeNote: "Write a note", close: "Close",
       pick: "Pick an item in the graph or the list to see its card.",
@@ -308,7 +307,7 @@
   const entries = new Map(); // seq -> entry, hide records included
   let maxSeq = 0;
   let G = null, STAGES = [], LAST = -1, byId = dict(), sessById = dict(), groupIdx = dict(), dependents = dict(), counts = dict();
-  let depth = dict(), cols = [], lone = [], answeredBy = dict(), lastMove = dict();
+  let lone = [], frames = new Map(), answeredBy = dict(), lastMove = dict();
   let subs = dict(), parents = []; // GET /subgraphs by item id; GET /parents
   let hist = null; // the history of the open card's item: {id, rev, changes, more}
 
@@ -414,9 +413,10 @@
     if (view.tab !== "graph") return;
     if (e.key === "0") fit();
     if (e.key === "+" || e.key === "-") zoomAt(box.clientWidth / 2, box.clientHeight / 2, e.key === "+" ? 1.25 : 0.8);
-    if ((e.key === "Enter" || e.key === " ") && e.target.matches(".node, .cfl, .fold")) {
+    if ((e.key === "Enter" || e.key === " ") && e.target.matches(".node, .cfl, .fold, .frameFold")) {
       e.preventDefault();
       if (e.target.matches(".fold")) toggleLone();
+      else if (e.target.matches(".frameFold")) toggleFrame(e.target.dataset.fold);
       else if (e.target.matches(".node")) select(e.target.dataset.id);
       else showInfo(e.target.dataset);
     }
@@ -436,17 +436,22 @@
         if (txt.getComputedTextLength() > limit) changes.push([txt, limit]);
       });
     });
+    // The title of a frame is cut by the count of its letters; a wide font can still need more room.
+    box.querySelectorAll(".frameHead").forEach(function (head) {
+      const title = head.querySelector(".ftitle"), room = Number(head.dataset.width) - 12 - head.querySelector(".fcount").getComputedTextLength();
+      if (room > 0 && title.getComputedTextLength() > room) changes.push([title, room]);
+    });
     changes.forEach(function (pair) {
       pair[0].setAttribute("textLength", pair[1]);
       pair[0].setAttribute("lengthAdjust", "spacingAndGlyphs");
     });
   }
 
-  // Between the stage markers and the right edge of the card; an unlinked item has its state in
-  // the top row, next to the id.
+  // Between the stage markers and the right edge of the card; an unlinked item and one in a frame
+  // have the state in the top row, next to the id.
   function stateRoom(node) {
     const width = Number(node.querySelector(".box").getAttribute("width"));
-    if (node.classList.contains("lone")) return (width - 32) * 0.55;
+    if (node.classList.contains("lone") || node.classList.contains("small")) return (width - 32) * 0.55;
     return width - 32 - STAGES.length * window.fmStageStep(width, STAGES.length || 1, details === "full");
   }
 
@@ -486,8 +491,11 @@
     if (it.status === "doing") return "doing";
     if (it.status === "review") return "review";
     const hard = (it.deps || []).filter(function (d) { return d.kind !== "part"; });
-    return hard.every(depMet) ? "ready" : "blocked";
+    return hard.every(depMet) && !waitsOf(it).length ? "ready" : "blocked";
   }
+  // The names of the frames the frame of an item still waits for.
+  function waitsOf(it) { return frames.has(it.group) ? frameWaits(frames.get(it.group)) : []; }
+  function frameWaits(f) { return f.waits.map(function (id) { return frames.get(id).group.title || id; }); }
   function sessionStateOf(x) {
     const mine = G.items.filter(function (it) { return it.session === x.id; }).map(function (it) { return it.id; });
     (x.queue || []).forEach(function (id) { if (byId[id] && mine.indexOf(id) < 0) mine.push(id); });
@@ -591,6 +599,7 @@
     byId = dict(); G.items.forEach(function (it, i) { it.idx = i; byId[it.id] = it; });
     sessById = dict(); (G.sessions || []).forEach(function (x) { sessById[x.id] = x; });
     groupIdx = dict(); (G.groups || []).forEach(function (g, i) { groupIdx[g.id] = i; });
+    frames = window.fmGraph.frames(G);
     const times = statusTimes();
     G.items.forEach(function (it) {
       it.state = stateOf(it);
@@ -599,23 +608,7 @@
     (G.sessions || []).forEach(function (x) { x.state = sessionStateOf(x); });
     dependents = dict(); G.items.forEach(function (it) { (it.deps || []).forEach(function (d) { (dependents[d.id] = dependents[d.id] || []).push({ id: it.id, dep: d }); }); });
     counts = dict(); ORDER.forEach(function (x) { counts[x] = 0; }); G.items.forEach(function (it) { counts[it.state]++; });
-    depth = dict();
-    const depthOf = function (id, seen) {
-      if (depth[id] != null) return depth[id];
-      seen = seen || dict(); if (seen[id]) return 0; seen[id] = true;
-      const ds = (byId[id].deps || []).filter(function (d) { return byId[d.id]; });
-      depth[id] = ds.length ? 1 + Math.max.apply(null, ds.map(function (d) { return depthOf(d.id, seen); })) : 0;
-      return depth[id];
-    };
-    G.items.forEach(function (it) { depthOf(it.id); });
     lone = window.fmGraph.loneItems(G, liveConflict);
-    const layered = G.items.filter(function (it) { return lone.indexOf(it) < 0; });
-    // The hub does not refuse dependency cycles: a cycle can leave a layer empty, so the layers
-    // are renumbered without gaps (an arrow of a cycle then runs backwards).
-    const used = layered.map(function (it) { return depth[it.id]; })
-      .filter(function (d, i, a) { return a.indexOf(d) === i; }).sort(function (a, b) { return a - b; });
-    cols = used.map(function () { return []; });
-    layered.forEach(function (it) { depth[it.id] = used.indexOf(depth[it.id]); cols[depth[it.id]].push(it); });
     markAnswered();
   }
 
@@ -807,16 +800,15 @@
     (G.conflicts || []).filter(liveConflict).forEach(function (c) {
       out.push([h("span", { class: "warn" }, "⚠"), " ", ref(c.a), " " + tr.and + " ", ref(c.b), " ", tr.conflict, " ", c.why]);
     });
-    const blocked = G.items.filter(function (it) { return it.state === "blocked"; });
-    if (blocked.length) {
-      const parts = [h("b", null, tr.waitOthers), " "];
-      blocked.forEach(function (it, i) {
-        if (i) parts.push(" · ");
-        const miss = (it.deps || []).filter(function (d) { return d.kind !== "part" && !depMet(d); }).map(function (d) { return d.id; });
-        parts.push(ref(it.id), " ← ", refs(miss));
-      });
-      out.push(parts);
-    }
+    // A waiting frame says it once for all its items.
+    const parts = [];
+    frames.forEach(function (f) { if (f.waits.length) parts.push(" · ", (f.group.title || f.id) + " ← " + frameWaits(f).join(", ")); });
+    G.items.forEach(function (it) {
+      if (it.state !== "blocked") return;
+      const miss = (it.deps || []).filter(function (d) { return d.kind !== "part" && !depMet(d); }).map(function (d) { return d.id; });
+      if (miss.length) parts.push(" · ", ref(it.id), " ← ", refs(miss));
+    });
+    if (parts.length) out.push([h("b", null, tr.waitOthers), " ", parts.slice(1)]);
     fill($("hints"), out.map(function (x) { return h("li", null, x); }));
   }
 
@@ -857,18 +849,35 @@
     const el = $("list");
     if (!G.items.length) { fill(el, h("p", { class: "muted" }, tr.empty)); return; }
     const out = [];
-    ORDER.filter(function (x) { return counts[x]; }).forEach(function (x) {
-      out.push(h("h2", null, tr.state[x] + " · " + counts[x]));
-      G.items.filter(function (it) { return it.state === x; }).forEach(function (it) {
-        let why = it.wait || "";
-        if (it.answered) why = tr.answered;
-        if (x === "blocked") why = tr.waitsFor + (it.deps || []).filter(function (d) { return d.kind !== "part" && !depMet(d); }).map(function (d) { return d.id + " (" + stageName(d.stage) + ")"; }).join(", ");
-        if (x === "ready") why = it.session ? tr.session + " " + it.session : tr.noSession;
-        out.push(h("button", { type: "button", class: "row" + (it.id === view.sel ? " sel" : ""), "data-go": it.id },
-          h("b", null, it.id), " · " + it.title, why ? h("span", { class: "why" }, " — " + trunc(why, 160)) : null,
-          it.sub != null ? h("span", { class: "subl" }, " ▸ " + [subLabel(it) || it.sub, lagNote(it)].filter(Boolean).join(" · ")) : null,
-          it.move && it.move.pending ? h("span", { class: "pending", title: moveText(it) }, " ⇢ " + tr.pendingMark) : null));
-      });
+    // The heading says the state of the items under it, or, for a frame, what the frame waits for.
+    const row = function (it, framed) {
+      let why = it.wait || "";
+      if (it.answered) why = tr.answered;
+      if (it.state === "blocked") {
+        const miss = (it.deps || []).filter(function (d) { return d.kind !== "part" && !depMet(d); });
+        why = miss.length ? tr.waitsFor + miss.map(function (d) { return d.id + " (" + stageName(d.stage) + ")"; }).join(", ") : "";
+      }
+      if (it.state === "ready") why = it.session ? tr.session + " " + it.session : tr.noSession;
+      out.push(h("button", { type: "button", class: "row" + (it.id === view.sel ? " sel" : ""), "data-go": it.id },
+        h("b", null, it.id), " · " + it.title,
+        framed ? h("span", { class: "rowState st-" + it.state }, " " + tr.state[it.state]) : null,
+        why ? h("span", { class: "why" }, " — " + trunc(why, 160)) : null,
+        it.sub != null ? h("span", { class: "subl" }, " ▸ " + [subLabel(it) || it.sub, lagNote(it)].filter(Boolean).join(" · ")) : null,
+        it.move && it.move.pending ? h("span", { class: "pending", title: moveText(it) }, " ⇢ " + tr.pendingMark) : null));
+    };
+    const each = function (items, state, framed) {
+      items.forEach(function (it) { if (it.state === state) row(it, framed); });
+    };
+    frames.forEach(function (f) {
+      const done = f.items.filter(function (it) { return it.state === "done"; }).length, waits = frameWaits(f);
+      out.push(h("h2", { "data-frame": f.id }, (f.group.title || f.id) + " · " + done + " / " + f.items.length,
+        waits.length ? h("span", { class: "why" }, " " + tr.waitsFor + waits.join(", ")) : null));
+      ORDER.forEach(function (x) { each(f.items, x, true); });
+    });
+    const rest = G.items.filter(function (it) { return !frames.has(it.group); });
+    ORDER.forEach(function (x) {
+      const n = rest.filter(function (it) { return it.state === x; }).length;
+      if (n) { out.push(h("h2", null, tr.state[x] + " · " + n)); each(rest, x, false); }
     });
     fill(el, out);
   }
@@ -1116,7 +1125,7 @@
     }
     // Painted again only when something in it changed: the text for an agent may be open and selected.
     const text = agentTextOf(it), fk = JSON.stringify([it.id, it.state, it.summary, it.details, it.links, it.group, it.session,
-      (G.groups || [])[groupIdx[it.group]], sessById[it.session], langOf(), text]);
+      (G.groups || [])[groupIdx[it.group]], waitsOf(it), sessById[it.session], langOf(), text]);
     if (fk !== factsKey) {
       const shown = cardFacts.querySelector(".agent details[open]");
       const stay = !!shown && JSON.parse(factsKey)[0] === it.id;
@@ -1169,7 +1178,8 @@
     row(tr.task, by.task.length ? by.task : none(tr.noTask));
     row(tr.pr, by.pr.length ? by.pr : none(tr.noPr));
     row(tr.links, by.link);
-    row(tr.group, it.group && ((grp && grp.title) || it.group));
+    const waits = waitsOf(it);
+    row(tr.group, it.group && [(grp && grp.title) || it.group, waits.length ? h("span", { class: "muted" }, " · " + tr.waitsFor + waits.join(", ")) : null]);
     row(tr.sessionRow, it.session && ((sess && sess.name) || it.session));
     return [rows.length ? h("dl", { class: "facts" }, rows) : null,
       it.details && it.details.length ? [h("h4", null, tr.details), it.details.map(function (d) { return h("p", { class: "text" }, d); })] : null,
@@ -1564,49 +1574,10 @@
     return Array.prototype.map.call(b, function (x) { return (x < 16 ? "0" : "") + x.toString(16); }).join("");
   }
 
-  // ---- the graph (layout ported from plugin/page/taskgraph.html) ----
+  // ---- the graph (its layout is in graphmodel.js) ----
 
   const box = $("graph");
   let natural = { w: 1, h: 1, fitW: 1, fitH: 1 }, vb = { x: 0, y: 0, w: 1, h: 1 };
-
-  // An orthogonal polyline through flow-coordinate points [u, v], corners rounded by up to R.
-  function ortho(pts, xy, R) {
-    const p = pts.filter(function (q, i) { return i === 0 || q[0] !== pts[i - 1][0] || q[1] !== pts[i - 1][1]; });
-    let d = "M" + xy(p[0][0], p[0][1]);
-    for (let i = 1; i < p.length; i++) {
-      const q = p[i];
-      if (i < p.length - 1) {
-        const a = p[i - 1], b = p[i + 1];
-        const l1 = Math.abs(q[0] - a[0]) + Math.abs(q[1] - a[1]), l2 = Math.abs(b[0] - q[0]) + Math.abs(b[1] - q[1]);
-        const r = Math.min(R, l1 / 2, l2 / 2);
-        const ux = Math.sign(q[0] - a[0]), uy = Math.sign(q[1] - a[1]), wx = Math.sign(b[0] - q[0]), wy = Math.sign(b[1] - q[1]);
-        d += " L" + xy(q[0] - ux * r, q[1] - uy * r) + " Q" + xy(q[0], q[1]) + " " + xy(q[0] + wx * r, q[1] + wy * r);
-      } else d += " L" + xy(q[0], q[1]);
-    }
-    return d;
-  }
-
-  // Track order in a gap for hops {v0, v1}: going down, the lower start takes the track nearer the start;
-  // going up, the upper one; the two groups go in whichever order crosses less. Sets h.t, returns the count.
-  function orderTracks(hs) {
-    const crossings = function (order) {
-      let n = 0;
-      order.forEach(function (a, i) {
-        const lo = Math.min(a.v0, a.v1), hi = Math.max(a.v0, a.v1);
-        order.forEach(function (b, j) {
-          if (j > i && b.v0 > lo && b.v0 < hi) n++;
-          if (j < i && b.v1 > lo && b.v1 < hi) n++;
-        });
-      });
-      return n;
-    };
-    const down = hs.filter(function (x) { return x.v1 > x.v0; }).sort(function (p, q) { return (q.v0 - p.v0) || (q.v1 - p.v1); });
-    const upw = hs.filter(function (x) { return x.v1 < x.v0; }).sort(function (p, q) { return (p.v0 - q.v0) || (p.v1 - q.v1); });
-    const a = down.concat(upw), b = upw.concat(down);
-    const order = crossings(b) < crossings(a) ? b : a;
-    order.forEach(function (x, i) { x.t = i; });
-    return order.length;
-  }
 
   let cards, details, font;
   window.addEventListener("fm-view", function () {
@@ -1628,6 +1599,17 @@
     highlight(view.sel);
   });
 
+  // The card of an item that needs no arrows beside it: its state is in the top row.
+  function smallNode(it, x, y, size, cls) {
+    const cf = conflictsOf(it.id).length;
+    return s("g", { class: "node st-" + it.state + " " + cls, "data-id": it.id, role: "button", tabindex: 0, transform: "translate(" + x + "," + y + ")" },
+      s("title", { class: "ntip" }),
+      s("rect", { class: "box", width: size.width, height: size.height, rx: 8 }), s("rect", { class: "tint", width: size.width, height: size.height, rx: 8 }),
+      s("text", { class: "nid", x: 12, y: size.top }, it.id, cf ? s("tspan", { class: "cfmark", dx: 5 }, "⚠" + (cf > 1 ? cf : "")) : null,
+        it.sub != null ? s("tspan", { class: "submark", dx: 5 }, subMark(it)) : null),
+      details === "brief" ? null : s("text", { class: "nmeta nstate", x: size.width - 12, y: size.top, "text-anchor": "end" }),
+      size.lines(it.title, null, size.height).map(function (line) { return s("text", { class: line.cls, x: 12, y: line.y }, line.text); }));
+  }
   // The items nothing is linked to, in a compact grid under the graph instead of one long first
   // layer. The finished ones are folded into a line. Returns the block and grows `natural`.
   const LONE = { left: 16, gap: 10, pad: 14, head: 38, fold: 30 };
@@ -1654,13 +1636,7 @@
       s("text", { class: "lonetitle", x: C.left + C.pad, y: at.y + 24 }, tr.lone),
       s("text", { class: "nmeta", x: C.left + at.w - C.pad, y: at.y + 24, "text-anchor": "end" }, done.length + " / " + lone.length));
     shown.forEach(function (it, i) {
-      const x = C.left + C.pad + (i % n) * (size.width + C.gap), y = at.y + C.head + Math.floor(i / n) * (size.height + C.gap);
-      block.append(s("g", { class: "node st-" + it.state + " lone", "data-id": it.id, role: "button", tabindex: 0, transform: "translate(" + x + "," + y + ")" },
-        s("title", { class: "ntip" }),
-        s("rect", { class: "box", width: size.width, height: size.height, rx: 8 }), s("rect", { class: "tint", width: size.width, height: size.height, rx: 8 }),
-        s("text", { class: "nid", x: 12, y: size.top }, it.id, it.sub != null ? s("tspan", { class: "submark", dx: 5 }, subMark(it)) : null),
-        details === "brief" ? null : s("text", { class: "nmeta nstate", x: size.width - 12, y: size.top, "text-anchor": "end" }),
-        size.lines(it.title, null, size.height).map(function (line) { return s("text", { class: line.cls, x: 12, y: line.y }, line.text); })));
+      block.append(smallNode(it, C.left + C.pad + (i % n) * (size.width + C.gap), at.y + C.head + Math.floor(i / n) * (size.height + C.gap), size, "lone"));
     });
     if (done.length) {
       block.append(s("g", { class: "fold", role: "button", tabindex: 0, "aria-expanded": String(view.loneDone),
@@ -1677,6 +1653,40 @@
     const fold = box.querySelector(".fold"); if (fold) fold.focus({ preventScroll: true });
   }
 
+  // A frame: a group drawn around its items. The outline closes round it as they get done, a waiting
+  // frame is dashed. Folded, it is one line. The browser remembers which are folded in this graph.
+  const FOLDS = "fm-folded:" + graphId;
+  let folded = new Set();
+  try { folded = new Set([].concat(JSON.parse(store.get(FOLDS) || "[]"))); } catch (e) { }
+  function setFolded(id, on) {
+    if (on) folded.add(id); else folded.delete(id);
+    store.set(FOLDS, JSON.stringify(Array.from(folded)));
+  }
+  function toggleFrame(id) {
+    if (!frames.has(id)) return;
+    setFolded(id, !folded.has(id));
+    if (folded.has(id) && frames.get(id).items.some(function (it) { return it.id === view.sel; })) clearSelection();
+    renderGraph(view.dir);
+    highlight(view.sel);
+    box.querySelectorAll(".frameFold").forEach(function (b) { if (b.dataset.fold === id) b.focus({ preventScroll: true }); });
+  }
+  function frameNodes(b) {
+    const f = b.frame, y = b.y + (b.folded ? b.h / 2 + 5 : 24), width = b.w - 14 - 44; // the button is on the right
+    const words = window.fmGraph.frameWords({ frame: f, waits: frameWaits(f), width: width, phone: innerWidth <= 740, tr: tr });
+    const cls = " f-" + window.fmGraph.frameState(f) + (b.folded ? " folded" : "");
+    return {
+      line: s("g", { class: "frame" + cls, "data-frame": f.id }, s("path", { class: "fbase", d: b.d }),
+        words.done ? s("path", { class: "fprog", pathLength: 100, "stroke-dasharray": 100 * words.done / f.items.length + " 100", d: b.d }) : null),
+      head: s("g", { class: "frameHead" + cls, "data-frame": f.id, "data-width": width }, s("title", null, words.tip),
+        b.folded ? s("rect", { class: "fhit", x: b.x, y: b.y, width: b.w, height: b.h, rx: 12 }) : null,
+        s("text", { class: "ftitle", x: b.x + 14, y: y }, words.title),
+        s("text", { class: "fcount", x: b.x + b.w - 44, y: y, "text-anchor": "end" }, words.note),
+        s("g", { class: "frameFold", role: "button", tabindex: 0, "data-fold": f.id, "aria-expanded": String(!b.folded),
+          "aria-label": (b.folded ? tr.unfoldFrame : tr.foldFrame) + ": " + (f.group.title || f.id), transform: "translate(" + (b.x + b.w - 38) + "," + (y - 17) + ")" },
+          s("rect", { width: 28, height: 24, rx: 6 }), s("path", { d: b.folded ? "M10,7 l5,5 l-5,5" : "M9,10 l5,5 l5,-5" })))
+    };
+  }
+
   function renderGraph(dir) {
     cards = document.documentElement.dataset.cards;
     details = document.documentElement.dataset.fill;
@@ -1689,172 +1699,15 @@
       return;
     }
     const TB = dir === "tb";
-    // Layout runs in flow coordinates: u along the arrows, v across them; xy() turns them into screen x,y.
-    const size = window.fmCard(cards, details, TB), top = size.top;
-    const FL = TB ? size.height : size.width, CR = TB ? size.width : size.height;
-    const NG = TB ? 22 : 24, LS = 12, PORT = 16;
-    const PRE = 46, POST = 16, PV = 16, M = 18, TS = 12, MINGAP = TB ? 48 : 64;
-    const xy = function (u, v) { return TB ? v + "," + u : u + "," + v; };
-    // Each layer holds nodes plus one narrow lane per arrow that skips that layer.
-    const L = cols.map(function (c) { return c.map(function (it) { return { id: it.id, it: it }; }); });
-    const up = dict(), dn = dict(), chain = dict();
-    const linkUp = function (a, b) { (dn[a] = dn[a] || []).push(b); (up[b] = up[b] || []).push(a); };
-    G.items.forEach(function (it) {
-      (it.deps || []).forEach(function (d) {
-        if (!byId[d.id]) return;
-        let prev = d.id; const ids = [];
-        for (let l = depth[d.id] + 1; l < depth[it.id]; l++) {
-          const lid = "~" + d.id + ">" + it.id + "@" + l;
-          L[l].push({ id: lid, lane: true, idx: 1e6 + L[l].length });
-          ids.push(lid); linkUp(prev, lid); prev = lid;
-        }
-        linkUp(prev, it.id); chain[d.id + ">" + it.id] = ids;
-      });
-    });
-    const sizeOf = function (x, min = CR) {
-      if (x.lane) return LS;
-      const n = Math.max((up[x.id] || []).length, (dn[x.id] || []).length);
-      return Math.max(min, (n - 1) * PORT + 24);
+    const size = window.fmCard(cards, details, TB), small = window.fmCard(cards, "lone", false), top = size.top;
+    const sizesOf = function (card, inner) {
+      return { card: { w: card.width, h: card.height }, small: { w: inner.width, h: inner.height }, row: { w: TB ? 300 : 340, h: 48 } };
     };
-    const spanOf = function (layer, min) {
-      return layer.reduce((acc, x) => acc + sizeOf(x, min), 0) + NG * Math.max(0, layer.length - 1);
-    };
-    const widest = min => Math.max.apply(null, L.map(layer => spanOf(layer, min)).concat(0)); // no layers when nothing is linked
-    const maxSpan = widest(CR);
-    const pos = dict(), center = dict();
-    const place = function (layer) {
-      let c = PV + (maxSpan - spanOf(layer)) / 2;
-      layer.forEach(function (x) { const sz = sizeOf(x); pos[x.id] = { v: c, cr: sz }; center[x.id] = c + sz / 2; c += sz + NG; });
-    };
-    const mean = function (ids, dflt) {
-      const v = (ids || []).filter(function (id) { return center[id] != null; }).map(function (id) { return center[id]; });
-      return v.length ? v.reduce(function (acc, x) { return acc + x; }, 0) / v.length : dflt;
-    };
-    const keyOf = function (x) { return x.it ? x.it.idx : x.idx; };
-    const sortBy = function (layer, nb) {
-      layer.forEach(function (x) { x.bary = mean(nb[x.id], center[x.id] != null ? center[x.id] : Infinity); });
-      layer.sort(function (a, b) { return (a.bary - b.bary) || (keyOf(a) - keyOf(b)); });
-    };
-    const gi = function (it) { return groupIdx[it.group] != null ? groupIdx[it.group] : 1e6; };
-    const sweep = function () {
-      L.forEach(function (layer, li) { if (li > 0) sortBy(layer, up); place(layer); });
-      for (let li = L.length - 2; li >= 0; li--) { sortBy(L[li], dn); place(L[li]); }
-      L.forEach(function (layer, li) { if (li > 0) sortBy(layer, up); place(layer); });
-    };
-    // Fewer crossings: move one node at a time to its best place, restart from seeded shuffles.
-    const pairs = L.map(function (layer, g) {
-      const ps = [];
-      if (g + 1 < L.length) layer.forEach(function (x) { (dn[x.id] || []).forEach(function (y) { ps.push([x.id, y]); }); });
-      return ps;
-    });
-    const at = dict();
-    const index = function (layer) { layer.forEach(function (x, i) { at[x.id] = i; }); };
-    const gapCross = function (g) {
-      const ps = pairs[g]; let n = 0;
-      for (let i = 0; i < ps.length; i++) {
-        for (let j = i + 1; j < ps.length; j++) if ((at[ps[i][0]] - at[ps[j][0]]) * (at[ps[i][1]] - at[ps[j][1]]) < 0) n++;
-      }
-      return n;
-    };
-    const t0 = Date.now(), late = function () { return Date.now() - t0 > 400; };
-    const improve = function () {
-      L.forEach(index);
-      let cur = 0;
-      for (let g = 0; g + 1 < L.length; g++) cur += gapCross(g);
-      for (let better = true; better && cur > 0 && !late();) {
-        better = false;
-        L.forEach(function (layer, l) {
-          const local = function () { return (l > 0 ? gapCross(l - 1) : 0) + gapCross(l); };
-          for (let i = 0; i < layer.length; i++) {
-            const base = local(), x = layer.splice(i, 1)[0];
-            let bestJ = i, bestC = base;
-            for (let j = 0; j <= layer.length; j++) {
-              if (j === i) continue;
-              layer.splice(j, 0, x); index(layer);
-              const c = local();
-              if (c < bestC) { bestC = c; bestJ = j; }
-              layer.splice(j, 1);
-            }
-            layer.splice(bestJ, 0, x); index(layer);
-            if (bestC < base) { cur -= base - bestC; better = true; }
-          }
-        });
-      }
-      return cur;
-    };
-    let seed = 1;
-    const rnd = function () { seed = seed * 16807 % 2147483647; return seed / 2147483647; };
-    if (L.length) L[0].sort(function (a, b) { return (gi(a.it) - gi(b.it)) || (a.it.idx - b.it.idx); });
-    L.forEach(place); sweep();
-    let bestOrder = null, bestCross = Infinity;
-    for (let r = 0; r < 20 && bestCross > 0 && (r === 0 || !late()); r++) {
-      if (r > 0) {
-        L.forEach(function (layer) {
-          for (let i = layer.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)), x = layer[i]; layer[i] = layer[j]; layer[j] = x; }
-        });
-      }
-      const c = improve();
-      if (c < bestCross) { bestCross = c; bestOrder = L.map(function (layer) { return layer.slice(); }); }
-    }
-    bestOrder.forEach(function (layer, l) { L[l] = layer; });
-
-    const edges = [], inc = dict(), out = dict();
-    G.items.forEach(function (it) {
-      (it.deps || []).forEach(function (d) {
-        if (!byId[d.id]) return;
-        const e = { a: d.id, b: it.id, d: d, lanes: chain[d.id + ">" + it.id] || [], inOff: 0, outOff: 0 };
-        edges.push(e); (inc[it.id] = inc[it.id] || []).push(e); (out[d.id] = out[d.id] || []).push(e);
-      });
-    });
-
-    // Routes every arrow for the current order: ports, one track per bent hop, gap widths, layer positions.
-    let U = [], gapW = [];
-    const layout = function () {
-      L.forEach(place);
-      const spread = function (list, keyFn, prop, size) {
-        list.sort(function (p, q) { return keyFn(p) - keyFn(q); });
-        const n = list.length, step = n > 1 ? Math.min(TB ? 34 : PORT, (size - 12) / (n - 1)) : 0;
-        list.forEach(function (e, i) { e[prop] = (i - (n - 1) / 2) * step; });
-      };
-      Object.keys(inc).forEach(function (id) { spread(inc[id], function (e) { return center[e.lanes.length ? e.lanes[e.lanes.length - 1] : e.a]; }, "inOff", pos[id].cr); });
-      Object.keys(out).forEach(function (id) { spread(out[id], function (e) { return center[e.lanes.length ? e.lanes[0] : e.b]; }, "outOff", pos[id].cr); });
-      const gaps = L.map(function () { return []; });
-      edges.forEach(function (e) {
-        e.pts = [{ l: depth[e.a], v: center[e.a] + e.outOff }]
-          .concat(e.lanes.map(function (lid, i) { return { l: depth[e.a] + 1 + i, v: center[lid], lane: true }; }))
-          .concat([{ l: depth[e.b], v: center[e.b] + e.inOff }]);
-        e.hops = [];
-        for (let i = 0; i + 1 < e.pts.length; i++) {
-          const hop = { g: e.pts[i].l, v0: e.pts[i].v, v1: e.pts[i + 1].v, t: -1 };
-          e.hops.push(hop); gaps[hop.g].push(hop);
-        }
-      });
-      const gapN = gaps.map(function (hs) { return orderTracks(hs.filter(function (x) { return Math.abs(x.v1 - x.v0) > 0.5; })); });
-      gapW = gapN.map(function (n) { return Math.max(MINGAP, 2 * M + (n - 1) * TS); });
-      U = [PRE];
-      for (let l = 1; l < L.length; l++) U[l] = U[l - 1] + FL + gapW[l - 1];
-      L.forEach(function (layer, l) { layer.forEach(function (x) { pos[x.id].u = U[l]; }); });
-      const trackU = function (g, t) { return U[g] + FL + (gapW[g] - (gapN[g] - 1) * TS) / 2 + t * TS; };
-      return edges.map(function (e) {
-        const pts = [[U[e.pts[0].l] + FL, e.pts[0].v]];
-        e.hops.forEach(function (hop, i) {
-          const next = e.pts[i + 1];
-          if (hop.t >= 0) { const tu = trackU(hop.g, hop.t); pts.push([tu, hop.v0], [tu, hop.v1]); }
-          pts.push([next.lane ? U[next.l] : U[next.l] - 1, hop.v1]);
-          if (next.lane) pts.push([U[next.l] + FL, next.v]);
-        });
-        return pts;
-      });
-    };
-
-    const routes = layout();
-    const svgU = L.length ? U[L.length - 1] + FL + POST : 0, svgV = L.length ? maxSpan + 2 * PV : 0;
     // Fit against the same card size for all three choices. Otherwise smaller cards
     // are zoomed back up and their text can even look larger than on a large card.
-    const large = window.fmCard("l", details, TB);
-    const fitU = svgU + L.length * ((TB ? large.height : large.width) - FL);
-    const fitV = L.length ? widest(TB ? large.width : large.height) + 2 * PV : 0;
-    natural = TB ? { w: svgV, h: svgU, fitW: fitV, fitH: fitU } : { w: svgU, h: svgV, fitW: fitU, fitH: fitV };
+    const scene = window.fmGraph.scene({ graph: G, lone: lone, frames: frames, folded: folded, met: depMet, tb: TB,
+      sizes: sizesOf(size, small), fit: sizesOf(window.fmCard("l", details, TB), window.fmCard("l", "lone", false)) });
+    natural = { w: scene.w, h: scene.h, fitW: scene.fitW, fitH: scene.fitH };
     const unlinked = loneBlock(TB); // below the layers; makes `natural` larger
 
     const marker = function (id, cls) {
@@ -1862,38 +1715,32 @@
         s("path", { class: cls, d: "M0,0L10,5L0,10z" }));
     };
     const svg = s("svg", { class: "diagram" }, s("defs", null, marker("am", "mk-met"), marker("au", "mk-unmet")));
+    const drawn = scene.frames.map(frameNodes);
+    drawn.forEach(function (x) { svg.append(x.line); });
     // Each arrow over a halo in the canvas colour, so crossing arrows do not read as joined.
-    edges.forEach(function (e, k) {
-      const d = e.d, met = depMet(d), p = ortho(routes[k], xy, 6);
-      svg.append(s("path", { class: "halo", d: p }),
-        s("path", { class: "edge " + (met ? "met" : "unmet") + (d.kind === "part" ? " part" : ""), "data-a": e.a, "data-b": e.b,
-          "marker-end": "url(#" + (met ? "am" : "au") + ")", d: p }, s("title", null, e.a + " → " + e.b + ": " + (d.note || ""))));
+    scene.edges.forEach(function (e) {
+      const d = e.dep, wave = e.kind === "wave";
+      const name = function (id) { return wave ? frames.get(id).group.title || id : id == null ? "…" : id; };
+      const ends = wave ? { "data-fa": e.a, "data-fb": e.b } : { "data-a": e.a, "data-b": e.b };
+      if (e.kind !== "extra") svg.append(s("path", { class: "halo", d: e.d }));
+      svg.append(s("path", Object.assign({ class: "edge " + (e.met ? "met" : "unmet") + (d && d.kind === "part" ? " part" : "") + (e.kind === "item" ? "" : " " + e.kind) },
+        ends, { "marker-end": "url(#" + (e.met ? "am" : "au") + ")", d: e.d }), s("title", null, name(e.a) + " → " + name(e.b) + (d ? ": " + (d.note || "") : ""))));
+      if (e.gate) svg.append(s("path", { class: "gate", d: e.gate }));
     });
     // Active conflicts remain visible. Selecting a past conflict reveals its line when both items are in the layers.
-    const label = function (u, v) { const q = xy(u, v).split(","); return { x: +q[0] - 6, y: +q[1] + 4 }; };
-    (G.conflicts || []).forEach(function (c) {
-      const a = pos[c.a], b = pos[c.b]; if (!a || !b) return;
-      let p, lab;
-      if (a.u !== b.u) {
-        const f = a.u < b.u ? a : b, g = f === a ? b : a, E = TB ? 8 : 5;
-        const dv = g.v - f.v, upw = dv < 0;
-        const fv = upw ? E : f.cr - E;
-        const gv = Math.abs(dv) < Math.min(f.cr, g.cr) ? Math.min(fv, g.cr - E) : (upw ? g.cr - E : E);
-        const st = { u: f.u + FL, v: f.v + fv }, t = { u: g.u, v: g.v + gv };
-        p = "M" + xy(st.u, st.v) + " L" + xy(t.u, t.v);
-        lab = label((st.u + t.u) / 2, (st.v + t.v) / 2);
-      } else {
-        const va = a.v + a.cr / 2, vb2 = b.v + b.cr / 2, bend = Math.min(40, PRE - 6);
-        p = "M" + xy(a.u, va) + " C" + xy(a.u - bend, va) + " " + xy(b.u - bend, vb2) + " " + xy(b.u, vb2);
-        lab = label(a.u - bend * 0.75, (va + vb2) / 2);
-      }
-      svg.append(s("g", { class: "cfl", "data-live": liveConflict(c) ? "yes" : null, role: "button", tabindex: 0, "aria-label": c.why, "data-a": c.a, "data-b": c.b }, s("path", { class: "cf", d: p }, s("title", null, c.why)),
-        s("text", { class: "cflabel", x: lab.x, y: lab.y }, "⚠")));
+    scene.conflicts.forEach(function (x) {
+      const c = x.conflict;
+      svg.append(s("g", { class: "cfl", "data-live": liveConflict(c) ? "yes" : null, role: "button", tabindex: 0, "aria-label": c.why, "data-a": c.a, "data-b": c.b },
+        s("path", { class: "cf", d: x.d }, s("title", null, c.why)), s("text", { class: "cflabel", x: x.x, y: x.y }, "⚠")));
     });
+    drawn.forEach(function (x) { svg.append(x.head); });
     G.items.forEach(function (it) {
-      if (!pos[it.id]) return; // in the "not linked" block
-      const p = pos[it.id], w = TB ? p.cr : FL, ht = TB ? FL : p.cr, cf = conflictsOf(it.id).length;
-      const g = s("g", { class: "node st-" + it.state, "data-id": it.id, role: "button", tabindex: 0, transform: "translate(" + xy(p.u, p.v) + ")" },
+      const p = scene.items.get(it.id);
+      if (!p) return; // in the "not linked" block or in a folded frame
+      if (p.small) { svg.append(smallNode(it, p.x, p.y, small, "small")); return; }
+      const w = p.w, ht = p.h, cf = conflictsOf(it.id).length;
+      const group = frames.has(it.group) ? trunc(frames.get(it.group).group.title || it.group, 18) : it.group; // a frame of one item
+      const g = s("g", { class: "node st-" + it.state, "data-id": it.id, role: "button", tabindex: 0, transform: "translate(" + p.x + "," + p.y + ")" },
         s("title", { class: "ntip" }),
         s("rect", { class: "box", width: w, height: ht, rx: 8 }), s("rect", { class: "tint", width: w, height: ht, rx: 8 }),
         s("text", { class: "nid", x: 12, y: top }, it.id, cf ? s("tspan", { class: "cfmark", dx: 5 }, "⚠" + (cf > 1 ? cf : "")) : null,
@@ -1903,7 +1750,7 @@
       }
       svg.append(g);
       if (brief) return;
-      g.append(s("text", { class: "nmeta", x: w - 12, y: top, "text-anchor": "end" }, [it.group, it.session].filter(Boolean).join(" · ")));
+      g.append(s("text", { class: "nmeta", x: w - 12, y: top, "text-anchor": "end" }, [group, it.session].filter(Boolean).join(" · ")));
       const step = window.fmStageStep(w, STAGES.length, details === "full");
       STAGES.forEach(function (x, i) {
         // the recorded stage is stale while a linked item's live status differs from the recorded one
@@ -2009,7 +1856,9 @@
     if (view.sel !== id) $("detail").scrollTop = 0;
     if (!own(byId, id)) return;
     view.sel = id; view.notes = false;
-    if (byId[id].state === "done" && !view.loneDone && lone.indexOf(byId[id]) >= 0) renderGraph(view.dir); // it is folded
+    const it = byId[id], inside = frames.has(it.group) && folded.has(it.group);
+    if (inside) setFolded(it.group, false);
+    if (inside || (it.state === "done" && !view.loneDone && lone.indexOf(it) >= 0)) renderGraph(view.dir); // it is folded
     setHash(id);
     paintSelection();
   }
@@ -2033,7 +1882,11 @@
       (dependents[id] || []).forEach(function (r) { near[r.id] = true; });
       conflictsOf(id).forEach(function (c) { near[c.a] = true; near[c.b] = true; });
     }
-    const mine = function (e) { return !pair && !!it && (e.dataset.a === id || e.dataset.b === id); };
+    // its own arrows, and those of the waves its frame still waits for
+    const holds = it && !pair && it.state === "blocked" && frames.has(it.group) ? frames.get(it.group).waits : [];
+    const mine = function (e) {
+      return !pair && !!it && (e.dataset.a === id || e.dataset.b === id || (e.dataset.fb === it.group && holds.indexOf(e.dataset.fa) >= 0));
+    };
     box.querySelectorAll(".node").forEach(function (n) {
       n.classList.toggle("sel", n.dataset.id === view.sel);
       n.classList.toggle("dim", !!it && !near[n.dataset.id]);
@@ -2056,6 +1909,7 @@
   document.addEventListener("click", function (e) {
     if (dragged) { dragged = false; return; }
     if (e.target.closest(".fold")) { toggleLone(); return; }
+    const frame = e.target.closest(".frameFold, .frameHead.folded"); if (frame) { toggleFrame(frame.dataset.fold || frame.dataset.frame); return; }
     const warning = e.target.closest(".cfl"); if (warning) { showInfo(warning.dataset); return; }
     const n = e.target.closest(".node");
     if (n) {
