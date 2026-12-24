@@ -69,7 +69,8 @@ fm SHOP-1 group ops title="Release ops" estimate="1 day"
 ```
 
 `init` needs the folder to exist (`mkdir -p .tasks/SHOP-1`). The folder name becomes the task
-key. Groups are optional; they color the items and carry an estimate.
+key. Groups are optional; they name a part of the task, order the items on the graph and carry
+an estimate.
 
 ## 2. Sessions, queues and dependencies
 

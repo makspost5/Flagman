@@ -163,6 +163,11 @@ svg .cflabel, svg .cfmark { fill: var(--conflict); font-weight: 700; font-size: 
 svg .cflabel { paint-order: stroke; stroke: var(--canvas); stroke-width: 4; }
 .node.alarm rect.box { stroke: var(--conflict); stroke-width: 2.5; }
 .mk-met { fill: var(--met); } .mk-unmet { fill: var(--unmet); }
+.lonebox { fill: none; stroke: var(--line); stroke-width: 1.2; }
+.lonetitle { font-weight: 650; font-size: 13.5px; }
+.fold { cursor: pointer; outline: none; }
+.fold rect { fill: transparent; } .fold:hover rect, .fold:focus-visible rect { fill: var(--soft); }
+.fold text { fill: var(--done); font-weight: 600; font-size: 12.5px; }
 
 .ref { border: 0; background: none; padding: 0 1px; color: var(--doing); cursor: pointer;
   font: 600 12px/1 ui-monospace, SFMono-Regular, Consolas, monospace; }
@@ -180,6 +185,12 @@ svg .cflabel { paint-order: stroke; stroke: var(--canvas); stroke-width: 4; }
 .why { color: var(--muted); font-size: 12px; }
 .detail h4 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 14px 0 3px; }
 .detail ul { margin: 0; padding-left: 16px; } .detail li { margin: 2px 0; overflow-wrap: anywhere; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 5px 18px; margin: 12px 0; padding: 10px 0; border-block: 1px solid var(--line); }
+.facts dt { color: var(--muted); } .facts dd { margin: 0; overflow-wrap: anywhere; }
+.detail p.text { margin: 0 0 6px; }
+.agent { margin: 12px 0; } .agent .copy { width: 100%; border: 1px solid var(--line); font-weight: 600; padding: 7px 10px; }
+.agent summary { cursor: pointer; color: var(--muted); font-size: 12px; margin-top: 6px; }
+.agent pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 ui-monospace, monospace; background: var(--soft); border-radius: 8px; padding: 9px 11px; margin: 6px 0 0; }
 .state { font-size: 12px; }
 .meta { color: var(--muted); font-size: 12px; }
 .ask { border-left: 2px solid var(--wait); padding: 2px 0 2px 9px; margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; }

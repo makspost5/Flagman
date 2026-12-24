@@ -48,7 +48,35 @@ def resolve_task(arg: str, cwd: str, root: str | None = None,
         if need_graph and not _has_graph(cand):
             continue
         return cand
+    keyed = _by_key(arg, start, root) if need_graph else []
+    if len(keyed) == 1:
+        return keyed[0]
+    if keyed:
+        raise GraphError("%d graphs have the key %s: %s; pass the folder"
+                         % (len(keyed), arg, ", ".join(str(f) for f in keyed)))
     raise GraphError("task %s not found; pass the task folder path or --root" % arg)
+
+
+def _by_key(arg: str, start: Path, root: str | None) -> list[Path]:
+    """Graph folders whose key is `arg`, without regard to case: a page shows the key, and the
+    folder may have another name. Looked up only when no folder has the name."""
+    parents = [anc / ".tasks" for anc in [start, *start.parents]]
+    if root:
+        parents.append(Path(root))
+    found: dict[str, Path] = {}
+    for parent in parents:
+        try:
+            folders = sorted(p for p in parent.iterdir() if _has_graph(p))
+        except OSError:  # no such folder, or closed to us
+            continue
+        for folder in folders:
+            try:
+                key = (load(folder).get("task") or {}).get("key")
+            except (GraphError, AttributeError, UnicodeDecodeError):  # a broken neighbour
+                continue
+            if isinstance(key, str) and key.casefold() == arg.casefold():
+                found.setdefault(os.path.normcase(str(folder.resolve())), folder)
+    return list(found.values())
 
 
 def find_graph_upwards(path: str, max_up: int = 8) -> Path | None:

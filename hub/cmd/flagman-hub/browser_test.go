@@ -407,7 +407,7 @@ func TestGraphPageInBrowser(t *testing.T) {
 		}
 	}
 	// the status control follows the item's state, before its details
-	if m, d := strings.Index(html, `data-move="status"`), strings.Index(html, "<h4>Details</h4>"); m < 0 || d < 0 || m > d {
+	if m, d := strings.Index(html, `data-move="status"`), strings.Index(html, "<h4>Description</h4>"); m < 0 || d < 0 || m > d {
 		t.Error("the status control of A1 is not above its details")
 	}
 	if !regexp.MustCompile(`class="itemNotes"[^>]*>.*?<b>\d+</b>`).MatchString(html) {

@@ -35,6 +35,9 @@ usage: fm [--root DIR] TASK COMMAND [ARGS]   (arguments are key=value)
          start: status=doing; done: status=done; ask: status=wait-me with the question;
          next: the next stage is finished, status=doing (done at the last stage)
   set ID [stage=] [status=] [wait=] [summary=] [title=] [group=] [session=]
+         [link=[LABEL|]URL | link=-URL]... [detail=TEXT]...
+         link= adds a link (the task, the pull request) or renames it, link=-URL removes it;
+         detail= replaces the description, empty clears it
   add ID TITLE [group= session= stage= status= after=DEP,DEP summary= wait=]
          [detail=TEXT]... [file=PATH]... [link=LABEL|HREF]...
   rm ID
@@ -112,7 +115,31 @@ def _link(text: str) -> dict:
     label, sep, href = text.partition("|")
     if not sep:
         return {"label": text, "href": text}
+    if "://" in label and "://" not in href:
+        raise UsageError("the label goes before the address: link=LABEL|URL (a | inside an "
+                         "address is written %%7C), not link=%s" % text)
     return {"label": label.strip(), "href": href.strip()}
+
+
+def _change_link(it: dict, text: str) -> str:
+    """One `link=` of `fm set`: add a link, rename the one with the same address, or with a
+    leading "-" remove it. Returns the words for the history."""
+    links = it.get("links") or []
+    if text[:1] == "-":
+        href = text[1:].strip()
+        kept = [x for x in links if x.get("href") != href]
+        if len(kept) == len(links):
+            raise GraphError("item '%s' has no link '%s'" % (it.get("id"), href))
+        it["links"] = kept
+        return "link=-%s" % href
+    new = _link(text)
+    old = next((x for x in links if x.get("href") == new["href"]), None)
+    if old is None:
+        links.append(new)
+    elif "|" in text:
+        old["label"] = new["label"]
+    it["links"] = links
+    return "link=%s" % new["label"]
 
 
 def _find_item(graph: dict, iid: str) -> dict:
@@ -247,10 +274,13 @@ def _cmd_import(folder: Path, args: list[str]):
 
 
 def _cmd_set(folder: Path, args: list[str]):
-    pos, o = _parse_args(args, {"stage", "status", "wait", "summary", "title",
-                                "group", "session"}, min_pos=1, max_pos=1, cmd="set")
+    pos, o = _parse_args(args, {"stage", "status", "wait", "summary", "title", "group",
+                                "session", "link", "detail"}, {"link", "detail"}, 1, 1, "set")
     if not o:
         raise UsageError("set needs at least one key=value")
+    for text in o.get("link", []):
+        if not (text[1:] if text[:1] == "-" else text.rpartition("|")[2]).strip():
+            raise UsageError("link needs an address: link=URL, link=LABEL|URL or link=-URL")
 
     def change(graph: dict) -> str:
         it = _find_item(graph, pos[0])
@@ -266,6 +296,10 @@ def _cmd_set(folder: Path, args: list[str]):
             if key in o:
                 it[key] = o[key][0] or None
                 words.append("%s=%s" % (key, o[key][0]))
+        words += [_change_link(it, text) for text in o.get("link", [])]
+        if "detail" in o:
+            it["details"] = [x for x in o["detail"] if x.strip()]
+            words.append("detail (%d)" % len(it["details"]))
         return "set %s %s" % (pos[0], " ".join(words))
 
     return store.update(folder, change)

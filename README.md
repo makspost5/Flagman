@@ -330,7 +330,9 @@ fm --version
 ```
 
 `TASK` is a task folder path, or a folder name looked up in the current folder, its parents,
-their `.tasks/` folders, and `--root`.
+their `.tasks/` folders, and `--root`. When no folder has that name, `fm` looks in the same
+`.tasks/` folders for a graph with that key (`SHOP-1`, upper or lower case); two graphs with the
+same key are an error that names both folders.
 
 | Command | Meaning |
 |---|---|
@@ -341,7 +343,7 @@ their `.tasks/` folders, and `--root`.
 | `next ID [status=]` | the next stage is finished; status `doing`, or `done` after the last stage |
 | `done ID` | status `done`, last stage |
 | `ask ID QUESTION` | status `wait-me` with the question for you |
-| `set ID [stage= status= wait= summary= title= group= session=]` | change an item, full control |
+| `set ID [stage= status= wait= summary= title= group= session= link= detail=]` | change an item, full control; `link=[LABEL\|]URL` adds a link (the task, the pull request), `link=-URL` removes it, `detail=` replaces the description |
 | `rm ID` | remove an item (refused while something refers to it) |
 | `dep ID +DEP -DEPID [note=]` | add or remove dependencies; `DEP` is `ID[@STAGE][:part]` |
 | `sub ID TARGET` / `sub ID -` | link an item to a subgraph (a task folder next to this one, a hub graph URL or id) or unlink it; while linked, the item's status and stage are not set by hand |
@@ -381,6 +383,11 @@ pick it up.
 The progress bar shows how many items are done and how many remain. Select the graph title
 or the bar to see the breakdown by status, sessions and **Recent changes**
 (the last 15, newest first). Select a conflict to see which items overlap and why.
+Items with no dependencies and no active conflicts sit together under the graph, in **Not
+linked**; the finished ones are folded there. An item's card shows its task and pull request
+(links added with `fm TASK set ID link=URL`), its description, and **Copy for the agent**: a
+text to start a session on that item with. A pull request on GitHub, GitLab, Bitbucket, Gitea or
+Azure is told by its address, on another host by the label: `link=PR|URL`.
 Cards open over the graph and keep your zoom and position. Press **Esc** to close a card.
 Use the arrow buttons to switch direction. Press **F** for full screen, **+** or **−** to
 zoom, and **0** or **Fit** to fit the graph (no smaller than 60%).

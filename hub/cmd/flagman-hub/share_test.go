@@ -91,7 +91,7 @@ func shareBuild(t *testing.T, browser string, export map[string]any, subgraphs [
 		t.Fatal(err)
 	}
 	files := map[string]string{}
-	for _, name := range []string{"graph.css", "profile.css", "profile.js", "share.js", "graph.js"} {
+	for _, name := range []string{"graph.css", "profile.css", "profile.js", "graphmodel.js", "share.js", "graph.js"} {
 		if _, err := fs.Stat(web.Static(), name); err == nil {
 			files["/"+name] = staticText(t, name)
 		}

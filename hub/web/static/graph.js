@@ -63,7 +63,11 @@
       queue: "очередь:", noSession: "без сессии", session: "сессия",
       ask: "Вопрос:", dependsOn: "Зависит от",
       need: function (stage, part) { return "— нужно «" + stage + "»" + (part ? ", частично" : ""); },
-      dependents: "От него зависят", conflicts: "Конфликты", details: "Подробности", links: "Ссылки",
+      dependents: "От него зависят", conflicts: "Конфликты", details: "Описание", links: "Ссылки",
+      task: "Задача", pr: "PR", noTask: "нет ссылки", noPr: "ещё нет", group: "Группа", sessionRow: "Сессия",
+      progress: "Ход работы", copyAgent: "Скопировать для агента", copied: "Скопировано", copyText: "Показать текст",
+      copyFailed: "Не удалось скопировать: текст выделен, нажмите Ctrl+C",
+      lone: "Без связей", foldDone: function (n) { return "Готово: " + n; },
       waitsFor: "ждёт: ",
       notes: "Заметки", noNotes: "Заметок пока нет.",
       writeNote: "Написать заметку", close: "Закрыть",
@@ -153,7 +157,11 @@
       queue: "queue:", noSession: "no session", session: "session",
       ask: "Question:", dependsOn: "Depends on",
       need: function (stage, part) { return "— needs “" + stage + "”" + (part ? ", partly" : ""); },
-      dependents: "Needed by", conflicts: "Conflicts", details: "Details", links: "Links",
+      dependents: "Needed by", conflicts: "Conflicts", details: "Description", links: "Links",
+      task: "Task", pr: "PR", noTask: "no link", noPr: "not yet", group: "Group", sessionRow: "Session",
+      progress: "Progress", copyAgent: "Copy for the agent", copied: "Copied", copyText: "Show the text",
+      copyFailed: "Could not copy: the text is selected, press Ctrl+C",
+      lone: "Not linked", foldDone: function (n) { return "Done: " + n; },
       waitsFor: "waits for: ",
       notes: "Notes", noNotes: "No notes yet.",
       writeNote: "Write a note", close: "Close",
@@ -291,15 +299,16 @@
     dir: oneOf(store.get("fm-dir"), ["lr", "tb"]) || (innerWidth < 680 ? "tb" : "lr"),
     tab: oneOf(store.get("fm-tab"), ["graph", "list"]) || "graph",
     sel: hash || null,
+    loneDone: false, // the finished items of the "not linked" block are shown
     notes: !hash && new URLSearchParams(location.search).get("notes") === "1",
     moved: false // the user panned or zoomed: a redraw keeps the viewBox
   };
   let tr = I18N.en;
-  let meta = null, snap = null, gone = false, isAdmin = false;
+  let meta = null, snap = null, gone = false, isAdmin = false, myId = null;
   const entries = new Map(); // seq -> entry, hide records included
   let maxSeq = 0;
   let G = null, STAGES = [], LAST = -1, byId = dict(), sessById = dict(), groupIdx = dict(), dependents = dict(), counts = dict();
-  let depth = dict(), cols = [], answeredBy = dict(), lastMove = dict();
+  let depth = dict(), cols = [], lone = [], answeredBy = dict(), lastMove = dict();
   let subs = dict(), parents = []; // GET /subgraphs by item id; GET /parents
   let hist = null; // the history of the open card's item: {id, rev, changes, more}
 
@@ -405,9 +414,10 @@
     if (view.tab !== "graph") return;
     if (e.key === "0") fit();
     if (e.key === "+" || e.key === "-") zoomAt(box.clientWidth / 2, box.clientHeight / 2, e.key === "+" ? 1.25 : 0.8);
-    if ((e.key === "Enter" || e.key === " ") && e.target.matches(".node, .cfl")) {
+    if ((e.key === "Enter" || e.key === " ") && e.target.matches(".node, .cfl, .fold")) {
       e.preventDefault();
-      if (e.target.matches(".node")) select(e.target.dataset.id);
+      if (e.target.matches(".fold")) toggleLone();
+      else if (e.target.matches(".node")) select(e.target.dataset.id);
       else showInfo(e.target.dataset);
     }
   });
@@ -422,7 +432,7 @@
     box.querySelectorAll(".node").forEach(function (node) {
       const width = Number(node.querySelector(".box").getAttribute("width"));
       node.querySelectorAll(".nid, .nmeta").forEach(function (txt) {
-        const limit = txt.classList.contains("nstate") ? stateRoom(width) : (width - 32) * limits[txt.classList[0]];
+        const limit = txt.classList.contains("nstate") ? stateRoom(node) : (width - 32) * limits[txt.classList[0]];
         if (txt.getComputedTextLength() > limit) changes.push([txt, limit]);
       });
     });
@@ -432,8 +442,13 @@
     });
   }
 
-  // Between the stage markers and the right edge of the card.
-  function stateRoom(width) { return width - 32 - STAGES.length * window.fmStageStep(width, STAGES.length || 1, details === "full"); }
+  // Between the stage markers and the right edge of the card; an unlinked item has its state in
+  // the top row, next to the id.
+  function stateRoom(node) {
+    const width = Number(node.querySelector(".box").getAttribute("width"));
+    if (node.classList.contains("lone")) return (width - 32) * 0.55;
+    return width - 32 - STAGES.length * window.fmStageStep(width, STAGES.length || 1, details === "full");
+  }
 
   function langOf() {
     return view.lang === "ru" ? "ru" : "en";
@@ -593,13 +608,14 @@
       return depth[id];
     };
     G.items.forEach(function (it) { depthOf(it.id); });
+    lone = window.fmGraph.loneItems(G, liveConflict);
+    const layered = G.items.filter(function (it) { return lone.indexOf(it) < 0; });
     // The hub does not refuse dependency cycles: a cycle can leave a layer empty, so the layers
     // are renumbered without gaps (an arrow of a cycle then runs backwards).
-    const used = Object.keys(depth).map(function (id) { return depth[id]; })
+    const used = layered.map(function (it) { return depth[it.id]; })
       .filter(function (d, i, a) { return a.indexOf(d) === i; }).sort(function (a, b) { return a - b; });
-    Object.keys(depth).forEach(function (id) { depth[id] = used.indexOf(depth[id]); });
-    cols = [];
-    G.items.forEach(function (it) { (cols[depth[it.id]] = cols[depth[it.id]] || []).push(it); });
+    cols = used.map(function () { return []; });
+    layered.forEach(function (it) { depth[it.id] = used.indexOf(depth[it.id]); cols[depth[it.id]].push(it); });
     markAnswered();
   }
 
@@ -860,10 +876,10 @@
   // ---- the card: an item, or the whole graph when nothing is selected ----
 
   const detail = $("detail");
-  // The item's head, then what a member does most (move it, see where it has been), then the
-  // rest of the item, its notes and the box to write one.
-  const cardInfo = h("div"), cardMove = h("div"), cardHistory = h("div"), cardMore = h("div"), cardNotes = h("div"), cardWrite = h("div");
-  detail.append(cardInfo, cardMove, cardWrite, cardNotes, cardHistory, cardMore);
+  // The item's head and its question, what a member does most (move it, answer), what the item is
+  // about, its notes and history, then what it is linked to.
+  const cardInfo = h("div"), cardMove = h("div"), cardFacts = h("div"), cardHistory = h("div"), cardMore = h("div"), cardNotes = h("div"), cardWrite = h("div");
+  detail.append(cardInfo, cardMove, cardWrite, cardFacts, cardNotes, cardHistory, cardMore);
   // Cards float over the canvas so opening one keeps the same graph coordinates.
   const mainBox = document.querySelector(".main"), notesBtn = $("notesBtn");
   let panelOpen = false; // the page starts with the card hidden
@@ -1067,7 +1083,7 @@
     paintComposer();
   }
   function closeCard() { view.notes = false; clearSelection(); notesBtn.focus(); }
-  let writeKey = null, writerBusy = false, moveKey = null, historyAsked = null;
+  let writeKey = null, writerBusy = false, moveKey = null, factsKey = null, historyAsked = null;
 
   function paintSelection() {
     const it = view.sel && own(byId, view.sel) ? byId[view.sel] : null;
@@ -1098,6 +1114,16 @@
       moveKey = mk;
       fill(cardMove, mover(it));
     }
+    // Painted again only when something in it changed: the text for an agent may be open and selected.
+    const text = agentTextOf(it), fk = JSON.stringify([it.id, it.state, it.summary, it.details, it.links, it.group, it.session,
+      (G.groups || [])[groupIdx[it.group]], sessById[it.session], langOf(), text]);
+    if (fk !== factsKey) {
+      const shown = cardFacts.querySelector(".agent details[open]");
+      const stay = !!shown && JSON.parse(factsKey)[0] === it.id;
+      factsKey = fk;
+      fill(cardFacts, itemFacts(it, text));
+      if (stay && cardFacts.querySelector(".agent details")) cardFacts.querySelector(".agent details").open = true;
+    }
     if (historyAsked !== it.id + ":" + snap.rev) loadHistory(it.id, snap.rev);
     const expanded = cardHistory.querySelector("details[open]");
     fill(cardHistory, historyList(it));
@@ -1116,10 +1142,8 @@
   // The top of an item's card: what it is and where it stands.
   function itemHead(it) {
     const out = [h("h3", null, it.id + " · " + it.title)];
-    const sess = it.session ? tr.session + " " + (sessById[it.session] ? sessById[it.session].name : it.session) : tr.noSession;
-    const meta = [it.group, sess, lagNote(it)].filter(Boolean);
-    if (it.status === "todo") meta.unshift(stateLabel(it));
-    out.push(h("div", { class: "taskMeta" }, meta.join(" · ")));
+    const meta = [it.status === "todo" ? stateLabel(it) : null, lagNote(it)].filter(Boolean);
+    if (meta.length) out.push(h("div", { class: "taskMeta" }, meta.join(" · ")));
     if (it.wait) {
       out.push(h("div", { class: "ask" + (it.answered ? " answered" : "") }, h("b", null, tr.ask), " ", it.wait,
         it.answered ? [h("br"), h("span", { class: "answeredNote" }, tr.answered)] : null));
@@ -1129,10 +1153,61 @@
     return out;
   }
 
-  // The rest of an item's card: its summary, dependencies, conflicts, details and links.
+  // What an item is about: its task and pull request (told by the address of a link), the other
+  // links, group and session; the description, the text for an agent, the progress.
+  function itemFacts(it, text) {
+    const by = { task: [], pr: [], link: [] }, rows = [];
+    window.fmGraph.linkInfos(it.links).forEach(function (info, i) {
+      const l = it.links[i], out = by[info.kind];
+      if (out.length) out.push(", ");
+      out.push(h("span", { title: info.tip }, link(l && l.href, info.name)));
+    });
+    const row = function (name, value) { if (value && value.length !== 0) rows.push(h("dt", null, name), h("dd", null, value)); };
+    // A finished item without a pull request misses nothing, and in a snapshot nobody adds one.
+    const none = function (words) { return SNAP || it.state === "done" ? null : h("span", { class: "muted" }, words); };
+    const grp = (G.groups || [])[groupIdx[it.group]], sess = sessById[it.session];
+    row(tr.task, by.task.length ? by.task : none(tr.noTask));
+    row(tr.pr, by.pr.length ? by.pr : none(tr.noPr));
+    row(tr.links, by.link);
+    row(tr.group, it.group && ((grp && grp.title) || it.group));
+    row(tr.sessionRow, it.session && ((sess && sess.name) || it.session));
+    return [rows.length ? h("dl", { class: "facts" }, rows) : null,
+      it.details && it.details.length ? [h("h4", null, tr.details), it.details.map(function (d) { return h("p", { class: "text" }, d); })] : null,
+      text ? agentBlock(text) : null,
+      it.summary ? [h("h4", null, tr.progress), h("p", { class: "text" }, it.summary)] : null];
+  }
+
+  // The text the owner gives to an agent, or null: fm changes only one's own graph, nobody takes
+  // a finished item, and one that stands for a subgraph is worked on there.
+  function agentTextOf(it) {
+    const mine = !SNAP && !!myId && !!meta && !!meta.owner && meta.owner.id === myId;
+    if (!mine || it.state === "done" || it.sub != null) return null;
+    return window.fmGraph.agentText({ graph: G, item: it, lang: langOf(), met: depMet, answered: it.answered,
+      conflicts: conflictsOf(it.id).map(function (c) { return { id: c.a === it.id ? c.b : c.a, why: c.why }; }) });
+  }
+  function agentBlock(text) {
+    const pre = h("pre", null, text), more = h("details", null, h("summary", null, tr.copyText), pre);
+    const b = h("button", { type: "button", class: "copy", "data-copy": true }, tr.copyAgent);
+    const said = function (words) { b.textContent = words; setTimeout(function () { b.textContent = tr.copyAgent; }, 4000); };
+    // Without the clipboard (a hub on plain http): the old way, then by hand.
+    const byHand = function () {
+      const was = more.open, sel = getSelection(), range = document.createRange();
+      more.open = true;
+      range.selectNodeContents(pre); sel.removeAllRanges(); sel.addRange(range);
+      let ok = false; try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+      if (ok) { sel.removeAllRanges(); more.open = was; }
+      said(ok ? tr.copied : tr.copyFailed);
+    };
+    b.addEventListener("click", function () {
+      if (!navigator.clipboard) { byHand(); return; }
+      navigator.clipboard.writeText(text).then(function () { said(tr.copied); }, byHand);
+    });
+    return h("div", { class: "agent" }, b, more);
+  }
+
+  // The rest of an item's card: its subgraph, dependencies and conflicts.
   function itemMore(it) {
     const out = [];
-    if (it.summary) out.push(h("div", { class: "text" }, it.summary));
     if (it.sub != null) out.push(h("h4", null, tr.subgraph), subCard(it));
     if (it.deps && it.deps.length) {
       out.push(h("h4", null, tr.dependsOn), h("ul", null, it.deps.map(function (d) {
@@ -1149,8 +1224,6 @@
         return h("li", null, h("span", { class: "warn" }, "⚠"), " ", ref(c.a === it.id ? c.b : c.a), " ", c.why);
       })));
     }
-    if (it.details && it.details.length) out.push(h("h4", null, tr.details), h("ul", null, it.details.map(function (d) { return h("li", { class: "text" }, d); })));
-    if (it.links && it.links.length) out.push(h("h4", null, tr.links), h("ul", null, it.links.map(function (l) { return h("li", null, link(l.href, l.label || l.href)); })));
     return out;
   }
 
@@ -1555,6 +1628,55 @@
     highlight(view.sel);
   });
 
+  // The items nothing is linked to, in a compact grid under the graph instead of one long first
+  // layer. The finished ones are folded into a line. Returns the block and grows `natural`.
+  const LONE = { left: 16, gap: 10, pad: 14, head: 38, fold: 30 };
+  function loneBlock(TB) {
+    if (!lone.length) return null;
+    const C = LONE, size = window.fmCard(cards, "lone", false), large = window.fmCard("l", "lone", false);
+    const done = lone.filter(function (it) { return it.state === "done"; });
+    // choosing a folded item shows it; the fold then stays open
+    if (done.some(function (it) { return it.id === view.sel; })) view.loneDone = true;
+    const shown = view.loneDone ? lone : lone.filter(function (it) { return it.state !== "done"; });
+    const wide = Math.floor((natural.w - 2 * C.pad) / (size.width + C.gap));
+    const n = Math.max(1, Math.min(TB ? 2 : 5, Math.max(wide, TB ? 2 : 3), Math.max(shown.length, 2)));
+    const rows = Math.ceil(shown.length / n);
+    const place = function (card, above) {
+      const grid = rows ? rows * (card.height + C.gap) - C.gap : 0;
+      return { y: above + (above ? 14 : 16), w: 2 * C.pad + n * card.width + (n - 1) * C.gap,
+        h: C.head + grid + (done.length ? C.fold + (rows ? 4 : 0) : C.pad) };
+    };
+    const at = place(size, natural.h), most = place(large, natural.fitH);
+    natural = { w: Math.max(natural.w, at.w + 2 * C.left), h: at.y + at.h + 16,
+      fitW: Math.max(natural.fitW, most.w + 2 * C.left), fitH: most.y + most.h + 16 };
+    const block = s("g", { class: "loneblock" },
+      s("rect", { class: "lonebox", x: C.left, y: at.y, width: at.w, height: at.h, rx: 12 }),
+      s("text", { class: "lonetitle", x: C.left + C.pad, y: at.y + 24 }, tr.lone),
+      s("text", { class: "nmeta", x: C.left + at.w - C.pad, y: at.y + 24, "text-anchor": "end" }, done.length + " / " + lone.length));
+    shown.forEach(function (it, i) {
+      const x = C.left + C.pad + (i % n) * (size.width + C.gap), y = at.y + C.head + Math.floor(i / n) * (size.height + C.gap);
+      block.append(s("g", { class: "node st-" + it.state + " lone", "data-id": it.id, role: "button", tabindex: 0, transform: "translate(" + x + "," + y + ")" },
+        s("title", { class: "ntip" }),
+        s("rect", { class: "box", width: size.width, height: size.height, rx: 8 }), s("rect", { class: "tint", width: size.width, height: size.height, rx: 8 }),
+        s("text", { class: "nid", x: 12, y: size.top }, it.id, it.sub != null ? s("tspan", { class: "submark", dx: 5 }, subMark(it)) : null),
+        details === "brief" ? null : s("text", { class: "nmeta nstate", x: size.width - 12, y: size.top, "text-anchor": "end" }),
+        size.lines(it.title, null, size.height).map(function (line) { return s("text", { class: line.cls, x: 12, y: line.y }, line.text); })));
+    });
+    if (done.length) {
+      block.append(s("g", { class: "fold", role: "button", tabindex: 0, "aria-expanded": String(view.loneDone),
+        transform: "translate(" + (C.left + C.pad) + "," + (at.y + at.h - C.fold) + ")" },
+        s("rect", { width: 150, height: C.fold - 6, rx: 6 }), s("text", { x: 6, y: 16 }, (view.loneDone ? "▾ " : "▸ ") + tr.foldDone(done.length))));
+    }
+    return block;
+  }
+  function toggleLone() {
+    view.loneDone = !view.loneDone;
+    if (!view.loneDone && lone.some(function (it) { return it.id === view.sel && it.state === "done"; })) clearSelection();
+    renderGraph(view.dir);
+    highlight(view.sel);
+    const fold = box.querySelector(".fold"); if (fold) fold.focus({ preventScroll: true });
+  }
+
   function renderGraph(dir) {
     cards = document.documentElement.dataset.cards;
     details = document.documentElement.dataset.fill;
@@ -1597,7 +1719,7 @@
     const spanOf = function (layer, min) {
       return layer.reduce((acc, x) => acc + sizeOf(x, min), 0) + NG * Math.max(0, layer.length - 1);
     };
-    const widest = min => Math.max.apply(null, L.map(layer => spanOf(layer, min)));
+    const widest = min => Math.max.apply(null, L.map(layer => spanOf(layer, min)).concat(0)); // no layers when nothing is linked
     const maxSpan = widest(CR);
     const pos = dict(), center = dict();
     const place = function (layer) {
@@ -1662,7 +1784,7 @@
     };
     let seed = 1;
     const rnd = function () { seed = seed * 16807 % 2147483647; return seed / 2147483647; };
-    L[0].sort(function (a, b) { return (gi(a.it) - gi(b.it)) || (a.it.idx - b.it.idx); });
+    if (L.length) L[0].sort(function (a, b) { return (gi(a.it) - gi(b.it)) || (a.it.idx - b.it.idx); });
     L.forEach(place); sweep();
     let bestOrder = null, bestCross = Infinity;
     for (let r = 0; r < 20 && bestCross > 0 && (r === 0 || !late()); r++) {
@@ -1726,13 +1848,14 @@
     };
 
     const routes = layout();
-    const svgU = U[L.length - 1] + FL + POST, svgV = maxSpan + 2 * PV;
+    const svgU = L.length ? U[L.length - 1] + FL + POST : 0, svgV = L.length ? maxSpan + 2 * PV : 0;
     // Fit against the same card size for all three choices. Otherwise smaller cards
     // are zoomed back up and their text can even look larger than on a large card.
     const large = window.fmCard("l", details, TB);
     const fitU = svgU + L.length * ((TB ? large.height : large.width) - FL);
-    const fitV = widest(TB ? large.width : large.height) + 2 * PV;
+    const fitV = L.length ? widest(TB ? large.width : large.height) + 2 * PV : 0;
     natural = TB ? { w: svgV, h: svgU, fitW: fitV, fitH: fitU } : { w: svgU, h: svgV, fitW: fitU, fitH: fitV };
+    const unlinked = loneBlock(TB); // below the layers; makes `natural` larger
 
     const marker = function (id, cls) {
       return s("marker", { id: id, viewBox: "0 0 10 10", refX: "9.5", refY: "5", markerUnits: "userSpaceOnUse", markerWidth: "8", markerHeight: "8", orient: "auto" },
@@ -1746,7 +1869,7 @@
         s("path", { class: "edge " + (met ? "met" : "unmet") + (d.kind === "part" ? " part" : ""), "data-a": e.a, "data-b": e.b,
           "marker-end": "url(#" + (met ? "am" : "au") + ")", d: p }, s("title", null, e.a + " → " + e.b + ": " + (d.note || ""))));
     });
-    // Active conflicts remain visible. Selecting a past conflict still reveals its line.
+    // Active conflicts remain visible. Selecting a past conflict reveals its line when both items are in the layers.
     const label = function (u, v) { const q = xy(u, v).split(","); return { x: +q[0] - 6, y: +q[1] + 4 }; };
     (G.conflicts || []).forEach(function (c) {
       const a = pos[c.a], b = pos[c.b]; if (!a || !b) return;
@@ -1768,6 +1891,7 @@
         s("text", { class: "cflabel", x: lab.x, y: lab.y }, "⚠")));
     });
     G.items.forEach(function (it) {
+      if (!pos[it.id]) return; // in the "not linked" block
       const p = pos[it.id], w = TB ? p.cr : FL, ht = TB ? FL : p.cr, cf = conflictsOf(it.id).length;
       const g = s("g", { class: "node st-" + it.state, "data-id": it.id, role: "button", tabindex: 0, transform: "translate(" + xy(p.u, p.v) + ")" },
         s("title", { class: "ntip" }),
@@ -1790,6 +1914,7 @@
       });
       g.append(s("text", { class: "nmeta nstate", x: w - 12, y: ht - 11, "text-anchor": "end" }));
     });
+    if (unlinked) svg.append(unlinked);
     fill(box, svg);
     paintNodeStates();
     if (view.moved) applyVB(); else fit();
@@ -1812,7 +1937,7 @@
           texts.unshift(mark + stateLabel(it) + age);
         }
         // The longest text that fits; the tooltip has the state and the time in full.
-        const room = stateRoom(Number(n.querySelector(".box").getAttribute("width")));
+        const room = stateRoom(n);
         while (texts.length > 1 && widthOf(texts[0]) > room) texts.shift();
         if (label.textContent !== texts[0]) label.textContent = texts[0];
       }
@@ -1884,6 +2009,7 @@
     if (view.sel !== id) $("detail").scrollTop = 0;
     if (!own(byId, id)) return;
     view.sel = id; view.notes = false;
+    if (byId[id].state === "done" && !view.loneDone && lone.indexOf(byId[id]) >= 0) renderGraph(view.dir); // it is folded
     setHash(id);
     paintSelection();
   }
@@ -1929,6 +2055,7 @@
   box.addEventListener("mouseleave", function () { highlight(view.sel); });
   document.addEventListener("click", function (e) {
     if (dragged) { dragged = false; return; }
+    if (e.target.closest(".fold")) { toggleLone(); return; }
     const warning = e.target.closest(".cfl"); if (warning) { showInfo(warning.dataset); return; }
     const n = e.target.closest(".node");
     if (n) {
@@ -2121,7 +2248,7 @@
     const es = new EventSource(api("/stream?since=" + maxSeq));
     stream = es;
     es.addEventListener("open", function () { $("conn").hidden = true; retry = 3000; });
-    es.addEventListener("graph", function (e) { meta = JSON.parse(e.data); paintHeader(); });
+    es.addEventListener("graph", function (e) { meta = JSON.parse(e.data); paintHeader(); queueRefresh(); });
     es.addEventListener("snapshot", function (e) {
       const d = JSON.parse(e.data);
       if (snap && d.rev === snap.rev) { snap.wait_since = d.wait_since; queueRefresh(); return; }
@@ -2144,7 +2271,7 @@
       if (hasSubs()) pullSubgraphs();
       pullParents();
       call("GET", api()).then(function (r) {
-        if (r.status === 200) { meta = r.data; paintHeader(); } else if (r.status === 401 || r.status === 404) { failed(r); return; }
+        if (r.status === 200) { meta = r.data; paintHeader(); queueRefresh(); } else if (r.status === 401 || r.status === 404) { failed(r); return; }
         setTimeout(connect, pause(null, retry));
         retry = Math.min(retry * 2, 60000);
       }, function () { setTimeout(connect, pause(null, retry)); retry = Math.min(retry * 2, 60000); });
@@ -2192,6 +2319,7 @@
     if (r.status === 401) { signIn(); return; }
     if (r.status === 200 && r.data && r.data.id) {
       isAdmin = r.data.role === "admin";
+      myId = r.data.id;
       draftKey = "fm-draft-" + JSON.stringify([r.data.id, graphId]) + ":";
       window.setupProfile(r.data, changeLanguage);
     }

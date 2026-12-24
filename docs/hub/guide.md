@@ -129,9 +129,17 @@ Click an item. Its card has:
   few seconds to undo it; the owner's `fm` applies it at its next sync, unless the item changed
   there meanwhile.
 - **Answer.** An item that waits on you shows its question; your answer clears "waiting on you".
+- **Task, PR and description.** The page tells a task and a pull request by the address of the
+  item's links; the owner's session adds one with `fm SHOP-1 set P2 link=URL`. For a pull request
+  on a host the page does not know, give the label: `link=PR|URL`.
+- **Copy for the agent.** Only the owner sees it: a text to start a session on this item with,
+  the `fm` commands to report with included. Notes of other people do not go into it.
 - **Comment.** Leave a comment for the session on the item. For a comment on the whole graph,
   open the notes panel and set **Attach note** to **Whole graph**.
 - **History.** Who changed the item and when.
+
+Items with no dependencies and no active conflicts sit together under the graph, in **Not
+linked**. Click **Done** there to see the finished ones.
 
 Its owner (or a web admin) moves a finished graph to **Archive** with the icon next to its note
 count; it keeps working there, and they can bring it back at any time. Clear **Show completed**

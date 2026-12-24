@@ -118,7 +118,10 @@ has no package-level state: tests build as many hubs as they need.
   fails on them; `cmd/flagman-hub/browser_test.go` opens a graph full of markup in a headless
   browser and fails if any of it loads or runs. The CSP stops inline script on top of that.
 - The graph's layout is ported from the local page, `plugin/page/taskgraph.html`, function
-  by function. A change to the layout there belongs in `graph.js` too.
+  by function. A change to the layout there belongs in `graph.js` too. What both pages work out
+  the same way (what a link is, the text for an agent, which items are not linked) is in
+  `graphmodel.js`; the local page carries a copy of it, and `tests/test_page.py` keeps the two
+  equal.
 
 ## Database
 

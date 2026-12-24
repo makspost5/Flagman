@@ -5,6 +5,30 @@ All notable changes to Flagman are listed here. The format follows
 [Semantic Versioning](https://semver.org/): what stays stable within a major version is under
 [Compatibility](README.md#compatibility) in the README.
 
+## [Unreleased]
+
+### Added
+
+- An item's card, in the local page and on the hub, shows the item's task and pull request,
+  told by the address of its links or by the label `PR`, its other links, group, session and
+  description.
+  `fm TASK set ID link=URL` adds a link to an item, `link=-URL` removes it, and
+  `detail="text"` replaces its description.
+- **Copy for the agent** in the card copies a text to start a session with: the item, its
+  links, description, dependencies, conflicts and open question, and the `fm` commands to
+  report with. On the hub only the graph's owner sees the button; notes of other people do not
+  go into the text.
+- `fm` finds a graph by its key when no folder has that name: `fm SHOP-1` works for a graph
+  in `.tasks/web-shop` whose key is `SHOP-1`.
+
+### Changed
+
+- Items with no dependencies and no active conflicts no longer fill the first layer of the
+  graph. Two or more of them sit in a compact **Not linked** block under it, what needs you
+  first, and the finished ones are folded into one line.
+- `link=ADDRESS|LABEL`, the wrong way round, is refused by `fm init`, `add` and `set` instead of
+  being saved as it is; a `|` inside an address is written `%7C`.
+
 ## [2.4.0] - 2026-12-23
 
 The hub becomes the default place of a graph: a new graph goes to it as soon as it is created, the

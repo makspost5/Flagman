@@ -258,6 +258,55 @@ class EditTests(CliTestCase):
         self.assertEqual(it["links"], [{"label": "PR", "href": "https://x"}])
         self.assertEqual((it["stage"], it["status"]), (-1, "todo"))
 
+    def test_set_adds_renames_and_removes_links(self):
+        arg, pr, doc = self.task(), "https://github.com/o/r/pull/7", "https://x/doc"
+        code, out, err = run([arg, "set", "1", "link=" + pr, "link=Doc|" + doc])
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(self.item("1")["links"],
+                         [{"label": pr, "href": pr}, {"label": "Doc", "href": doc}])
+        run([arg, "set", "1", "link=Fix|" + pr])  # the same address: its label changes in place
+        self.assertEqual(self.item("1")["links"],
+                         [{"label": "Fix", "href": pr}, {"label": "Doc", "href": doc}])
+        run([arg, "set", "1", "link=" + pr])  # the bare address does not wipe a label
+        self.assertEqual(self.item("1")["links"][0], {"label": "Fix", "href": pr})
+        code, out, err = run([arg, "set", "1", "link=-" + pr, "status=done"])
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(self.item("1")["links"], [{"label": "Doc", "href": doc}])
+
+    def test_set_link_errors_change_nothing(self):
+        arg = self.task()
+        before = self.raw()
+        code, _, err = run([arg, "set", "1", "summary=x", "link=-https://x/none"])
+        self.assertEqual(code, 1)
+        self.assertIn("item '1' has no link 'https://x/none'", err)
+        for empty in ("link=", "link=-", "link=Doc|", "link= "):
+            code, _, err = run([arg, "set", "1", empty])
+            self.assertEqual(code, 2, empty)
+            self.assertIn("link needs an address", err)
+        for turned in ("link=https://x/a|b", "link=https://x/a|Doc"):  # LABEL|URL the wrong way round
+            code, _, err = run([arg, "set", "1", turned])
+            self.assertEqual(code, 2, turned)
+            self.assertIn("link=LABEL|URL", err)
+        self.assertEqual(self.raw(), before)
+
+    def test_set_replaces_the_details(self):
+        arg = self.task()
+        code, out, err = run([arg, "set", "1", "detail=a", "detail=b"])
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(self.item("1")["details"], ["a", "b"])
+        run([arg, "set", "1", "detail=c"])
+        self.assertEqual(self.item("1")["details"], ["c"])
+        run([arg, "set", "1", "detail="])
+        self.assertEqual(self.item("1")["details"], [])
+
+    def test_set_link_on_an_item_that_follows_a_subgraph(self):
+        arg = self.task()
+        store.update(self.folder, lambda g: g["items"][2].update(sub={"hub": "abc"}) or "linked")
+        code, out, err = run([arg, "set", "3", "link=https://x/1", "detail=what to do"])
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual((self.item("3")["links"][0]["href"], self.item("3")["details"]),
+                         ("https://x/1", ["what to do"]))
+
     def test_rm_refused_when_referenced(self):
         arg = self.task()
         before = self.raw()
