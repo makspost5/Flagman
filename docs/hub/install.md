@@ -30,16 +30,16 @@ Both run with a read-only root filesystem, no Linux capabilities and as non-root
 ## 1. Get the files
 
 Copy the directory `hub/deploy/compose` of the release you install, for example from the tag
-`v2.4.0`:
+`v2.5.0`:
 
 ```
-git clone --depth 1 --branch v2.4.0 https://github.com/makspost5/Flagman.git flagman-src
+git clone --depth 1 --branch v2.5.0 https://github.com/makspost5/Flagman.git flagman-src
 cp -r flagman-src/hub/deploy/compose /opt/flagman
 cd /opt/flagman
 ```
 
-`compose.yaml` takes the image `ghcr.io/makspost5/flagman-hub:2.4`, the newest 2.4.x. To pin
-one version, set `FLAGMAN_HUB_IMAGE=ghcr.io/makspost5/flagman-hub:2.4.0` in a `.env` file
+`compose.yaml` takes the image `ghcr.io/makspost5/flagman-hub:2.5`, the newest 2.5.x. To pin
+one version, set `FLAGMAN_HUB_IMAGE=ghcr.io/makspost5/flagman-hub:2.5.0` in a `.env` file
 next to `compose.yaml`. Without internet access on the server, load the image from the
 offline bundle instead; [Hub releases](releases.md) shows how to verify it first.
 

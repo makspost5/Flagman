@@ -88,7 +88,11 @@ skips what is already there. `fm hub pull` takes a graph back from the hub into 
   snapshot page that opens without the hub, for people your hub is not open to.
 - **2.4** makes the hub the default: a new graph is published as soon as it is created
   (`fm hub config publish=manual` to turn that off), the local hub can start at login, and its
-  pages sign you in without a terminal. See the [CHANGELOG](../CHANGELOG.md).
+  pages sign you in without a terminal.
+- **2.5** draws waves of work as frames that wait for each other, moves a group that grew too big
+  to a graph of its own (`fm TASK extract`), gives an item's card its task, pull request,
+  description and a text for an agent, and keeps unlinked items out of the way. See the
+  [CHANGELOG](../CHANGELOG.md).
 
 ## Read next
 
