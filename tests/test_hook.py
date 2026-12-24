@@ -69,6 +69,17 @@ class MovedSessionTests(HookCase):
         self.assertIn('"%s" start|next|done' % self.new, text)
         self.assertNotIn('"%s" start|next|done' % self.task, text)
 
+    def test_a_broken_new_graph_does_not_silence_the_old_one(self):
+        good = (self.new / store.FILE).read_text(encoding="utf-8")
+        head = model.HEADER + model.PREFIX
+        for text in (b"\xff\xfe\x00", b"<<<<<<< HEAD", (head + '{"task": {"key": "x"}, "items": ["x"], "sessions": [1]};').encode(),
+                     (head + '{"items": 5};').encode(), (head + "[];").encode()):
+            with self.subTest(text):
+                (self.new / store.FILE).write_bytes(text)
+                hook.handle_prompt({"session_id": "s1"}, self.state)
+                self.assertIn('"%s" start|next|done' % self.task, self.post(self.sess_file))
+        (self.new / store.FILE).write_text(good, encoding="utf-8")
+
     def test_the_hub_line_covers_the_new_graph(self):
         self.post(self.sess_file)
         entry = {"folder": str(self.new), "hub": "h", "id": "abc"}

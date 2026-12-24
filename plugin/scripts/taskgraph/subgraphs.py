@@ -350,11 +350,15 @@ def local_parents(folder: Path) -> list[Path]:
 
 
 def below(folder: Path) -> list[tuple[Path, dict]]:
-    """The local subgraphs of the graph in `folder`, at any depth: (folder, graph), nearest first."""
+    """The local subgraphs of the graph in `folder`, at any depth: (folder, graph), nearest first.
+    A broken one counts as empty: a hook must go on without it."""
     def load(path: Path) -> dict:
         try:
-            return store.load(path)
-        except GraphError:
+            graph = store.load(path)
+            graph["task"]["key"]
+            return dict(graph, **{k: [x for x in graph.get(k) or [] if isinstance(x, dict)]
+                                  for k in ("items", "sessions")})
+        except (GraphError, OSError, ValueError, KeyError, TypeError, AttributeError):
             return {}
 
     found: list[tuple[Path, dict]] = []

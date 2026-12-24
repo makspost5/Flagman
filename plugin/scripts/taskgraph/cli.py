@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 import urllib.parse
 import webbrowser
 from pathlib import Path
@@ -728,7 +729,7 @@ def _cmd_extract(folder: Path, args: list[str], out, err) -> int:
     dry = "--dry-run" in args
     args = [a for a in args if a != "--dry-run"]
     for a in args:
-        if a.startswith("-"):  # a mistyped --dry-run must not move anything
+        if unicodedata.category(a[:1] or "x") == "Pd":  # a mistyped --dry-run must not move anything
             raise UsageError("extract has no option '%s'" % a)
     pos, _ = _parse_args(args, set(), min_pos=1, max_pos=2, cmd="extract")
     folder = Path(os.path.abspath(folder))
@@ -748,10 +749,11 @@ def _cmd_extract(folder: Path, args: list[str], out, err) -> int:
     if hidden:
         raise GraphError("the hub may hold answers for these items, and its files are not readable "
                          "here; nothing is changed") from PermissionError(".flagman")
+    settled = True
     if on_hub:
         from . import hubclient, hubhome, hubsync
         try:
-            hubsync.settle_now(folder, "flagman-fm/%s" % _plugin_version())
+            settled = hubsync.settle_now(folder, "flagman-fm/%s" % _plugin_version())
         except (hubclient.HubFailure, hubhome.HomeError) as exc:
             raise GraphError("the hub may hold answers for these items and fm cannot take them now "
                              "(%s); nothing is changed%s"
@@ -769,6 +771,9 @@ def _cmd_extract(folder: Path, args: list[str], out, err) -> int:
     out.write("\n".join(extract.lines(graph, got, new.name, on_hub)) + "\n")
     out.write("ok: extract %s: %d items to %s (rev %d); the graph before it is in %s.bak\n"
               % (gid, len(got.moved), new.name, graph["task"]["rev"], store.FILE))
+    if not settled:
+        err.write("warning: this graph was too big for the hub, so answers written there are not "
+                  "applied to the moved items; read them on the hub\n")
     _auto_publish(new, out, err)
     if on_hub and not _published(new):
         out.write("hub: %s is not on the hub; to publish it: fm hub publish %s\n"

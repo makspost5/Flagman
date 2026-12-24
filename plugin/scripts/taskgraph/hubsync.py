@@ -97,7 +97,9 @@ def _transient(exc: HubError) -> bool:
 
 
 def _later(exc: HubFailure) -> _Later:
-    return _Later(str(exc), getattr(exc, "retry_after", None))
+    later = _Later(str(exc), getattr(exc, "retry_after", None))
+    later.__cause__ = exc  # raised after the except: sandbox.blocked() looks for the first error
+    return later
 
 
 def _task_name(entry: dict) -> str:
@@ -673,9 +675,9 @@ def publish(args: list, cwd: str, root: str | None, out, err, user_agent: str) -
         _spawn_if_marked()
 
 
-def settle_now(folder: Path, user_agent: str) -> None:
+def settle_now(folder: Path, user_agent: str) -> bool:
     try:
-        _locked(settle)(folder, user_agent)
+        return _locked(settle)(folder, user_agent)
     finally:
         _spawn_if_marked()
 
@@ -768,15 +770,16 @@ class NotNow(HubFailure):
 TOO_BIG = ("too_many", "too_large")  # the graph as a whole is over a limit of the hub
 
 
-def settle(folder: Path, user_agent: str) -> None:
+def settle(folder: Path, user_agent: str) -> bool:
     """Send and take now what a published graph and the hub hold for each other, before items
     leave the graph: an answer or a move that came for one of them later would find no item.
     HubFailure (NotNow when it may pass) or HomeError when it cannot be done. A graph that is too
-    big for the hub is let through: fewer items are what helps it."""
+    big for the hub is let through, since fewer items are what helps it: False, for answers are
+    not applied to a graph the hub does not hold as it is."""
     graphs = hubstate.load_registry()
     entry = hubstate.find(graphs, folder)
     if entry is None:
-        return
+        return True
     config = _config()
     if entry.get("hub") != config["hub"]:
         raise HubFailure("%s is published on %s, and fm uses %s now"
@@ -795,7 +798,7 @@ def settle(folder: Path, user_agent: str) -> None:
     state = hubstate.load_state(gid) if valid_id(gid) else {}
     problem = entry.get("problem") or state.get("problem") or {}
     if problem.get("code") == "gone" or (refusal is not None and refusal.status == 404):
-        return  # a deleted graph has no answers
+        return True  # a deleted graph has no answers
     if problem.get("code") == "refused" and problem.get("hub_code") in TOO_BIG and state:
         state["problem"] = None  # the next sync tries again, with fewer items
         hubstate.save_state(gid, state)
@@ -803,6 +806,7 @@ def settle(folder: Path, user_agent: str) -> None:
         raise HubFailure(hubstate.describe_problem(problem, folder.name))
     if refusal is not None:
         raise HubFailure("the hub did not give what people wrote: %s" % refusal)
+    return not problem
 
 
 def _first_snapshot(folder: Path, context: dict) -> dict:

@@ -14,7 +14,7 @@ from tests import helpers
 from tests.fakehub import error
 from tests.test_hub_client import run
 from tests.test_hub_journal import JournalTestCase
-from taskgraph import cli, extract, hubstate, hubsync, model, store
+from taskgraph import cli, extract, hubclient, hubstate, hubsync, model, store
 from taskgraph.model import GraphError
 
 
@@ -104,7 +104,7 @@ class ExtractCommandTests(unittest.TestCase):
         self.assertEqual(self.files(), before)
         self.assertEqual(sorted(p.name for p in self.root.iterdir()), sorted([self.name, "taken"]))
 
-        for args in (("W2", "--dryrun"), ("W2", "--help"), ("-n", "W2")):
+        for args in (("W2", "--dryrun"), ("W2", "--help"), ("-n", "W2"), ("W2", "\u2014dry-run")):
             self.assertEqual(self.fm("extract", *args)[0], 2, args)
         self.assertEqual(self.files(), before)
 
@@ -246,7 +246,7 @@ class ExtractOnHubTests(JournalTestCase):
                         {"code": "refused", "hub_code": "too_large", "field": None, "message": "x"}):
             hubstate.save_state(self.gid, dict(state, problem=problem))
             with mock.patch.object(hubsync, "_push_graph"):
-                hubsync.settle(self.folder, "x")
+                self.assertFalse(hubsync.settle(self.folder, "x"))
         self.assertIsNone(hubstate.load_state(self.gid)["problem"], "the next sync sends it again")
         for problem in ({"code": "local", "message": "a secret", "why": "secret"},
                         {"code": "refused", "hub_code": "invalid", "field": None, "message": "x"}):
@@ -273,6 +273,18 @@ class ExtractOnHubTests(JournalTestCase):
             code, out, _ = self.fm("extract", "N", "moved-here", "--dry-run")
             self.assertEqual(code, 0)
             self.assertIn("hub: not readable in this sandbox", out)
+        self.assertFalse(self.new.exists())
+
+    def test_no_network_in_the_sandbox(self):
+        """With everything sent only the journal is asked for, and the message still says what helps."""
+        self.sync()
+        denied = hubclient.HubUnreachable("cannot reach the hub")
+        denied.__cause__ = PermissionError(1, "Operation not permitted")
+        with mock.patch.object(hubclient.Session, "request", side_effect=denied), \
+                mock.patch.dict(os.environ, {"CODEX_SANDBOX": "x"}):
+            code, _, err = self.fm("extract", "N", "moved-here")
+        self.assertEqual(code, 1)
+        self.assertIn("approval to leave the sandbox", err)
         self.assertFalse(self.new.exists())
 
     def test_a_command_approved_to_leave_the_sandbox(self):
