@@ -65,7 +65,7 @@
       need: function (stage, part) { return "— нужно «" + stage + "»" + (part ? ", частично" : ""); },
       dependents: "От него зависят", conflicts: "Конфликты", details: "Описание", links: "Ссылки",
       task: "Задача", pr: "PR", noTask: "нет ссылки", noPr: "ещё нет", group: "Группа", sessionRow: "Сессия",
-      copyAgent: "Скопировать для агента", copied: "Скопировано", copyText: "Показать текст",
+      progress: "Ход работы", copyAgent: "Скопировать для агента", copied: "Скопировано", copyText: "Показать текст",
       copyFailed: "Не удалось скопировать: текст выделен, нажмите Ctrl+C",
       lone: "Без связей", foldDone: function (n) { return "Готово: " + n; },
       waitsFor: "ждёт: ",
@@ -159,7 +159,7 @@
       need: function (stage, part) { return "— needs “" + stage + "”" + (part ? ", partly" : ""); },
       dependents: "Needed by", conflicts: "Conflicts", details: "Description", links: "Links",
       task: "Task", pr: "PR", noTask: "no link", noPr: "not yet", group: "Group", sessionRow: "Session",
-      copyAgent: "Copy for the agent", copied: "Copied", copyText: "Show the text",
+      progress: "Progress", copyAgent: "Copy for the agent", copied: "Copied", copyText: "Show the text",
       copyFailed: "Could not copy: the text is selected, press Ctrl+C",
       lone: "Not linked", foldDone: function (n) { return "Done: " + n; },
       waitsFor: "waits for: ",
@@ -1174,7 +1174,7 @@
     return [rows.length ? h("dl", { class: "facts" }, rows) : null,
       it.details && it.details.length ? [h("h4", null, tr.details), it.details.map(function (d) { return h("p", { class: "text" }, d); })] : null,
       text ? agentBlock(text) : null,
-      it.summary ? h("p", { class: "text" }, it.summary) : null];
+      it.summary ? [h("h4", null, tr.progress), h("p", { class: "text" }, it.summary)] : null];
   }
 
   // The text the owner gives to an agent, or null: fm changes only one's own graph, nobody takes
