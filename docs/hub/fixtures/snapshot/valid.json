@@ -48,5 +48,10 @@
   "name": "an item that shows a subgraph",
   "endpoint": "PUT snapshot",
   "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group"}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}], "sub": "k7q2m9x4p1ab"}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}}
+ },
+ {
+  "name": "a frame that waits for another",
+  "endpoint": "PUT snapshot",
+  "request": {"base_rev": 3, "snapshot": {"version": 1, "lang": "en", "task": {"key": "T-1", "title": "Task", "rev": 3}, "stages": ["plan", "code", "done"], "groups": [{"id": "G", "title": "Group", "frame": 1}, {"id": "H", "title": "Next", "frame": 1, "after": ["G"]}], "sessions": [{"id": "S1", "name": "one", "queue": ["A1"]}], "items": [{"id": "A1", "title": "First", "group": "G", "session": "S1", "stage": 0, "status": "doing", "links": [{"label": "PR", "href": "https://git.example.com/pr/1"}]}, {"id": "A2", "title": "Second", "stage": -1, "status": "todo", "deps": [{"id": "A1"}]}], "conflicts": [{"a": "A1", "b": "A2", "why": "same file"}], "history": [{"rev": 3, "at": "2026-12-08T10:00:00", "msg": "add A2"}]}}
  }
 ]

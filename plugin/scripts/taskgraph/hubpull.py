@@ -160,6 +160,18 @@ def to_local(snapshot: dict, old: dict | None, sent: dict | None = None) -> dict
     return graph
 
 
+def keep_frames(graph: dict, old: dict | None) -> None:
+    """The frames of `old` for the groups `graph` still has."""
+    framed = model.frames(old or {})
+    groups = [g for g in graph.get("groups") or [] if g.get("id") in framed]
+    ids = {g["id"] for g in groups}
+    for g in groups:
+        g["frame"] = 1
+        after = [a for a in framed[g["id"]].get("after") or [] if a in ids]
+        if after:
+            g["after"] = after
+
+
 without_nulls = hubprep.without_nulls
 
 
@@ -239,15 +251,18 @@ def _pull(folder: Path, gid: str | None, link: str | None, overwrite: bool, out,
     context = hubsync._context()
 
     text = _read(folder) if folder.is_dir() else None
+    state = hubstate.load_state(gid) if entry is not None else {}
+    # an older hub got this graph without frames: compared without them, and they stay here
+    hidden = bool(state.get("frames_hidden")) and not hubprep.has_frames(clean)
     old, sent, mine = None, None, None
     if text is not None:
         try:
             old = model.parse(text)
-            sent = hubprep.prepare(old, context, scan=False)  # compared, never sent
+            sent = hubprep.prepare(hubprep.without_frames(old) if hidden else old, context,
+                                   scan=False)  # compared, never sent
             mine = hubprep.content_hash(sent)
         except (GraphError, hubprep.PrepareError):
             pass  # unreadable or not sendable: it is the hub's version only with --overwrite
-    state = hubstate.load_state(gid) if entry is not None else {}
     unchanged = entry is not None and mine is not None and mine == state.get("sent") \
         and not state.get("put")  # nothing written here since the last snapshot sent
     ahead = text is not None and mine != theirs and not unchanged  # the hub lacks some of ours
@@ -265,6 +280,8 @@ def _pull(folder: Path, gid: str | None, link: str | None, overwrite: bool, out,
     up_to_date = entry is not None and mine == theirs and state.get("rev") == rev \
         and not state.get("problem") and not state.get("put")
     graph = to_local(clean, old, sent)
+    if hidden:
+        keep_frames(graph, old)
     problems = model.validate(graph)
     if problems:
         raise HubFailure("the hub's version cannot be written as a graph: %s"

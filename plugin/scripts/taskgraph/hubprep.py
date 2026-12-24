@@ -233,6 +233,25 @@ def hub_links(local: dict) -> dict:
     return dict(local, items=out)
 
 
+FRAME_FIELDS = ("frame", "after")  # of a group; protocol feature "group_frames"
+
+
+def has_frames(local: dict) -> bool:
+    groups = local.get("groups")
+    return isinstance(groups, list) and any(
+        isinstance(g, dict) and any(k in g for k in FRAME_FIELDS) for g in groups)
+
+
+def without_frames(local: dict) -> dict:
+    """The graph for a hub that does not know frames: groups lose `frame` and `after`.
+    A shallow copy; the graph passed in is not changed."""
+    if not has_frames(local):
+        return local
+    return dict(local, groups=[
+        {k: v for k, v in g.items() if k not in FRAME_FIELDS} if isinstance(g, dict) else g
+        for g in local["groups"]])
+
+
 def prepare(local: dict, context: dict, base_rev: int | None = None,
             scan: bool = True) -> dict:
     """The snapshot fm sends for a local graph, or PrepareError. base_rev None measures the

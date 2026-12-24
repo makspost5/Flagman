@@ -127,7 +127,7 @@ func handleInfo(version, baseURL string) http.HandlerFunc {
 			API:        API,
 			HubVersion: version,
 			BaseURL:    base,
-			Features:   []string{"item_moves"}, // protocol "Moves from the web"
+			Features:   []string{"item_moves", "group_frames"}, // protocol "GET /api/v1/info"
 			Limits: limits{
 				RequestBytes:   api.SmallBody,
 				SnapshotBytes:  snapshotBytes,

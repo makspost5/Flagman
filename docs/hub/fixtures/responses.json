@@ -5,7 +5,7 @@
    "api": 1,
    "hub_version": "2.0.0",
    "base_url": "https://hub.example.com",
-   "features": ["item_moves"],
+   "features": ["item_moves", "group_frames"],
    "limits": {
     "request_bytes": 65536,
     "snapshot_bytes": 1048576,

@@ -30,7 +30,9 @@
      "fields": {
       "id": {"type": "string", "min": 1, "max": 64},
       "title": {"type": "string", "max": 500, "cut": true},
-      "estimate": {"type": "string", "max": 100, "cut": true}
+      "estimate": {"type": "string", "max": 100, "cut": true},
+      "frame": {"type": "int", "enum": [1]},
+      "after": {"type": "list", "max": 200, "unique": true, "of": {"type": "string", "min": 1, "max": 64, "ref": "groups"}}
      }
     }
    },

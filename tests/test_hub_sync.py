@@ -875,6 +875,79 @@ class SubgraphSyncTests(SyncTestCase):
         self.assertIsNone(self.state()["problem"])
 
 
+class FrameTests(SyncTestCase):
+    """Frames of groups go only to a hub that names them in `features`."""
+
+    def setUp(self):
+        super().setUp()
+        self.assertEqual(self.fm("group", "H", "title=Next", "after=G")[0], 0)
+
+    def infos(self) -> int:
+        return sum(r["route"] == "GET /api/v1/info" for r in self.fake.requests)
+
+    def old_hub(self) -> None:
+        self.fake.answer("GET /api/v1/info", (200, dict(load_info(), features=["item_moves"])))
+
+    def frames(self) -> list:
+        groups = self.graph_hub.graphs[self.entry()["id"]]["snapshot"]["groups"]
+        return [(g["id"], g.get("frame"), g.get("after")) for g in groups]
+
+    def said(self) -> list:
+        return ["does not show the frames" in text for text in
+                (self.fm("show")[1], run(["hub", "status"])[1])]
+
+    def test_a_hub_that_knows_frames_gets_them(self):
+        self.publish()
+        self.assertEqual(self.frames(), [("G", 1, None), ("H", 1, ["G"])])
+        self.assertEqual(self.said(), [False, False])
+        asked, sent = self.infos(), len(self.puts())
+        hubstate.mark(self.folder)
+        self.sync()
+        self.assertEqual((self.infos(), len(self.puts())), (asked, sent), "nothing new")
+
+    def test_an_older_hub_gets_the_graph_without_frames_until_it_is_updated(self):
+        self.old_hub()
+        self.publish()
+        self.assertEqual(self.frames(), [("G", None, None), ("H", None, None)])
+        self.assertEqual(self.said(), [True, True])
+        self.old_hub()
+        self.fm("start", "3")
+        self.sync()
+        self.assertEqual(self.graph_hub.graphs[self.entry()["id"]]["snapshot"]["items"][2]["status"],
+                         "doing", "the graph stays in sync")
+        self.assertIsNone(self.state()["problem"])
+        sent = len(self.puts())
+        self.old_hub()
+        hubstate.mark(self.folder, "pull")
+        self.sync()
+        self.assertEqual(len(self.puts()), sent, "nothing new")
+        self.assertEqual(self.said(), [True, True])
+        hubstate.mark(self.folder, "pull")  # any later sync finds the updated hub
+        self.sync()
+        self.assertEqual(self.frames(), [("G", 1, None), ("H", 1, ["G"])])
+        self.assertEqual(self.said(), [False, False])
+        self.assertEqual([g.get("frame") for g in store.load(self.folder)["groups"]], [1, 1])
+
+    def test_an_unreachable_hub_is_asked_again(self):
+        self.publish()
+        self.fake.answer("GET /api/v1/info", error(503, "unavailable"))
+        self.fm("start", "3")
+        self.sync()
+        self.assertTrue(hubstate.in_backoff())
+        self.assertIsNone(self.state()["put"])
+        hubstate.save_backoff(None)
+        self.sync()
+        self.assertEqual(self.frames(), [("G", 1, None), ("H", 1, ["G"])])
+
+    def test_a_graph_without_frames_asks_nothing(self):
+        self.fm("group", "H", "after=", "frame=off")
+        self.fm("group", "G", "frame=off")
+        self.publish()
+        self.fm("start", "3")
+        self.sync()
+        self.assertEqual(self.infos(), 0)
+
+
 class SubTargetCheckTests(SyncTestCase):
     """`fm sub` asks the hub once whether a hub graph exists, and refuses this graph itself."""
 
