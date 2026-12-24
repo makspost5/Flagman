@@ -82,12 +82,13 @@
   };
 
   // The size of a card and the baselines of its text, shared by the graph and the preview.
-  // cards: the current choice, or "l" to compare with the largest card.
+  // cards: the current choice, or "l" to compare with the largest card. fill: how much a card
+  // shows, or "lone" for an item nothing is linked to: two lines of title and no bottom row.
   window.fmCard = function (cards, fill, vertical) {
     const delta = cards === "s" ? -1 : cards === "l" ? 1 : 0;
-    const large = cards === "l", full = fill === "full", brief = fill === "brief";
+    const large = cards === "l", full = fill === "full", lone = fill === "lone", brief = lone || fill === "brief";
     const [title, note] = cardFonts(cards);
-    const count = (full ? 2 : 1) + (large ? 1 : 0), step = title.size * 1.25;
+    const count = lone ? 2 : (full ? 2 : 1) + (large ? 1 : 0), step = title.size * 1.25;
     const width = vertical ? 194 + 34 * delta : 212 + 36 * delta;
     const top = Math.round(note.size + 7);
     const foot = brief ? 7 : 14 + note.size * .75; // the row of stages and status under the title
