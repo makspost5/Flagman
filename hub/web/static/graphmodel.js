@@ -251,6 +251,108 @@
     return box;
   }
 
+  // What changes when a group becomes a graph of its own (fm TASK extract): the rule of extract.py for
+  // showing it beforehand, checked by the same fixtures/extract-cases.json. The moved items, the
+  // dependencies that go along, the frames the group comes after, the links across the border as
+  // {a, b, stage} (a waits for b), the conflicts across it, the items somebody works on. cycle: the
+  // chain [{id, frame}] when the subgraph would wait for itself, which fm refuses.
+  function extractPlan(graph, gid) {
+    const items = graph.items || [], inner = items.filter(function (it) { return it.group === gid; });
+    const moved = new Set(inner.map(function (it) { return it.id; })), all = frames(graph);
+    const shared = [], stricter = [], conflicts = [];
+    let inside = 0;
+    items.forEach(function (it) {
+      (it.deps || []).forEach(function (d) {
+        const link = { a: it.id, b: d.id, stage: d.stage == null ? null : d.stage };
+        if (moved.has(it.id)) { if (moved.has(d.id)) inside++; else shared.push(link); } else if (moved.has(d.id)) stricter.push(link);
+      });
+    });
+    (graph.conflicts || []).forEach(function (c) {
+      if (moved.has(c.a) !== moved.has(c.b)) conflicts.push(moved.has(c.a) ? { a: c.a, b: c.b } : { a: c.b, b: c.a });
+    });
+    return { moved: inner, inside: inside, waves: all.has(gid) ? after(all.get(gid), all) : [], shared: shared, stricter: stricter,
+      conflicts: conflicts, cycle: wayBack(items, moved, all),
+      doing: inner.filter(function (it) { return ["doing", "review", "wait-me"].indexOf(it.status) >= 0; }) };
+  }
+  // The shortest way that leaves the moved items and comes back to them, over dependencies and frames.
+  function wayBack(items, moved, all) {
+    const byId = new Map(items.map(function (it) { return [it.id, it]; })), seen = new Set(), queue = [];
+    const go = function (id, frame, from) {
+      const key = (frame ? "f" : "i") + id;
+      if (!seen.has(key) && (frame ? all : byId).has(id)) { seen.add(key); queue.push({ id: id, frame: frame, from: from }); }
+    };
+    items.forEach(function (it) {
+      if (moved.has(it.id)) (it.deps || []).forEach(function (d) { if (!moved.has(d.id)) go(d.id, false, { id: it.id, frame: false, from: null }); });
+    });
+    for (let i = 0; i < queue.length; i++) {
+      let at = queue[i];
+      if (!at.frame && moved.has(at.id)) {
+        const chain = [];
+        for (; at; at = at.from) chain.unshift({ id: at.id, frame: at.frame });
+        return chain;
+      }
+      if (at.frame) all.get(at.id).items.forEach(function (it) { go(it.id, false, at); });
+      else {
+        const it = byId.get(at.id);
+        (it.deps || []).forEach(function (d) { go(d.id, false, at); });
+        if (all.has(it.group)) after(all.get(it.group), all).forEach(function (id) { go(id, true, at); });
+      }
+    }
+    return null;
+  }
+
+  const MOVE = {
+    ru: {
+      head: "Вынести в подграф", go: "Уйдут", to: "Куда", next: "новый граф рядом с этим",
+      here: "Здесь", stand: "один пункт, его статус считается по подграфу",
+      inside: (n) => ["Связи между ними: " + n, "Сохранятся как есть."],
+      shared: ["Станут общими", "Их будет ждать весь подграф, а в нём самом их не видно."],
+      stricter: ["Станут строже", "Будут ждать весь подграф."], conflicts: ["Конфликты", "Перейдут на пункт, который останется здесь."],
+      doing: ["Сейчас в работе", "Старая команда ответит, в каком графе пункт теперь."],
+      waits: (a, b) => a + " ждёт " + b, group: (name) => "группу «" + name + "»",
+      stop: ["Вынести нельзя", "Подграф ждал бы сам себя."],
+      ask: (title, key) => "Вынеси группу «" + title + "» графа" + (key && " " + key) + " в подграф. Сначала покажи мне, что изменится:",
+      then: "Когда я соглашусь, вынеси:", last: "Потом скажи, какие сессии надо предупредить о новых командах."
+    },
+    en: {
+      head: "Move to a subgraph", go: "Moves", to: "Where", next: "a new graph next to this one",
+      here: "Stays", stand: "one item, its status follows the subgraph",
+      inside: (n) => ["Dependencies between them: " + n, "They stay as they are."],
+      shared: ["Become common", "The whole subgraph waits for them, and it does not show them."],
+      stricter: ["Become stricter", "They wait for the whole subgraph."], conflicts: ["Conflicts", "They move to the item that stays here."],
+      doing: ["In progress now", "The old command answers which graph the item is in now."],
+      waits: (a, b) => a + " waits for " + b, group: (name) => "group \u201c" + name + "\u201d",
+      stop: ["It cannot move", "The subgraph would wait for itself."],
+      ask: (title, key) => "Move the group \u201c" + title + "\u201d of the graph" + (key && " " + key) + " to a subgraph. First show me what changes:",
+      then: "When I agree, move it:", last: "Then tell me which sessions need to know about the new commands."
+    }
+  };
+  // The card "Move to a subgraph" of a group: {head, title, facts: [[name, text]], parts: [{kind, title,
+  // note, rows}], text}. kind: "ok", "warn" or "stop"; text is for an agent, "" when fm would refuse.
+  // o: {graph, gid, lang, task}, task as in agentText.
+  function extractCard(o) {
+    const t = MOVE[o.lang] || MOVE.en, p = extractPlan(o.graph, o.gid), key = String((o.graph.task || {}).key || "");
+    const titles = new Map((o.graph.groups || []).map(function (g) { return [g.id, g.title || g.id]; }));
+    const title = titles.get(o.gid) || o.gid, stages = o.graph.stages || [], parts = [];
+    const part = function (kind, words, rows) { parts.push({ kind: kind, title: words[0], note: words[1], rows: rows }); };
+    const waits = function (l) { return t.waits(l.a, l.b + (l.stage === null ? "" : "@" + (stages[l.stage] || l.stage))); };
+    if (p.cycle) {
+      const name = function (n) { return n.frame ? t.group(titles.get(n.id)) : n.id; };
+      part("stop", t.stop, p.cycle.slice(1).map(function (n, i) { return t.waits(name(p.cycle[i]), name(n)); }));
+      return { head: t.head, title: title, facts: [], parts: parts, text: "" };
+    }
+    if (p.inside) part("ok", t.inside(p.inside), []);
+    const common = p.shared.map(waits).concat(p.waves.map(function (id) { return t.waits(title, t.group(titles.get(id))); }));
+    if (common.length) part("warn", t.shared, common);
+    if (p.stricter.length) part("warn", t.stricter, p.stricter.map(waits));
+    if (p.conflicts.length) part("warn", t.conflicts, p.conflicts.map(function (c) { return c.a + " / " + c.b; }));
+    if (p.doing.length) part("warn", t.doing, [p.doing.map(function (it) { return it.id; }).join(", ")]);
+    const fm = "  fm " + word(o.task || key || (TEXT[o.lang] || TEXT.en).folder) + " extract " + word(o.gid);
+    return { head: t.head, title: title, parts: parts,
+      facts: [[t.go, p.moved.map(function (it) { return it.id; }).join(", ")], [t.to, t.next], [t.here, t.stand]],
+      text: [t.ask(title, key), fm + " --dry-run", t.then, fm, t.last].join("\n") };
+  }
+
   // An orthogonal polyline through flow-coordinate points [u, v], corners rounded by up to R.
   function ortho(pts, xy, R) {
     const p = pts.filter(function (q, i) { return i === 0 || q[0] !== pts[i - 1][0] || q[1] !== pts[i - 1][1]; });
@@ -668,5 +770,5 @@
   }
 
   window.fmGraph = { linkInfo: linkInfo, linkInfos: linkInfos, agentText: agentText, loneItems: loneItems,
-    frames: frames, frameState: frameState, frameWords: frameWords, scene: scene };
+    frames: frames, frameState: frameState, frameWords: frameWords, extractPlan: extractPlan, extractCard: extractCard, scene: scene };
 })();

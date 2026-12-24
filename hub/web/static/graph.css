@@ -175,9 +175,9 @@ svg .cflabel { paint-order: stroke; stroke: var(--canvas); stroke-width: 4; }
 svg .ftitle { font-weight: 650; font-size: calc(14px * var(--gf)); } svg .fcount { font-size: calc(12px * var(--gf)); fill: var(--muted); font-variant-numeric: tabular-nums; }
 svg .ftitle, svg .fcount { paint-order: stroke; stroke: var(--canvas); stroke-width: 5; stroke-linejoin: round; }
 svg .f-blocked .ftitle { fill: var(--muted); } svg .f-done .ftitle { fill: var(--done); }
-.frameFold, .frameHead.folded { cursor: pointer; }
-.frameFold rect, .fhit { fill: transparent; } .frameFold:hover rect, .frameFold:focus-visible rect { fill: var(--soft); }
-.frameFold path { fill: none; stroke: var(--muted); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.frameFold, .frameMove, .frameHead.folded { cursor: pointer; }
+.frameFold rect, .frameMove rect, .fhit { fill: transparent; } :is(.frameFold, .frameMove):is(:hover, :focus-visible) rect { fill: var(--soft); }
+.frameFold path, .frameMove path { fill: none; stroke: var(--muted); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .edge.wave { stroke-width: calc(var(--edge-w) + .9px); opacity: calc(var(--edge-op) + .35); } .edge.wave.dim { opacity: .15; } .edge.wave.hl { opacity: 1; }
 .edge.extra:not(.hl) { display: none; }
 .gate { fill: none; stroke: var(--wait); stroke-width: 4; stroke-linecap: round; }
@@ -202,7 +202,7 @@ svg .f-blocked .ftitle { fill: var(--muted); } svg .f-done .ftitle { fill: var(-
 .detail ul { margin: 0; padding-left: 16px; } .detail li { margin: 2px 0; overflow-wrap: anywhere; }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 5px 18px; margin: 12px 0; padding: 10px 0; border-block: 1px solid var(--line); }
 .facts dt { color: var(--muted); } .facts dd { margin: 0; overflow-wrap: anywhere; }
-.detail p.text { margin: 0 0 6px; }
+.detail p.text { margin: 0 0 6px; } .detail h4 + p.muted { margin: 0 0 4px; }
 .agent { margin: 12px 0; } .agent .copy { width: 100%; border: 1px solid var(--line); font-weight: 600; padding: 7px 10px; }
 .agent summary { cursor: pointer; color: var(--muted); font-size: 12px; margin-top: 6px; }
 .agent pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 ui-monospace, monospace; background: var(--soft); border-radius: 8px; padding: 9px 11px; margin: 6px 0 0; }
@@ -260,7 +260,7 @@ svg .pending .nstate { fill: var(--wait); font-weight: 600; }
 }
 
 .detail.writing { width: clamp(345px,28vw,395px); padding: 0; scrollbar-gutter: auto; overflow: hidden; }
-.detail.writing>:not(.notebook), .detail:not(.writing)>.notebook { display: none; }
+.detail.writing>:not(.notebook), .detail:not(.writing)>.notebook, .detail.moving>:not(.moveCard), .detail:not(.moving)>.moveCard { display: none; }
 .notebook { display: flex; flex-direction: column; height: 100%; overflow: auto; font-size: 13px; }
 .nbHead, .scope, .sendRow, .jump, .itemNotes, .backTo { display: flex; align-items: center; gap: 8px; }
 .nbHead { padding: 14px 14px 7px 18px; font-size: 16px; letter-spacing: -.02em; }
