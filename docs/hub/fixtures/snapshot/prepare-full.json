@@ -41,12 +41,17 @@
    {
     "id": "API",
     "title": "Payments API",
-    "estimate": "3d"
+    "estimate": "3d",
+    "frame": 1
    },
    {
     "id": "WEB",
     "title": "Checkout page",
-    "estimate": 2
+    "estimate": 2,
+    "frame": 1,
+    "after": [
+     "API"
+    ]
    }
   ],
   "sessions": [
@@ -230,11 +235,16 @@
    {
     "id": "API",
     "title": "Payments API",
-    "estimate": "3d"
+    "estimate": "3d",
+    "frame": 1
    },
    {
     "id": "WEB",
-    "title": "Checkout page"
+    "title": "Checkout page",
+    "frame": 1,
+    "after": [
+     "API"
+    ]
    }
   ],
   "sessions": [

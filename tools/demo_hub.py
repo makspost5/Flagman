@@ -8,13 +8,16 @@ that data; what a visitor changes stays in their browser tab.
 """
 from __future__ import annotations
 
+import contextlib
 import io
 import json
+import os
 import re
 import shlex
 import shutil
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = ROOT / "hub" / "web" / "static"
@@ -25,6 +28,14 @@ ENTRY_GAP = 3     # minutes between the entries after one revision
 CONTEXT = {"os": "posix", "home": "/home/demo", "hosts": [], "fqdn": ""}
 KINDS = {"decision", "question", "answer", "handoff", "blocker", "comment"}
 GRAPH_ID = re.compile(r"^[a-z0-9]{1,64}$")
+
+
+@contextlib.contextmanager
+def empty_home(tmp: str):
+    """Run fm as someone who has never set it up. With a hub, fm publishes each new graph by itself:
+    the made-up graphs of the demo would land on the hub of whoever builds it."""
+    with mock.patch.dict(os.environ, HOME=tmp, USERPROFILE=tmp):
+        yield
 
 
 def parse(text: str) -> tuple[list[dict], list[dict]]:
@@ -103,7 +114,7 @@ def _snapshots(g: dict, demo_frames: list[dict]) -> list[dict]:
             raise ValueError("hub.txt: the demo scenario has fewer than %d steps" % g["replay"])
     else:
         locals_ = []
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, empty_home(tmp):
             folder = Path(tmp) / ".tasks" / g["key"]
             folder.mkdir(parents=True)
             for rev in g["revs"]:

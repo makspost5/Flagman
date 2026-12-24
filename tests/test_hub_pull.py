@@ -10,6 +10,7 @@ from pathlib import Path
 from tests.test_hub_client import TOKENS, run
 from tests import helpers
 from tests.test_hub_journal import JournalTestCase
+from tests.test_hub_sync import load_info
 from taskgraph import hubhome, hubjournal, hubprep, hubpull, hubstate, model, store
 
 
@@ -320,6 +321,50 @@ class PullPublishedTests(PullCase):
         self.assertEqual(items["3"]["summary"], "see " + home_path)
         self.assertEqual(items["3"]["links"], [{"label": "plan", "href": "docs/plan.md"}])
         self.assertEqual(items["4"]["summary"], "from the other machine")
+
+    def test_frames_an_older_hub_does_not_hold_stay_here(self):
+        info = (200, dict(load_info(), features=["item_moves"]))
+        run([str(self.folder), "group", "H", "after=G"])
+        self.fake.answer("GET /api/v1/info", info)
+        self.sync()
+        self.assertNotIn("frame", self.hub_graph()["snapshot"]["groups"][0])
+
+        self.change_on_hub("from the other machine")
+        code, _, err = self.pull(self.folder)
+        self.assertEqual((code, err), (0, ""))
+        graph = store.load(self.folder)
+        self.assertEqual(graph["items"][2]["summary"], "from the other machine")
+        self.assertEqual([(g["id"], g.get("frame"), g.get("after")) for g in graph["groups"]],
+                         [("G", 1, None), ("H", 1, ["G"])])
+        hubstate.mark(self.folder)
+        self.sync()  # the hub was updated
+        self.assertEqual(self.hub_graph()["snapshot"]["groups"][1].get("after"), ["G"])
+        self.assertIsNone(self.state()["problem"])
+
+    def test_frames_the_hubs_version_lacks_are_named(self):
+        run([str(self.folder), "group", "H", "after=G"])
+        self.sync()
+        for g in self.hub_graph()["snapshot"]["groups"]:  # an older fm sent it from elsewhere
+            g.pop("frame", None)
+            g.pop("after", None)
+        self.change_on_hub("from the other machine")
+        code, _, err = self.pull(self.folder)
+        self.assertEqual(code, 0)
+        self.assertIn("no frame for G, H", err)
+        self.assertEqual(model.frames(store.load(self.folder)), {})
+
+    def test_frames_kept_here_that_do_not_go_with_the_hubs_version(self):
+        for args in (["group", "H", "after=G"], ["add", "9", "Next", "group=H"]):
+            self.assertEqual(run([str(self.folder), *args])[0], 0)
+        self.fake.answer("GET /api/v1/info", (200, dict(load_info(), features=["item_moves"])))
+        self.sync()
+        self.hub_graph()["snapshot"]["items"][2]["deps"] = [{"id": "9"}]
+        self.change_on_hub("from the other machine")
+        before = store.load(self.folder)
+        code, _, err = self.pull(self.folder, "--overwrite")
+        self.assertEqual(code, 1)
+        self.assertIn("does not go with the frames of the groups here", err)
+        self.assertEqual(store.load(self.folder), before)
 
     def test_nothing_new_on_the_hub(self):
         code, out, err = self.pull(self.folder)

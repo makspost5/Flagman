@@ -21,6 +21,7 @@ same pull request.
 | `entries/cases.json` | Entry requests against one graph state (`state`): `valid` with the stored entry the hub returns, `invalid` with the error. `channel` is `agent` (bearer token) or `web` (session cookie); `owner` tells whether the caller owns the graph. A case has one problem unless `problems` says how many; then the first in the protocol's order of checks answers. | Accepted or answered with that error. | |
 | `wait-since.json` | A sequence of snapshots and entries with the expected `wait_since` and the items that count as answered after each step. | `wait_since` after each step. | Which answers move an item out of `wait-me`. |
 | `subgraph-status.json` | Items of a subgraph (`status`, `stage`; a missing `stage` is -1) and the status its parent's item shows, with the counts (`want`). | The status rule of a subgraph. | The same rule (`sub_status`). |
+| `frame-states.json` | Groups and items (stages `plan`, `done`), the state every item shows (`states`) and the frames that are closed (`closed`). The hub's server does not work this out: its page does, with the frame rules of `graphmodel.js`, which `tests/test_page.py` runs in the local page. | | The same rule (`item_states`). |
 | `responses.json` | Example responses by endpoint: `status`, `headers` and `body`. Seq numbers, times, ids and tokens are examples. | Responses have the same fields and types. | The fake hub in the client tests serves them. |
 
 Values in `stored` and in `responses.json` that the hub sets (`seq`, `created_at`, ids,

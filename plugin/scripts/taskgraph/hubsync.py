@@ -225,6 +225,19 @@ def _hub_version(sess: hubclient.Session) -> str | None:
     return hubclient.clean(version, 100) if isinstance(version, str) else None
 
 
+def _takes_frames(sess: hubclient.Session) -> bool:
+    """Whether the hub knows the frames of groups (protocol feature "group_frames")."""
+    try:
+        features = (sess.request("GET", "/api/v1/info")[1] or {}).get("features")
+    except HubUnreachable as exc:
+        raise _later(exc) from None
+    except HubError as exc:
+        if _transient(exc):
+            raise _later(exc) from None
+        return False
+    return isinstance(features, list) and "group_frames" in features
+
+
 def _old_hub_problem(sess: hubclient.Session) -> dict:
     """The hub does not know `sub`: stop the graph until the hub or this plugin changes,
     rather than send the same snapshot to be refused after every write."""
@@ -430,11 +443,19 @@ def _push_graph(sess: hubclient.Session, entry: dict, graphs: list, context: dic
     try:
         local = store.load(Path(entry["folder"]))
         snapshot = hubprep.prepare(local, context, base_rev=state["rev"])
+        digest = hubprep.content_hash(snapshot)
+        # an older hub gets the graph without frames; fm show and fm hub status say so
+        hidden = hubprep.has_frames(local) and digest != state.get("sent") \
+            and not _takes_frames(sess)
+        if hidden:
+            snapshot = hubprep.prepare(hubprep.without_frames(local), context,
+                                       base_rev=state["rev"])
+            digest = hubprep.content_hash(snapshot)
+        state["frames_hidden"] = hidden
     except (GraphError, hubprep.PrepareError) as exc:
         state["problem"] = {"code": "local", "message": str(exc)}
         hubstate.save_state(gid, state)
         return
-    digest = hubprep.content_hash(snapshot)
     if state.get("problem") or digest != state.get("sent"):
         state["problem"] = None
     if digest == state.get("sent"):
@@ -698,7 +719,7 @@ def _publish(folder: Path, overwrite: bool, out, err, user_agent: str,
         pass  # the publish itself finds out; the statuses come with a later sync
     if entry is None:
         try:
-            snapshot = hubprep.prepare(store.load(folder), context)
+            snapshot = _first_snapshot(folder, context)
         except hubprep.PrepareError as exc:
             err.write("error: %s\n" % exc)
             return 1
@@ -724,6 +745,12 @@ def _publish(folder: Path, overwrite: bool, out, err, user_agent: str,
     _mark_parents(folder)
     _say(out, "ok: %s is on the hub: %s" % (name, entry["url"]))
     return 0
+
+
+def _first_snapshot(folder: Path, context: dict) -> dict:
+    """What a publish stores and sends first. Without frames, since nobody has asked the hub
+    yet whether it knows them: the sync that follows at once asks, and sends them."""
+    return hubprep.prepare(hubprep.without_frames(store.load(folder)), context)
 
 
 def _new_entry(folder: Path, hub: str, snapshot: dict) -> dict:
@@ -811,7 +838,7 @@ def _queue(folder: Path, hub: str) -> None:
     graphs = hubstate.load_registry()
     if hubstate.find(graphs, folder) is not None:
         return
-    snapshot = hubprep.prepare(store.load(folder), _context())
+    snapshot = _first_snapshot(folder, _context())
     graphs.append(_new_entry(folder, hub, snapshot))
     hubstate.save_registry(graphs)
     hubstate.mark(folder)
@@ -907,6 +934,8 @@ def _status_lines(entry: dict, hub: str) -> list:
             lines.append("  changes waiting to be sent")
         if state.get("problem"):
             lines.append("  " + hubstate.describe_problem(state["problem"], name))
+        elif state.get("frames_hidden"):
+            lines.append("  " + hubstate.FRAMES_HIDDEN)
     return lines
 
 

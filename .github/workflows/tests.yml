@@ -44,7 +44,8 @@ jobs:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
     needs: changes
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    # a browser takes seconds to start on the Windows runners, and every page test starts one
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}

@@ -51,15 +51,21 @@ entry D3 question sam agent: Kubernetes is in the admin guide already; link to i
 graph MOB-3 id=mob3 owner=nora ago=55
 > plan
 fm MOB-3 init "Push notifications in the mobile app"
-fm MOB-3 add M1 "Notification service" stage=1 status=doing
-fm MOB-3 add M2 "iOS client" after=M1
-fm MOB-3 add M3 "Android client" after=M1
-fm MOB-3 add M4 "Settings screen" after=M2,M3
-fm MOB-3 add M5 "Rollout to 10%" after=M4
+fm MOB-3 group W1 title="Wave 1. Service" frame=on
+fm MOB-3 group W2 title="Wave 2. Apps" after=W1
+fm MOB-3 group W3 title="Wave 3. Rollout" after=W2
+fm MOB-3 add M1 "Notification service" group=W1 stage=1 status=doing
+fm MOB-3 add M2 "Push certificates" group=W1 stage=1 status=doing
+fm MOB-3 add M3 "iOS client" group=W2
+fm MOB-3 add M4 "Android client" group=W2
+fm MOB-3 add M5 "Settings screen" group=W2 after=M3,M4
+fm MOB-3 add M6 "Rollout to 10%" group=W3
+fm MOB-3 add M7 "Rollout to everyone" group=W3 after=M6
 > the service is done
 fm MOB-3 done M1 summary="deployed to staging"
-fm MOB-3 start M2
+fm MOB-3 done M2
 fm MOB-3 start M3
+fm MOB-3 start M4
 
 graph CI-12 id=ci12 owner=ivan ago=200
 > plan

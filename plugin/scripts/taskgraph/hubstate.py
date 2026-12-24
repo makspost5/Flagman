@@ -320,6 +320,10 @@ def signed_in_since(back: dict) -> bool:
 # ---------------------------------------------------------------- what fm show says
 
 
+FRAMES_HIDDEN = ("the hub is older than this plugin and does not show the frames of groups, nor "
+                 "that their items wait; update the hub (the next sync then sends them)")
+
+
 def describe_problem(problem: dict, task: str) -> str:
     code = problem.get("code")
     if code == "conflict":
@@ -369,6 +373,8 @@ def show_lines(folder) -> list:
             back = load_backoff()
             why = " (%s)" % back["error"] if back.get("error") and in_backoff() else ""
             lines.append("hub: changes waiting to be sent%s" % why)
+        if state.get("frames_hidden") and not state.get("problem"):
+            lines.append("hub: " + FRAMES_HIDDEN)
         return lines
     except (hubhome.HomeError, OSError, ValueError):
         return []

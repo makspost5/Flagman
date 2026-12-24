@@ -356,7 +356,7 @@ that speaks this protocol.
   "api": 1,
   "hub_version": "2.0.0",
   "base_url": "https://hub.example.com",
-  "features": ["item_moves"],
+  "features": ["item_moves", "group_frames"],
   "limits": {"request_bytes": 65536, "snapshot_bytes": 1048576, "entry_body_bytes": 4096, "entries_page": 500}
 }
 ```
@@ -364,10 +364,16 @@ that speaks this protocol.
 `api` is the protocol version (this document is 1). `base_url` is
 `FLAGMAN_HUB_BASE_URL`, or the URL the request came to when that is unset. `features` lists
 optional additions within protocol version 1 that the hub supports (see [Versioning](#versioning)); a hub that follows
-this document sends `["item_moves"]`:
+this document sends `["item_moves", "group_frames"]`:
 
 - `item_moves`: the hub takes `move` entries with their request fields `status`, `stage` and
-  `base_rev`, and keeps the history of items (see [Moves from the web](#moves-from-the-web)). Field-level snapshot limits are in
+  `base_rev`, and keeps the history of items (see [Moves from the web](#moves-from-the-web)).
+- `group_frames`: the hub takes the fields `frame` and `after` of a group in a snapshot and its
+  page draws them (see [Format](#format)). To a hub without it the client
+  sends the graph without these two fields, so the graph stays in sync, and tells the owner
+  that the hub does not show frames.
+
+Field-level snapshot limits are in
 [`fixtures/snapshot-fields.json`](fixtures/snapshot-fields.json).
 
 ### `GET /api/v1/me`
@@ -478,7 +484,7 @@ The list can change between requests. Each graph includes a `preview` object.
 | Field | Meaning |
 |---|---|
 | `statuses` | Status of each of the first 18 items in snapshot order, or all if fewer. |
-| `edges` | Up to 36 pairs of zero-based indexes into `statuses`, from prerequisite to dependent. |
+| `edges` | Up to 36 pairs of zero-based indexes into `statuses`, from prerequisite to dependent. A frame that comes `after` another adds pairs from the items that one ends with to those it starts with. |
 | `conflicts` | Up to 36 pairs in the sample where neither item is done. |
 | `partial` | True when any of these limits truncated the drawing. Counts still cover the whole graph. |
 | `notes` | Journal entries other than hide records. A hidden entry counts once, as in the notebook. |
@@ -646,13 +652,17 @@ follow it exactly. In short:
 |---|---|
 | top level | `version` (must be `1`), `lang`, `task`, `stages`, `groups`, `sessions`, `items`, `conflicts`, `history` |
 | `task` | `key`, `title`, `links`, `due`, `updated`, `rev` |
-| `groups[]` | `id`, `title`, `estimate` |
+| `groups[]` | `id`, `title`, `estimate`, `frame`, `after` |
 | `sessions[]` | `id`, `name`, `note`, `queue` |
 | `items[]` | `id`, `title`, `group`, `session`, `stage`, `status`, `wait`, `deps`, `sub`, `summary`, `details`, `links` |
 | `items[].deps[]` | `id`, `stage`, `kind`, `note` |
 | `links[]` | `label`, `href` (`http` or `https`, no user name or password) |
 | `conflicts[]` | `a`, `b`, `why` |
 | `history[]` | `rev`, `at`, `msg` |
+
+A group with `frame` (always `1`) is drawn as a frame around its items, and `after` lists the
+groups it waits for. The client sends these two fields only to a hub that lists `group_frames` in
+`features`.
 
 **Never sent:** `items[].files` and `sessions[].dir` (local paths), any field not in the
 allow-list, and anything outside `taskgraph.js`: code, diffs, prompts, transcripts, tool
@@ -662,10 +672,12 @@ output. The hub rejects `files`, `dir` and every other unlisted field with
 The hub checks, besides the allow-list: types, the `enum` of each field, text and list
 limits, that every `href` is an absolute `http` or `https` URL by the grammar in the
 [fixtures README](fixtures/README.md) (an ASCII host, no user name or password), that ids are unique within `groups`, `sessions` and `items`, that every
-reference (an item's `group` and `session`, a dependency, a queue entry, a conflict) names an
+reference (an item's `group` and `session`, a group's `after`, a dependency, a queue entry, a conflict) names an
 existing id, and that stage numbers are in range. An item's `sub` is the id of the hub graph whose
 progress the item shows; it must have the form of a graph id, but the hub does not check that the
-graph exists, that the caller can read it, or that the graphs do not form a cycle. It does not check for dependency cycles.
+graph exists, that the caller can read it, or that the graphs do not form a cycle.
+It does not check for dependency cycles, nor that a group in `after` has a `frame`; the page
+ignores such an entry.
 
 Every graph that passes `fm check` must, once the client has prepared it as described in
 [What the client must do before sending](#what-the-client-must-do-before-sending), either

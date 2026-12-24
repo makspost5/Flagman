@@ -72,6 +72,18 @@ fm SHOP-1 group ops title="Release ops" estimate="1 day"
 key. Groups are optional; they name a part of the task, order the items on the graph and carry
 an estimate.
 
+When the work goes in waves, make each wave a group with a frame. For another task, `SHOP-2`:
+
+```
+fm SHOP-2 group w1 title="Wave 1. Core" frame=on
+fm SHOP-2 group w2 title="Wave 2. Launch" after=w1
+```
+
+The page draws a frame around the items of each wave, with the number of finished ones. Items of
+wave 2 wait until every item of wave 1 is done, so they need no `after` for it. Items inside a wave
+can still depend on each other and on items elsewhere. `fm SHOP-2 group w2 after=` lets the wave go
+at once, `frame=off` makes it a plain group again.
+
 ## 2. Sessions, queues and dependencies
 
 A session is one worker: a name, a folder for its notes, and a queue of items in the order

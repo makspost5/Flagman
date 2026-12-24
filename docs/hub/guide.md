@@ -123,6 +123,9 @@ Your choices apply to this account in this browser. If browser storage is disabl
 last until you reload. **Reset** restores the graph defaults and leaves language and theme
 alone.
 
+A wave of work (a group with a frame, `fm SHOP-1 group w1 frame=on`) is drawn around its items.
+Dashed means that it waits for another wave. Fold it into one line with the arrow in its corner.
+
 Click an item. Its card has:
 
 - **Status.** Choose a status, say when you merged a PR yourself. You have a

@@ -448,6 +448,7 @@ class FixtureFilesTests(unittest.TestCase):
             for line in (
                     'init "Task" due=2026-12-20 link=Jira|https://jira.example.com/K-1',
                     "group G title=Group estimate=2d",
+                    "group H title=Next after=G",
                     "session S name=one note=n",
                     'add A1 "First" group=G session=S summary=s detail=d file=a.py '
                     "link=PR|https://git.example.com/1",

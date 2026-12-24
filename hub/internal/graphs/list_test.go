@@ -1,6 +1,7 @@
 package graphs
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -125,7 +126,7 @@ func TestBoundedPreview(t *testing.T) {
 	for i := range items {
 		items[i].ID = strconv.Itoa(i)
 	}
-	if p := makePreview(items, nil); !p.Partial || len(p.Statuses) != previewItems {
+	if p := makePreview(items, nil, nil); !p.Partial || len(p.Statuses) != previewItems {
 		t.Fatal(p)
 	}
 	var conflicts []previewConflict
@@ -134,7 +135,27 @@ func TestBoundedPreview(t *testing.T) {
 			conflicts = append(conflicts, previewConflict{items[i].ID, items[j].ID})
 		}
 	}
-	if p := makePreview(items[:previewItems], conflicts); !p.Partial || len(p.Conflicts) != previewLinks {
+	if p := makePreview(items[:previewItems], conflicts, nil); !p.Partial || len(p.Conflicts) != previewLinks {
 		t.Fatal(p)
+	}
+}
+
+// The small drawing has no frames, so a wave that waits for another is told by arrows from the
+// items the first one ends with to those the second one starts with.
+func TestPreviewOfWaves(t *testing.T) {
+	const items = `"items":[
+		{"id":"a","group":"1","deps":[]},{"id":"b","group":"1","deps":[{"id":"a"}]},{"id":"c","group":"1"},
+		{"id":"d","group":"2"},{"id":"e","group":"2"},{"id":"f","group":"2","deps":[{"id":"d"},{"id":"e"}]},
+		{"id":"g","group":"3","deps":[{"id":"h"}]},{"id":"h","group":"3","deps":[{"id":"g"}]},{"id":"i","group":null}]`
+	for _, c := range []struct{ name, groups, want string }{
+		{"no frames", `{"id":"1"},{"id":"2"}`, "[[0 1] [3 5] [4 5] [7 6] [6 7]]"},
+		{"two waves", `{"id":"1","frame":1},{"id":"2","frame":1,"after":["1"]}`, "[[0 1] [3 5] [4 5] [7 6] [6 7] [2 3] [1 3] [1 4]]"},
+		{"a cycle inside, an empty frame, itself", `{"id":"2","frame":1},{"id":"0","frame":1},{"id":"3","frame":1,"after":["2","0","3"]}`,
+			"[[0 1] [3 5] [4 5] [7 6] [6 7] [5 6] [5 7]]"},
+	} {
+		s := summarize([]byte(`{"task":{"title":"T"},"groups":[` + c.groups + `],` + items + `}`))
+		if got := fmt.Sprint(s.preview.Edges); got != c.want {
+			t.Errorf("%s: %s, want %s", c.name, got, c.want)
+		}
 	}
 }

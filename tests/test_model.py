@@ -236,6 +236,74 @@ class ModelTests(unittest.TestCase):
             with self.subTest(case["name"]):
                 self.assertEqual(model.sub_status(case["items"]), case["want"])
 
+    def test_frame_states_fixture(self):
+        # The same fixture runs in the page tests: one rule for fm and both pages.
+        path = ROOT / "docs" / "hub" / "fixtures" / "frame-states.json"
+        for case in json.loads(path.read_text(encoding="utf-8")):
+            with self.subTest(case["name"]):
+                g = dict(model.new_graph("K", "T"), stages=["plan", "done"],
+                         groups=case["groups"], items=case["items"])
+                self.assertEqual(model.validate(g), [])
+                self.assertEqual(model.item_states(g), case["states"])
+                self.assertEqual(sorted(model.closed_frames(g)), case["closed"])
+
+    def _waves(self, *edges, items="ab", **after) -> dict:
+        """Waves A and B with two items each: a1 a2 b1 b2; edges are dependencies "b1>a1"."""
+        g = dict(model.new_graph("K", "T"), stages=["plan", "done"])
+        g["groups"] = [dict({"id": w.upper(), "frame": 1},
+                            **({"after": after[w]} if w in after else {})) for w in items]
+        g["items"] = [{"id": w + n, "group": w.upper(), "stage": -1, "status": "todo",
+                       "deps": [{"id": e.split(">")[1]} for e in edges if e.startswith(w + n)]}
+                      for w in items for n in "12"]
+        return g
+
+    def test_frame_cycles(self):
+        self.assertEqual(model.validate(self._waves("b1>a1", b=["A"])), [])
+        self.assertEqual(model.validate(self._waves("a1>b2", b=["A"])),
+                         ["dependency cycle: a1 -> b2 -> group A -> a1"])
+        self.assertEqual(model.validate(self._waves(a=["B"], b=["A"])),
+                         ["dependency cycle: group A -> group B -> group A"])
+        # a dependency inside a wave and a wave with the id of an item make no cycle
+        g = self._waves("a2>a1", b=["A"])
+        g["items"][0]["id"] = "B"
+        g["items"][1]["deps"] = [{"id": "B"}]
+        self.assertEqual(model.validate(g), [])
+
+    def test_validate_frames(self):
+        for change, expect in (
+                ({"frame": True}, "group 'B': frame must be 1"),
+                ({"frame": 0}, "group 'B': frame must be 1"),
+                ({"after": "A"}, "group 'B': after must be a list of group ids"),
+                ({"after": [1]}, "group 'B': after must be a list of group ids"),
+                ({"after": ["A", "A"]}, "group 'B': waits for 'A' twice"),
+                ({"after": ["B"]}, "group 'B': waits for itself"),
+                ({"after": ["Z"]}, "group 'B': waits for unknown group 'Z'"),
+                ({"after": ["C"]}, "group 'B': waits for 'C', which is not a frame"),
+                ({"after": ["A"], "frame": None}, "group 'B': waits for groups but is not a frame")):
+            g = self._waves()
+            g["groups"].append({"id": "C"})
+            g["groups"][1].update(change)
+            if change.get("frame", 1) is None:
+                del g["groups"][1]["frame"]
+            self.assertEqual(model.validate(g), [expect], change)
+
+    def test_summary_shows_frames(self):
+        g = self._waves("b2>b1", b=["A"])
+        g["groups"].append({"id": "C", "frame": 1, "after": ["B"]})
+        g["items"][0].update(status="done", stage=1)
+        lines = model.summary_lines(g)
+        self.assertIn("frames: A 1/2, B 0/2 (waits for A), C empty", lines)
+        self.assertIn("blocked: b1 (needs group A), b2 (needs b1, group A)", lines)
+        self.assertFalse([ln for ln in model.summary_lines(make_graph()) if ln.startswith("frames")])
+
+    def test_import_of_frames(self):
+        g = {"groups": [{"id": 1, "frame": True}, {"id": 2, "frame": True, "after": [1]},
+                        {"id": 3, "frame": False}]}
+        model.stringify_ids(g)
+        model.normalize_import(g)
+        self.assertEqual(g["groups"], [{"id": "1", "frame": 1}, {"id": "2", "frame": 1, "after": ["1"]},
+                                       {"id": "3"}])
+
     def test_sub_depth(self):
         self.assertEqual(model.SUB_DEPTH, 8)
 

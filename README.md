@@ -347,7 +347,7 @@ same key are an error that names both folders.
 | `rm ID` | remove an item (refused while something refers to it) |
 | `dep ID +DEP -DEPID [note=]` | add or remove dependencies; `DEP` is `ID[@STAGE][:part]` |
 | `sub ID TARGET` / `sub ID -` | link an item to a subgraph (a task folder next to this one, a hub graph URL or id) or unlink it; while linked, the item's status and stage are not set by hand |
-| `group ID [title= estimate=]` | create or update a group |
+| `group ID [title= estimate= frame=on\|off after=ID,ID]` | create or update a group; `frame=on` draws its items inside a frame (a wave of work), `after=` makes the wave wait until every item of those groups is done, `after=` with nothing waits for nobody |
 | `session ID [name= dir= note= queue=a,b]` | create or update a session; its state comes from its items |
 | `conflict A B WHY` / `conflict A B -` | mark or clear a conflict between two items |
 | `show [ID...]` | short summary: done, waiting on you, in progress, ready, blocked, sessions; with ids, those items (and their team hub journal entries) |
@@ -383,8 +383,11 @@ pick it up.
 The progress bar shows how many items are done and how many remain. Select the graph title
 or the bar to see the breakdown by status, sessions and **Recent changes**
 (the last 15, newest first). Select a conflict to see which items overlap and why.
-Items with no dependencies and no active conflicts sit together under the graph, in **Not
-linked**; the finished ones are folded there. An item's card shows its task and pull request
+Items with no frame, no dependencies and no active conflicts sit together under the graph, in
+**Not linked**; the finished ones are folded there. A group with a frame (`fm TASK group W1 frame=on`)
+is drawn around its items: the outline closes as they get done, and a frame that waits for another
+one (`after=`) is dashed. The arrow in its corner folds it into one line; the browser remembers
+that. An item's card shows its task and pull request
 (links added with `fm TASK set ID link=URL`), its description, and **Copy for the agent**: a
 text to start a session on that item with. A pull request on GitHub, GitLab, Bitbucket, Gitea or
 Azure is told by its address, on another host by the label: `link=PR|URL`.
@@ -438,7 +441,7 @@ data folder (`~/.flagman` if unset).
 { "version": 1, "lang": "en",
   "task": { "key", "title", "links": [{label, href}], "due", "updated", "rev" },
   "stages": ["plan", "code", ...],
-  "groups": [{ "id", "title", "estimate" }],
+  "groups": [{ "id", "title", "estimate", "frame"?: 1, "after"?: ["group id"] }],
   "sessions": [{ "id", "name", "dir", "note", "queue": [item ids] }],
   "items": [{ "id", "title", "group", "session", "stage", "status", "wait",
               "deps": [{ "id", "stage"?, "kind"?, "note" }],
@@ -446,6 +449,10 @@ data folder (`~/.flagman` if unset).
   "conflicts": [{ "a", "b", "why" }],
   "history": [{ "rev", "at", "msg" }] }
 ```
+
+A group with `frame` is drawn as a frame around its items. With `after` it waits: its items
+that are not started become `ready` only when every item of the frames it names is done (an
+empty frame holds nobody).
 
 `stage` is an index into `stages` (`-1` = not started); the last stage means done.
 A session has no stored state: `fm show` and the page derive it from the session's items

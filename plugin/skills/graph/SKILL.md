@@ -24,6 +24,7 @@ Command: `fm` (on PATH in Bash and PowerShell; on Windows PowerShell runs `bin/f
 
 **Architect** (structure, in this order):
 - `fm TASK init "Title" lang='${user_config.lang}'` (leave `lang` out when it is empty or a `$` variable; a different language only if the user asks); `fm TASK group G title=Name estimate="2 days"`
+- Waves of work: `fm TASK group W1 title="Wave 1" frame=on`, then `fm TASK group W2 title="Wave 2" after=W1`: the page draws each wave as a frame, and the items of W2 wait until every item of W1 is done. Never add a made-up item to stand for a wave.
 - `fm TASK session 01 name=api dir=sessions/01-api`
 - `fm TASK add A1 "Title" group=G session=01`; `fm TASK add B1 "Title" group=G session=01`; `fm TASK add A2 "Title" group=G session=01 after=A1,B1@code`
 - `fm TASK session 01 queue=A1,A2` (after the items exist)

@@ -326,6 +326,53 @@ class EditTests(CliTestCase):
         self.assertEqual([d["id"] for d in deps], ["2", "1"])
         self.assertEqual(deps[1]["note"], "why")
 
+    def _group(self, gid: str) -> dict:
+        return next(x for x in self.graph()["groups"] if x["id"] == gid)
+
+    def test_group_frames(self):
+        arg = self.task()
+        self.assertEqual(run([arg, "group", "W1", "title=Wave 1", "frame=on"])[0], 0)
+        self.assertEqual(self._group("W1"), {"id": "W1", "title": "Wave 1", "frame": 1})
+        # after= makes frames of both groups and says when the one it names holds nothing yet
+        code, out, err = run([arg, "group", "W2", "after=G,W1"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self._group("W2"), {"id": "W2", "title": "W2", "frame": 1, "after": ["G", "W1"]})
+        self.assertEqual(self._group("G")["frame"], 1)
+        self.assertIn("created group W2 after=G,W1", out)
+        self.assertEqual(err, "note: group W1 has no items yet, so it holds nothing\n")
+        code, _, err = run([arg, "group", "W2", "after="])
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self._group("W2"), {"id": "W2", "title": "W2", "frame": 1})
+        self.assertEqual(run([arg, "group", "W2", "frame=off"])[0], 0)
+        self.assertNotIn("frame", self._group("W2"))
+
+    def test_group_frame_errors(self):
+        arg = self.task()
+        self.assertEqual(run([arg, "group", "W2", "after=G"])[0], 0)
+        before = self.graph()
+        for args, expect in (
+                (["W2", "frame=off"], "group 'W2' waits for G; drop that first: after="),
+                (["G", "frame=off"], "group 'G' is waited for by W2; drop that first: group W2 after="),
+                (["W3", "after=G", "frame=off"], "after= needs a frame"),
+                (["W2", "frame=yes"], "frame must be on or off"),
+                (["W2", "after=W9"], "unknown group 'W9'"),
+                (["W2", "after=W2"], "waits for itself"),
+                (["G", "after=W2"], "dependency cycle")):
+            code, _, err = run([arg, "group"] + args)
+            self.assertNotEqual(code, 0, args)
+            self.assertIn(expect, err)
+            self.assertEqual(self.graph(), before)
+
+    def test_show_an_item_of_a_waiting_wave(self):
+        arg = self.task()
+        run([arg, "group", "W2", "after=G"])
+        run([arg, "add", "9", "Later", "group=W2"])
+        _, out, _ = run([arg, "show", "9"])
+        self.assertIn("  waits for group G (Group) 1/4", out)
+        # as with dependencies, starting it is the person's call
+        self.assertEqual(run([arg, "start", "9"])[0], 0)
+        self.assertNotIn("waits for group", run([arg, "show", "9"])[1])
+
     def test_session_group_conflict(self):
         arg = self.task()
         code, _, err = run([arg, "session", "03", "name=03-n", "dir=sessions/03",

@@ -348,6 +348,10 @@ func TestSnapshotCardInBrowser(t *testing.T) {
 	a4 := snap["items"].([]any)[3].(map[string]any)
 	a4["links"] = []any{map[string]any{"label": "", "href": "https://git.example.com/o/r/pull/12"}}
 	a4["details"] = []any{"Two tables."}
+	snap["groups"] = []any{map[string]any{"id": "W", "title": "Wave 1", "frame": 1}}
+	for _, it := range snap["items"].([]any)[:2] {
+		it.(map[string]any)["group"] = "W"
+	}
 	page, stderr := headless(t, browser, fileURL(snapshotFile(t, browser, doc, subs, taken))+"#A4", "--dump-dom")
 	page = pageOnly(page)
 	if !regexp.MustCompile(`<dl class="facts"><dt>PR</dt><dd>.*?#12</a>`).MatchString(page) || !strings.Contains(page, "Two tables.") {
@@ -355,6 +359,9 @@ func TestSnapshotCardInBrowser(t *testing.T) {
 	}
 	if strings.Contains(page, "data-copy") {
 		t.Error("a snapshot offers the text for an agent")
+	}
+	if !strings.Contains(page, `<g class="frame f-wait-me" data-frame="W">`) {
+		t.Error("the wave has no frame")
 	}
 	if !strings.Contains(page, `class="loneblock"`) {
 		t.Error("the unlinked items are not together")
