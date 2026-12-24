@@ -90,6 +90,17 @@ def _item(iid: str, deps: list) -> dict:
             "links": [], "files": []}
 
 
+class SharedRulesTest(unittest.TestCase):
+    def test_the_page_carries_the_hubs_rules(self):
+        """The page is one file that opens from disk, so it holds a copy of the rules."""
+        shared = (ROOT / "hub" / "web" / "static" / "graphmodel.js").read_text(encoding="utf-8")
+        begin, end = "/* graphmodel.js: begin */\n", "/* graphmodel.js: end */"
+        page = PAGE.read_text(encoding="utf-8")
+        self.assertEqual((page.count(begin), page.count(end)), (1, 1))
+        self.assertEqual(page.split(begin)[1].split(end)[0], shared,
+                         "copy hub/web/static/graphmodel.js between the marks in taskgraph.html")
+
+
 class BrowserPresenceTest(unittest.TestCase):
     """In CI (TASKGRAPH_REQUIRE_BROWSER=1) a missing browser fails instead of skipping the page tests."""
 
@@ -127,6 +138,88 @@ class PageTests(unittest.TestCase):
         self.assertGreaterEqual(int(dom.first("body")["data-scale"]), 60)
         self.assertGreaterEqual(float(dom.first("body")["data-left"]), 0)
         self.assertLess(float(dom.first("body")["data-left"]), 1000)
+
+    def _eval(self, expression: str, graph: dict | None = None):
+        """The value of a JavaScript expression on the page, by way of JSON."""
+        dom = self._open(model.dump(graph or make_graph()) + """
+        window.addEventListener("load", () => { document.body.dataset.value = JSON.stringify(%s); });
+        """ % expression)
+        self.assertIn("data-value", dom.first("body"), dom.err_text())
+        return json.loads(dom.first("body")["data-value"])
+
+    def test_link_info_tells_tasks_and_pull_requests_by_the_address(self):
+        links = [("", "https://github.com/o/r/pull/7/files"), ("Fix", "https://github.com/o/r/pull/7"),
+                 ("", "https://gitlab.example.com/g/p/-/merge_requests/8"),
+                 ("", "https://github.com/o/r/issues/9#issuecomment-1"),
+                 ("", "https://jira.example.com/browse/SHOP-105"),
+                 ("", "https://linear.app/team/issue/ENG-12/a-slug"), ("Doc", "https://x/doc"),
+                 ("", "https://x/pull/latest"), ("Bad", "javascript:alert(1)//x/pull/1"),
+                 ("Mail", "mailto:a@x?subject=/pull/2")]
+        got = self._eval("%s.concat([null, {}, {href: 5}]).map(l => fmGraph.linkInfo(l))"
+                         % json.dumps([{"label": a, "href": b} for a, b in links]))
+        self.assertEqual([(x["kind"], x["name"]) for x in got],
+                         [("pr", "#7"), ("pr", "#7"), ("pr", "!8"), ("task", "#9"),
+                          ("task", "SHOP-105"), ("task", "ENG-12"), ("link", "Doc"),
+                          ("link", "https://x/pull/latest"), ("link", "Bad"), ("link", "Mail"),
+                          ("link", ""), ("link", ""), ("link", "")])
+        self.assertEqual(got[1]["tip"], "Fix \u00b7 https://github.com/o/r/pull/7")
+
+    def _agent_text(self, key: str, lang: str, **item) -> str:
+        graph = make_graph(lang)
+        graph["task"]["key"] = key
+        graph["items"][3].update(item)
+        return self._eval("""fmGraph.agentText({graph: TASKGRAPH, item: TASKGRAPH.items[3], lang: "%s",
+            met: d => d.id === "3", conflicts: [{id: "2", why: "one file"}]})""" % lang, graph)
+
+    def test_agent_text(self):
+        text = self._agent_text("SHOP-1", "en", title="Checkout", wait="Which bank?", summary="half",
+                                details=["Cart, address.", "Use the client."],
+                                links=[{"label": "x", "href": "https://github.com/o/r/pull/7"},
+                                       {"label": "x", "href": "https://jira.example.com/browse/SHOP-105"},
+                                       {"label": "Mockup", "href": "https://x/doc"}])
+        self.assertEqual(text, "\n".join([
+            "Take item 4 of the graph SHOP-1: Checkout",
+            "Task: https://jira.example.com/browse/SHOP-105",
+            "PR: https://github.com/o/r/pull/7",
+            "Mockup: https://x/doc",
+            "", "What to do:", "Cart, address.", "Use the client.",
+            "", "Depends on: 2 (not ready yet), 3 (ready)",
+            "Conflict with 2: one file",
+            "Open question: Which bank?",
+            "", "Keep the graph up to date:",
+            "  started:             fm SHOP-1 start 4",
+            "  finished a stage:    fm SHOP-1 next 4",
+            "  opened a PR:         fm SHOP-1 set 4 link=URL",
+            "  need my answer:      fm SHOP-1 ask 4 \"question\"",
+            "  done:                fm SHOP-1 done 4"]))
+
+    def test_agent_text_in_russian_quotes_a_key_with_a_space(self):
+        text = self._agent_text("Мой граф", "ru", deps=[])
+        self.assertTrue(text.startswith("Возьми пункт 4 графа Мой граф: Item 4\n"), text)
+        self.assertIn('fm "Мой граф" start 4', text)
+        self.assertNotIn("Зависит от", text)
+        self.assertNotIn("Что сделать", text)
+        self.assertIn('$(calc)', self._agent_text("a $(calc)", "ru").splitlines()[0])
+        self.assertNotIn('$', self._agent_text("a $(calc)", "ru").split("Отмечай")[1])
+
+    def test_lone_items(self):
+        graph = make_graph()
+        def state(i, status, **more):
+            graph["items"].append(dict(_item(i, more.pop("deps", [])), status=status, **more))
+        for i, status in (("d", "done"), ("t", "todo"), ("r", "review"), ("g", "doing"), ("w", "wait-me")):
+            state(i, status)
+        state("p", "todo", deps=[{"id": "1", "kind": "part"}])
+        state("c1", "todo")
+        state("c2", "todo")
+        state("old1", "done")
+        state("old2", "todo")
+        graph["conflicts"] = [{"a": "c1", "b": "c2", "why": "x"}, {"a": "old1", "b": "old2", "why": "x"}]
+        live = "c => ![c.a, c.b].some(id => TASKGRAPH.items.find(i => i.id === id).status === 'done')"
+        ids = "fmGraph.loneItems(TASKGRAPH, %s).map(i => i.id)" % live
+        self.assertEqual(self._eval(ids, graph), ["w", "g", "r", "t", "old2", "d", "old1"])
+        graph["items"] = [i for i in graph["items"] if i["id"] in ("1", "2", "3", "4", "t")]
+        graph["conflicts"] = []
+        self.assertEqual(self._eval(ids, graph), [])
 
     def test_page_renders_items(self):
         g = make_graph()
