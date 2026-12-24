@@ -365,6 +365,8 @@ class PullPublishedTests(PullCase):
         self.assertEqual(code, 1)
         self.assertIn("does not go with the frames of the groups here", err)
         self.assertEqual(store.load(self.folder), before)
+        self.assertEqual(run([str(self.folder), "group", "H", "after="])[0], 0)
+        self.assertEqual(self.pull(self.folder, "--overwrite")[0], 0, "what the message says to do")
 
     def test_nothing_new_on_the_hub(self):
         code, out, err = self.pull(self.folder)

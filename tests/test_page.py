@@ -496,6 +496,12 @@ class PageTests(unittest.TestCase):
                 it.update(status="done", stage=5)
         self.assertIn("w0>w2", self._eval(waves, graph))
 
+    def test_page_draws_a_dense_graph(self):
+        """Every item waits for all the earlier ones: the search for fewer crossings must end in time."""
+        graph = make_graph()
+        graph.update(conflicts=[], groups=[], items=[_item("n%d" % n, [{"id": "n%d" % k} for k in range(n)]) for n in range(30)])
+        self.assertEqual(self._eval("document.querySelectorAll('.edge').length", graph), 30 * 29 // 2)
+
     def test_page_extract_plan(self):
         """What the page shows before a group moves out is what fm works out: the same cases."""
         cases = json.loads((ROOT / "docs" / "hub" / "fixtures" / "extract-cases.json").read_text(encoding="utf-8"))
