@@ -58,6 +58,39 @@ class StoreTests(unittest.TestCase):
             with self.assertRaises(GraphError):
                 store.resolve_task("K-1", unrelated)
 
+    def _keyed(self, folder: str, key: str) -> Path:
+        path = self.tmp / ".tasks" / folder
+        path.mkdir(parents=True)
+        graph = make_graph()
+        graph["task"]["key"] = key
+        (path / store.FILE).write_text(model.dump(graph), encoding="utf-8")
+        return path
+
+    def test_resolve_by_the_key_in_the_graph(self):
+        # the page knows the key, not the folder it is in: a command copied there must work
+        shop = self._keyed("web-shop", "SHOP-1")
+        self._keyed("other", "OPS-2")
+        broken = self.tmp / ".tasks" / "broken"
+        broken.mkdir()
+        (broken / store.FILE).write_text("window.TASKGRAPH = {", encoding="utf-8")
+        for arg in ("SHOP-1", "shop-1"):
+            self.assertEqual(store.resolve_task(arg, str(self.tmp)), shop)
+        with tempfile.TemporaryDirectory() as unrelated:
+            self.assertEqual(store.resolve_task("SHOP-1", unrelated,
+                                                root=str(self.tmp / ".tasks")), shop)
+        with self.assertRaises(GraphError):  # a new graph never goes into another one's folder
+            store.resolve_task("SHOP-1", str(self.tmp), need_graph=False)
+        named = self._keyed("SHOP-1", "NEW-3")
+        self.assertEqual(store.resolve_task("SHOP-1", str(self.tmp)), named)
+
+    def test_resolve_by_a_key_of_two_graphs(self):
+        self._keyed("web-shop", "SHOP-1")
+        self._keyed("shop-copy", "shop-1")
+        with self.assertRaises(GraphError) as cm:
+            store.resolve_task("SHOP-1", str(self.tmp))
+        for name in ("2 graphs", "web-shop", "shop-copy"):
+            self.assertIn(name, str(cm.exception))
+
     def test_resolve_need_graph(self):
         empty = self.tmp / ".tasks" / "K-2"
         empty.mkdir(parents=True)
