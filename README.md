@@ -341,7 +341,7 @@ their `.tasks/` folders, and `--root`.
 | `next ID [status=]` | the next stage is finished; status `doing`, or `done` after the last stage |
 | `done ID` | status `done`, last stage |
 | `ask ID QUESTION` | status `wait-me` with the question for you |
-| `set ID [stage= status= wait= summary= title= group= session=]` | change an item, full control |
+| `set ID [stage= status= wait= summary= title= group= session= link= detail=]` | change an item, full control; `link=[LABEL\|]URL` adds a link (the task, the pull request), `link=-URL` removes it, `detail=` replaces the description |
 | `rm ID` | remove an item (refused while something refers to it) |
 | `dep ID +DEP -DEPID [note=]` | add or remove dependencies; `DEP` is `ID[@STAGE][:part]` |
 | `sub ID TARGET` / `sub ID -` | link an item to a subgraph (a task folder next to this one, a hub graph URL or id) or unlink it; while linked, the item's status and stage are not set by hand |
