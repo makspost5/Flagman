@@ -10,7 +10,8 @@ All notable changes to Flagman are listed here. The format follows
 ### Added
 
 - An item's card, in the local page and on the hub, shows the item's task and pull request,
-  told by the address of its links, its other links, group, session and description.
+  told by the address of its links or by the label `PR`, its other links, group, session and
+  description.
   `fm TASK set ID link=URL` adds a link to an item, `link=-URL` removes it, and
   `detail="text"` replaces its description.
 - **Copy for the agent** in the card copies a text to start a session with: the item, its

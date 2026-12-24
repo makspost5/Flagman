@@ -115,6 +115,9 @@ def _link(text: str) -> dict:
     label, sep, href = text.partition("|")
     if not sep:
         return {"label": text, "href": text}
+    if "://" in label and "://" not in href:
+        raise UsageError("the label goes before the address: link=LABEL|URL (a | inside an "
+                         "address is written %%7C), not link=%s" % text)
     return {"label": label.strip(), "href": href.strip()}
 
 

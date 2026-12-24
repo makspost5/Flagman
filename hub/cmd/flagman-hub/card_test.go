@@ -233,6 +233,19 @@ func TestItemCardInBrowser(t *testing.T) {
 		}
 	}
 
+	// Once somebody has answered on the hub, the text says so: the agent does not wait again.
+	if code, out := th.as("maria", "POST", "/api/v1/graphs/"+id+"/entries",
+		map[string]any{"kind": "answer", "item": "A2", "body": "the second one"}); code != http.StatusCreated {
+		t.Fatalf("answer: %d %s", code, out)
+	}
+	var text string
+	inPage(t, browser, f, "ivan", th.base+"/g/"+id+"#A2", owner+` && document.querySelector("#detail .ask.answered")`, `
+    done(document.querySelector("#detail .agent pre").textContent);`, &text)
+	if !says(text, "Which provider? (ответ уже есть в хабе)", "Which provider? (answered on the hub)") ||
+		strings.Contains(text, "the second one") {
+		t.Errorf("the text after an answer: %q", text)
+	}
+
 	// A finished item misses nothing and nobody takes it.
 	var rows []string
 	inPage(t, browser, f, "ivan", th.base+"/g/"+id+"#A1", `document.querySelector("#detail [data-move=status]")`, `

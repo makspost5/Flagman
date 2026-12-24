@@ -1157,8 +1157,8 @@
   // links, group and session; the description, the text for an agent, the progress.
   function itemFacts(it, text) {
     const by = { task: [], pr: [], link: [] }, rows = [];
-    (it.links || []).forEach(function (l) {
-      const info = window.fmGraph.linkInfo(l), out = by[info.kind];
+    window.fmGraph.linkInfos(it.links).forEach(function (info, i) {
+      const l = it.links[i], out = by[info.kind];
       if (out.length) out.push(", ");
       out.push(h("span", { title: info.tip }, link(l && l.href, info.name)));
     });
@@ -1182,7 +1182,7 @@
   function agentTextOf(it) {
     const mine = !SNAP && !!myId && !!meta && !!meta.owner && meta.owner.id === myId;
     if (!mine || it.state === "done" || it.sub != null) return null;
-    return window.fmGraph.agentText({ graph: G, item: it, lang: langOf(), met: depMet,
+    return window.fmGraph.agentText({ graph: G, item: it, lang: langOf(), met: depMet, answered: it.answered,
       conflicts: conflictsOf(it.id).map(function (c) { return { id: c.a === it.id ? c.b : c.a, why: c.why }; }) });
   }
   function agentBlock(text) {
@@ -1869,7 +1869,7 @@
         s("path", { class: "edge " + (met ? "met" : "unmet") + (d.kind === "part" ? " part" : ""), "data-a": e.a, "data-b": e.b,
           "marker-end": "url(#" + (met ? "am" : "au") + ")", d: p }, s("title", null, e.a + " → " + e.b + ": " + (d.note || ""))));
     });
-    // Active conflicts remain visible. Selecting a past conflict still reveals its line.
+    // Active conflicts remain visible. Selecting a past conflict reveals its line when both items are in the layers.
     const label = function (u, v) { const q = xy(u, v).split(","); return { x: +q[0] - 6, y: +q[1] + 4 }; };
     (G.conflicts || []).forEach(function (c) {
       const a = pos[c.a], b = pos[c.b]; if (!a || !b) return;

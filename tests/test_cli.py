@@ -283,6 +283,10 @@ class EditTests(CliTestCase):
             code, _, err = run([arg, "set", "1", empty])
             self.assertEqual(code, 2, empty)
             self.assertIn("link needs an address", err)
+        for turned in ("link=https://x/a|b", "link=https://x/a|Doc"):  # LABEL|URL the wrong way round
+            code, _, err = run([arg, "set", "1", turned])
+            self.assertEqual(code, 2, turned)
+            self.assertIn("link=LABEL|URL", err)
         self.assertEqual(self.raw(), before)
 
     def test_set_replaces_the_details(self):

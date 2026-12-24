@@ -164,6 +164,19 @@ class PageTests(unittest.TestCase):
                           ("link", ""), ("link", ""), ("link", "")])
         self.assertEqual(got[1]["tip"], "Fix \u00b7 https://github.com/o/r/pull/7")
 
+    def test_link_info_of_other_hosts_and_of_two_repositories(self):
+        links = [("", "https://bitbucket.org/o/api/pull-requests/12/diff"), ("", "https://codeberg.org/o/web/pulls/12"),
+                 ("", "https://dev.azure.com/o/p/_git/r/pullrequest/5"),
+                 ("", "https://gitlab.example.com/g/one/-/merge_requests/3"),
+                 ("", "https://gitlab.example.com/g/one/-/merge_requests/3#note_1"),
+                 ("PR", "https://review.example.com/c/1"), ("mr !4", "https://review.example.com/c/2"),
+                 ("PR rules", "https://x/doc"), ("PR", "javascript:alert(1)")]
+        got = self._eval("fmGraph.linkInfos(%s)" % json.dumps([{"label": a, "href": b} for a, b in links]))
+        self.assertEqual([(x["kind"], x["name"]) for x in got],
+                         [("pr", "api #12"), ("pr", "web #12"), ("pr", "#5"), ("pr", "!3"), ("pr", "!3"),
+                          ("pr", "PR"), ("pr", "mr !4"), ("link", "PR rules"), ("link", "PR")])
+        self.assertEqual(self._eval("fmGraph.linkInfos(null)"), [])
+
     def _agent_text(self, key: str, lang: str, **item) -> str:
         graph = make_graph(lang)
         graph["task"]["key"] = key
@@ -199,8 +212,40 @@ class PageTests(unittest.TestCase):
         self.assertIn('fm "Мой граф" start 4', text)
         self.assertNotIn("Зависит от", text)
         self.assertNotIn("Что сделать", text)
-        self.assertIn('$(calc)', self._agent_text("a $(calc)", "ru").splitlines()[0])
-        self.assertNotIn('$', self._agent_text("a $(calc)", "ru").split("Отмечай")[1])
+
+    def test_agent_text_has_no_shell_syntax_in_its_commands(self):
+        """A key and an id can come from someone else's file, and the commands get pasted into a
+        shell. PowerShell reads typographic quotes as quotes and drops the quotes around an
+        argument of fm.cmd, so cmd.exe would run what follows & or |."""
+        keys = ["a $(calc)", "x&calc", "x|calc", "x<y>z^", "a\u201d; calc #", "a\u201e\u201c\u2018`calc`",
+                "a\"; calc", "%PATH%!x!", "a\u000fb\u202ec\u00a0d", "a\\", "'calc'", "a;calc", "(calc)", "{a,b}*?~="]
+        graph = make_graph()
+        got = self._eval("""%s.map(key => fmGraph.agentText({graph: {task: {key: key}}, lang: "en", met: () => true,
+            item: Object.assign({}, TASKGRAPH.items[3], {id: key})}))""" % json.dumps(keys), graph)
+        for key, text in zip(keys, got):
+            commands = [line[23:] for line in text.split("Keep the graph up to date:\n")[1].splitlines()]
+            self.assertEqual(len(commands), 5, key)
+            for line in commands:
+                self.assertRegex(line, r'^fm ([\w.-]+|"[\w ._/:#@+-]*") [a-z]+ ([\w.-]+|"[\w ._/:#@+-]*")'
+                                       r'( link=URL| "question")?$', repr(key))
+        self.assertIn('fm "Мой/граф: 2#1" start 4', self._agent_text("Мой/граф: 2#1", "ru"))
+
+    def test_agent_text_names_the_folder_when_it_is_known(self):
+        ask = """fmGraph.agentText({graph: {task: {key: "%s"}}, item: TASKGRAPH.items[0], lang: "en",
+            met: () => true, %s}).split("\\n").filter((l, i) => !i || /start/.test(l))"""
+        self.assertEqual(self._eval(ask % ("SHOP-1", 'task: "SHOP-2"')),
+                         ["Take item 1 of the graph SHOP-1: Item 1", "  started:             fm SHOP-2 start 1"])
+        self.assertEqual(self._eval(ask % ("", "")),
+                         ["Take item 1 of the graph: Item 1", "  started:             fm TASK_FOLDER start 1"])
+        # the page stands in the task folder, and a folder name wins over a key
+        text = self._eval("[document.querySelector('#detail .agent pre').textContent, "
+                          "decodeURIComponent(location.pathname).split('/').slice(-2)[0]]", query="#4")
+        self.assertIn("fm %s start 4" % text[1], text[0])
+
+    def test_agent_text_tells_an_answered_question(self):
+        text = self._eval("""fmGraph.agentText({graph: TASKGRAPH, lang: "en", met: () => true, answered: true,
+            item: Object.assign({}, TASKGRAPH.items[3], {wait: "Which bank?"})})""")
+        self.assertIn("Open question: Which bank? (answered on the hub)", text)
 
     def test_lone_items(self):
         graph = make_graph()
@@ -309,6 +354,13 @@ class PageTests(unittest.TestCase):
                              (["L3", "L2", "L0", "L4"], 4, "\u25b8 Done: 2", ""), query)
             self.assertTrue(got["below"], got)
             self.assertFalse(got["hit"], got)
+
+    def test_page_draws_a_dependency_cycle_beside_unlinked_items(self):
+        graph = self._lone_graph("tt", linked=False)  # fm refuses a cycle, a hand edit does not
+        graph["items"] += [_item("A", [{"id": "B"}]), _item("B", [{"id": "A"}])]
+        for query in ("?dir=lr", "?dir=tb"):
+            got = self._eval(self.LONE, graph, query)
+            self.assertEqual((got["lone"], got["rest"], got["err"]), (["L0", "L1"], 2, ""), query)
 
     def test_page_with_no_links_at_all(self):
         got = self._eval(self.LONE, self._lone_graph("t" * 15, linked=False), "?dir=lr")

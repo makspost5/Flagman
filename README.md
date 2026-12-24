@@ -330,7 +330,9 @@ fm --version
 ```
 
 `TASK` is a task folder path, or a folder name looked up in the current folder, its parents,
-their `.tasks/` folders, and `--root`.
+their `.tasks/` folders, and `--root`. When no folder has that name, `fm` looks in the same
+`.tasks/` folders for a graph with that key (`SHOP-1`, upper or lower case); two graphs with the
+same key are an error that names both folders.
 
 | Command | Meaning |
 |---|---|
@@ -384,7 +386,8 @@ or the bar to see the breakdown by status, sessions and **Recent changes**
 Items with no dependencies and no active conflicts sit together under the graph, in **Not
 linked**; the finished ones are folded there. An item's card shows its task and pull request
 (links added with `fm TASK set ID link=URL`), its description, and **Copy for the agent**: a
-text to start a session on that item with.
+text to start a session on that item with. A pull request on GitHub, GitLab, Bitbucket, Gitea or
+Azure is told by its address, on another host by the label: `link=PR|URL`.
 Cards open over the graph and keep your zoom and position. Press **Esc** to close a card.
 Use the arrow buttons to switch direction. Press **F** for full screen, **+** or **−** to
 zoom, and **0** or **Fit** to fit the graph (no smaller than 60%).
