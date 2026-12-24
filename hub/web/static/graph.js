@@ -664,6 +664,8 @@
     paintSessions();
     paintChanges();
     paintList();
+    const chosen = view.sel && own(byId, view.sel) ? byId[view.sel] : null; // from the address, or moved to a folded frame
+    if (chosen && folded.has(chosen.group)) setFolded(chosen.group, false);
     renderGraph(view.dir);
     paintSelection();
     listEl.scrollTop = keep;

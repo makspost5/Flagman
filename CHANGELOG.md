@@ -23,7 +23,9 @@ All notable changes to Flagman are listed here. The format follows
   arrow between the frames instead of one per item. The outline closes as items get done, a
   waiting frame is dashed, and a frame folds into one line. The list has a heading per frame.
   A hub says that it holds frames (`group_frames` in `features`); an older one gets the graph
-  without them, and `fm show` says so.
+  without them, and `fm show` says so. An older `fm` on another computer sends a graph it took
+  from the hub without its frames: update the plugin on all of them. `fm hub pull` warns when it
+  takes a graph that lost its frames that way.
 - `fm` finds a graph by its key when no folder has that name: `fm SHOP-1` works for a graph
   in `.tasks/web-shop` whose key is `SHOP-1`.
 

@@ -283,9 +283,15 @@ def _pull(folder: Path, gid: str | None, link: str | None, overwrite: bool, out,
     if hidden:
         keep_frames(graph, old)
     problems = model.validate(graph)
+    if problems and hidden and not model.validate(hubprep.without_frames(graph)):
+        raise HubFailure("the hub's version does not go with the frames of the groups here, which "
+                         "the hub does not hold: %s; change the frames (fm %s group ID after= or "
+                         "frame=off) and pull again" % ("; ".join(problems), _arg(str(folder))))
     if problems:
         raise HubFailure("the hub's version cannot be written as a graph: %s"
                          % "; ".join(problems))
+    left = {g.get("id") for g in graph.get("groups") or []} - set(model.frames(graph))
+    lost = [i for i in model.frames(old or {}) if i in left]
     if not folder.exists():
         try:
             folder.mkdir()
@@ -324,6 +330,11 @@ def _pull(folder: Path, gid: str | None, link: str | None, overwrite: bool, out,
     except hubsync._Later as exc:
         later = str(exc)
 
+    if lost:
+        err.write("warning: the hub's version has no frame for %s, so the frame is gone here too "
+                  "(the graph from before is in taskgraph.js.bak); if you did not remove it, an "
+                  "older fm on another computer sent the graph: update the plugin there\n"
+                  % ", ".join(lost))
     if up_to_date:
         hubsync._say(out, "ok: %s is up to date with the hub (rev %d): %s" % (name, rev, url))
     else:

@@ -163,4 +163,14 @@ func TestFramesInBrowser(t *testing.T) {
 	if want := []string{"b c d o x", "4", `["4"]`, "o x", "W2", `["4","W2"]`, "4>W2 >x o>", "b c d o x", "c", "o x", "true", "a 4 o x", "4", `["W2"]`}; !slices.Equal(steps, want) {
 		t.Errorf("folding: %q, want %q", steps, want)
 	}
+
+	// A link to an item in a folded frame opens the frame: here W2 is folded, then the page is loaded again.
+	var linked []string
+	inPage(t, browser, f, "maria", th.base+"/g/"+id+"#c", ready, lib+`
+    var again = function () { done([ids(), document.querySelector(".node.sel").dataset.id, localStorage.getItem("fm-folded:`+id+`")]); };
+    if (sessionStorage.getItem("folded")) { again(); return; }
+    sessionStorage.setItem("folded", "1"); localStorage.setItem("fm-folded:`+id+`", '["4","W2"]'); location.reload();`, &linked)
+	if want := []string{"b c d o x", "c", `["4"]`}; !slices.Equal(linked, want) {
+		t.Errorf("a link into a folded frame: %q, want %q", linked, want)
+	}
 }

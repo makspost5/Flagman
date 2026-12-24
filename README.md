@@ -383,8 +383,8 @@ pick it up.
 The progress bar shows how many items are done and how many remain. Select the graph title
 or the bar to see the breakdown by status, sessions and **Recent changes**
 (the last 15, newest first). Select a conflict to see which items overlap and why.
-Items with no dependencies and no active conflicts sit together under the graph, in **Not
-linked**; the finished ones are folded there. A group with a frame (`fm TASK group W1 frame=on`)
+Items with no frame, no dependencies and no active conflicts sit together under the graph, in
+**Not linked**; the finished ones are folded there. A group with a frame (`fm TASK group W1 frame=on`)
 is drawn around its items: the outline closes as they get done, and a frame that waits for another
 one (`after=`) is dashed. The arrow in its corner folds it into one line; the browser remembers
 that. An item's card shows its task and pull request

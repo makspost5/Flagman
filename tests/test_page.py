@@ -477,6 +477,24 @@ class PageTests(unittest.TestCase):
         got = self._eval("[TASKGRAPH.items.map(i => [i.id, i.state]), Array.from(fmGraph.frames(TASKGRAPH).values()).filter(f => f.closed).map(f => f.id)]", graph)
         self.assertEqual(dict(got[0]), states)
         self.assertEqual(set(got[1]), closed)
+        own = next(c for c in cases if "own properties" in c["name"])  # as they are: a prefix would hide it
+        graph.update(groups=own["groups"], items=[dict(_item(it["id"], []), **it) for it in own["items"]])
+        got = self._eval("TASKGRAPH.items.map(i => [i.id, i.state])", graph)
+        self.assertEqual(dict(got), own["states"])
+
+    def test_page_waves_that_name_all_earlier_ones(self):
+        """Forty waves in a strict order: one arrow to the next one each, and no wait for the picture."""
+        graph = make_graph()
+        graph.update(conflicts=[], groups=[{"id": "w%d" % n, "title": "Wave %d" % n, "frame": 1, "after": ["w%d" % k for k in range(n)]}
+                                           for n in range(40)],
+                     items=[dict(_item("%d-%d" % (n, k), []), group="w%d" % n) for n in range(40) for k in range(2)])
+        waves = "Array.from(document.querySelectorAll('.edge.wave'), e => e.dataset.fa + '>' + e.dataset.fb)"
+        self.assertEqual(sorted(self._eval(waves, graph)), sorted("w%d>w%d" % (n, n + 1) for n in range(39)))
+        # wave 1 is closed before wave 0 is: only wave 0 holds wave 2, and its arrow says so
+        for it in graph["items"]:
+            if it["group"] == "w1":
+                it.update(status="done", stage=5)
+        self.assertIn("w0>w2", self._eval(waves, graph))
 
     def test_page_folds_frames(self):
         graph, ids = self._waves(), "Array.from(document.querySelectorAll('.node:not(.lone)'), n => n.dataset.id).join(' ')"

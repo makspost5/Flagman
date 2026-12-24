@@ -355,10 +355,11 @@
       }
     });
     // The waves a wave comes after, over any number of steps: an arrow between their items adds nothing.
-    const behind = new Map();
-    o.frames.forEach(function (f, id) {
-      const seen = new Set(), todo = after(f, o.frames);
-      while (todo.length) { const x = todo.pop(); if (!seen.has(x)) { seen.add(x); todo.push.apply(todo, after(o.frames.get(x), o.frames)); } }
+    const named = new Map(), behind = new Map();
+    o.frames.forEach(function (f, id) { named.set(id, after(f, o.frames)); });
+    named.forEach(function (ids, id) {
+      const seen = new Set(), todo = ids.slice();
+      while (todo.length) { const x = todo.pop(); if (!seen.has(x)) { seen.add(x); todo.push.apply(todo, named.get(x)); } }
       behind.set(id, seen);
     });
     const edges = [], extra = [], merged = new Map();
@@ -380,9 +381,16 @@
       });
     });
     o.frames.forEach(function (f) {
-      after(f, o.frames).forEach(function (id) {
+      const ids = named.get(f.id);
+      ids.forEach(function (id) {
         const a = frameUnit.get(id), b = frameUnit.get(f.id);
-        if (a !== b) edges.push({ a: a, b: b, from: id, to: f.id, dep: null, met: o.frames.get(id).closed, kind: "wave" });
+        // A wave may name all the waves before it. The arrow from the last of them says it, unless that
+        // one is closed and an earlier one is not.
+        const said = ids.some(function (x) {
+          const loop = behind.get(id).has(x) || behind.get(x).has(f.id); // then each would leave it to the other
+          return !loop && behind.get(x).has(id) && (o.frames.get(id).closed || !o.frames.get(x).closed);
+        });
+        if (a !== b && !said) edges.push({ a: a, b: b, from: id, to: f.id, dep: null, met: o.frames.get(id).closed, kind: "wave" });
       });
     });
 
@@ -467,19 +475,24 @@
     // node with many inputs and all of its sources), so it restarts from shuffled orders and keeps the best.
     // The shuffle is seeded and the number of restarts fixed, so the same data always gets the same picture;
     // the time limit only guards very big graphs.
-    const pairs = L.map(function (layer, g) {
-      const ps = [];
-      if (g + 1 < L.length) layer.forEach(function (x) { (dn[x.id] || []).forEach(function (y) { ps.push([x.id, y]); }); });
-      return ps;
-    });
     const at = Object.create(null);
     const index = function (layer) { layer.forEach(function (x, i) { at[x.id] = i; }); };
+    // The arrows of a gap in the order of their starts: each crosses those before it that end further on.
+    // `ends` is a Fenwick tree over the places of the next layer, so a gap full of arrows is quick too.
     const gapCross = function (g) {
-      const ps = pairs[g]; let n = 0;
-      for (let i = 0; i < ps.length; i++) {
-        for (let j = i + 1; j < ps.length; j++) if ((at[ps[i][0]] - at[ps[j][0]]) * (at[ps[i][1]] - at[ps[j][1]]) < 0) n++;
-      }
-      return n;
+      const n = L[g + 1].length, ends = new Int32Array(n + 1);
+      let all = 0, crossed = 0;
+      L[g].forEach(function (x) {
+        const to = dn[x.id] || [];
+        to.forEach(function (y) {
+          let before = 0;
+          for (let i = at[y] + 1; i > 0; i -= i & -i) before += ends[i];
+          crossed += all - before;
+        });
+        to.forEach(function (y) { for (let i = at[y] + 1; i <= n; i += i & -i) ends[i]++; });
+        all += to.length;
+      });
+      return crossed;
     };
     const t0 = Date.now(), late = function () { return Date.now() - t0 > 400; };
     const improve = function () {
@@ -489,11 +502,11 @@
       for (let better = true; better && cur > 0 && !late();) {
         better = false;
         L.forEach(function (layer, l) {
-          const local = function () { return (l > 0 ? gapCross(l - 1) : 0) + gapCross(l); };
-          for (let i = 0; i < layer.length; i++) {
+          const local = function () { return (l > 0 ? gapCross(l - 1) : 0) + (l + 1 < L.length ? gapCross(l) : 0); };
+          for (let i = 0; i < layer.length && !late(); i++) {
             const base = local(), x = layer.splice(i, 1)[0];
             let bestJ = i, bestC = base;
-            for (let j = 0; j <= layer.length; j++) {
+            for (let j = 0; j <= layer.length && !late(); j++) {
               if (j === i) continue;
               layer.splice(j, 0, x); index(layer);
               const c = local();

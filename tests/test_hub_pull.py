@@ -341,6 +341,31 @@ class PullPublishedTests(PullCase):
         self.assertEqual(self.hub_graph()["snapshot"]["groups"][1].get("after"), ["G"])
         self.assertIsNone(self.state()["problem"])
 
+    def test_frames_the_hubs_version_lacks_are_named(self):
+        run([str(self.folder), "group", "H", "after=G"])
+        self.sync()
+        for g in self.hub_graph()["snapshot"]["groups"]:  # an older fm sent it from elsewhere
+            g.pop("frame", None)
+            g.pop("after", None)
+        self.change_on_hub("from the other machine")
+        code, _, err = self.pull(self.folder)
+        self.assertEqual(code, 0)
+        self.assertIn("no frame for G, H", err)
+        self.assertEqual(model.frames(store.load(self.folder)), {})
+
+    def test_frames_kept_here_that_do_not_go_with_the_hubs_version(self):
+        for args in (["group", "H", "after=G"], ["add", "9", "Next", "group=H"]):
+            self.assertEqual(run([str(self.folder), *args])[0], 0)
+        self.fake.answer("GET /api/v1/info", (200, dict(load_info(), features=["item_moves"])))
+        self.sync()
+        self.hub_graph()["snapshot"]["items"][2]["deps"] = [{"id": "9"}]
+        self.change_on_hub("from the other machine")
+        before = store.load(self.folder)
+        code, _, err = self.pull(self.folder, "--overwrite")
+        self.assertEqual(code, 1)
+        self.assertIn("does not go with the frames of the groups here", err)
+        self.assertEqual(store.load(self.folder), before)
+
     def test_nothing_new_on_the_hub(self):
         code, out, err = self.pull(self.folder)
         self.assertEqual((code, err), (0, ""))
