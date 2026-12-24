@@ -125,6 +125,8 @@ alone.
 
 A wave of work (a group with a frame, `fm SHOP-1 group w1 frame=on`) is drawn around its items.
 Dashed means that it waits for another wave. Fold it into one line with the arrow in its corner.
+On your own graph the button next to it shows what changes when the wave moves to a subgraph, and
+copies a text for an agent to do it with. Notes and history of the moved items stay with the old graph.
 
 Click an item. Its card has:
 

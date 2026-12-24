@@ -126,6 +126,11 @@ fm SHOP-1 open
   are the history lines about subgraphs; `lang=ru` gives `O1 ▸ подграф SHOP-ENV: 3 из 5 · ждут: 1`), or says the subgraph is
   unavailable (the folder is gone; the item keeps its last status), or that the status will
   update once the graph is published. `fm` never publishes the subgraph for you.
+- A group that grew too big can become such a graph: `fm SHOP-1 extract ops --dry-run` shows what
+  changes, `fm SHOP-1 extract ops` moves its items to the new folder `SHOP-1-ops` and leaves one
+  item in their place. What waited for one of them waits for the whole subgraph then. The graph
+  from before is kept in `taskgraph.js.bak`, and a session that still uses an old command is told
+  where its item went. On the page the same is behind the arrow next to the one that folds a frame.
 - A **conflict** marks two items in different sessions that touch the same thing. They can
   still run in parallel, but the second one to change the shared code rebases on the first.
   Items that conflict a lot belong in one session, one after the other.

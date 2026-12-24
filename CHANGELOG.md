@@ -26,6 +26,11 @@ All notable changes to Flagman are listed here. The format follows
   without them, and `fm show` says so. An older `fm` on another computer sends a graph it took
   from the hub without its frames: update the plugin on all of them. `fm hub pull` warns when it
   takes a graph that lost its frames that way.
+- `fm TASK extract GROUP` moves the items of a group to a graph of their own next to this one and
+  leaves one item linked to it. `--dry-run`, and a button on every frame, show beforehand which
+  links become links of the whole subgraph. A loop through the new item is refused, answers on the
+  hub are taken first, and `taskgraph.js.bak` keeps the graph from before. A command that still
+  names a moved item is told which graph it is in.
 - `fm` finds a graph by its key when no folder has that name: `fm SHOP-1` works for a graph
   in `.tasks/web-shop` whose key is `SHOP-1`.
 
