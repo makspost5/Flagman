@@ -381,7 +381,9 @@ re-reads the data every few seconds, so it follows `fm` updates. After a plugin 
 next `fm` change also replaces that `taskgraph.html` with the new page; reload the tab to
 pick it up.
 
-The progress bar shows how many items are done and how many remain. Select the graph title
+The progress bar shows how many items are done and how many remain, and the row above it counts
+the items by status (on a phone and in a window up to 500 px high the counts are only in the
+panel that opens from the bar). Select the graph title
 or the bar to see the breakdown by status, sessions and **Recent changes**
 (the last 15, newest first). Select a conflict to see which items overlap and why.
 Items with no frame, no dependencies and no active conflicts sit together under the graph, in
