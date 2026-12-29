@@ -147,6 +147,32 @@ class PageTests(unittest.TestCase):
         self.assertIn("data-value", dom.first("body"), dom.err_text())
         return json.loads(dom.first("body")["data-value"])
 
+    def test_the_progress_bar_has_a_row_of_its_own(self):
+        """With every status on the page the bar keeps the width: the statuses are a row above it."""
+        graph = make_graph()
+        doing, review = _item("5", []), _item("6", [])
+        doing.update(status="doing", stage=0)
+        review.update(status="review", stage=2)
+        graph["items"] += [doing, review]
+        measure = """(() => {
+          const at = id => document.getElementById(id).getBoundingClientRect();
+          const names = Array.from(document.getElementById("legend").children, n => n.getBoundingClientRect().top);
+          return {statuses: names.length, rows: new Set(names).size, legend: at("legend").height,
+                  above: at("legend").bottom <= at("summary").top, bar: at("bar").width / innerWidth};
+        })()"""
+        for lang in ("en", "ru"):
+            graph["lang"] = lang
+            for window in ("1440,900", "1000,700"):
+                with self.subTest(lang=lang, window=window):
+                    got = self._eval(measure, graph, "?tab=graph", window)
+                    self.assertEqual((got["statuses"], got["rows"], got["above"]), (6, 1, True), got)
+                    self.assertGreater(got["legend"], 0, got)
+                    self.assertGreater(got["bar"], 0.7, got)
+        with self.subTest("a phone has no room for the statuses: they are in the panel"):
+            got = self._eval(measure, graph, "?tab=graph", "600,800")
+            self.assertEqual(got["legend"], 0, got)
+            self.assertGreater(got["bar"], 0.4, got)
+
     def test_link_info_tells_tasks_and_pull_requests_by_the_address(self):
         links = [("", "https://github.com/o/r/pull/7/files"), ("Fix", "https://github.com/o/r/pull/7"),
                  ("", "https://gitlab.example.com/g/p/-/merge_requests/8"),

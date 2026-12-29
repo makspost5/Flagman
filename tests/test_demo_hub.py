@@ -170,6 +170,7 @@ class BrowserTests(unittest.TestCase):
         (site / "hub" / "check.html").write_text(CHECK, encoding="utf-8")
         (site / "hub" / "share.html").write_text(SHARE, encoding="utf-8")
         (site / "hub" / "share-list.html").write_text(SHARE_LIST, encoding="utf-8")
+        (site / "hub" / "rows.html").write_text(ROWS, encoding="utf-8")
         handler = functools.partial(_Quiet, directory=cls.tmp.name)
         cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
@@ -200,6 +201,14 @@ class BrowserTests(unittest.TestCase):
     def test_graph_page_offers_to_share(self):
         dom = self.dom("g/shop1/")
         self.assertRegex(dom, r'<button id="share"(?![^>]*hidden)[^>]*>')
+
+    def test_the_progress_bar_has_a_row_of_its_own(self):
+        dom = self.dom("rows.html", budget_ms=8000)
+        out = re.search(r'<pre id="out">(.*?)</pre>', dom, re.S)
+        self.assertIsNotNone(out, dom[-2000:])
+        self.assertEqual(out.group(1).splitlines(), ["1200: statuses above, wide bar",
+                                                     "800: statuses above, wide bar",
+                                                     "600: no statuses, wide bar"])
 
     def test_share_builds_a_snapshot_page(self):
         # The demo answers /export, and share.js collects the demo's page without its scripts.
@@ -329,6 +338,33 @@ Promise.all([
 }, function (e) { say("error", String(e)); }).then(function () {
   document.getElementById("out").textContent = log.join("\n");
 });
+</script></body></html>
+"""
+
+
+# The graph page in a frame of several widths: where the statuses and the progress bar are.
+ROWS = r"""<!DOCTYPE html><html><body><pre id="out"></pre>
+<script>
+var f = document.createElement("iframe"), log = [];
+f.style.height = "800px";
+f.src = "g/shop1/";
+document.body.appendChild(f);
+function measure(width) {
+  f.style.width = width + "px";
+  var at = function (id) { return f.contentDocument.getElementById(id).getBoundingClientRect(); };
+  var legend = at("legend"), summary = at("summary"), bar = at("bar");
+  log.push(width + ": " + (!legend.height ? "no statuses" : legend.bottom <= summary.top ? "statuses above" : "statuses beside") +
+    ", " + (bar.width > width * 0.4 ? "wide" : "narrow") + " bar");
+}
+(function wait(n) {
+  var d = f.contentDocument;
+  if (!d || !d.querySelector("#legend > span")) {
+    if (n < 100) setTimeout(function () { wait(n + 1); }, 50); else document.getElementById("out").textContent = "no page";
+    return;
+  }
+  [1200, 800, 600].forEach(measure);
+  document.getElementById("out").textContent = log.join("\n");
+})(0);
 </script></body></html>
 """
 

@@ -5,6 +5,14 @@ All notable changes to Flagman are listed here. The format follows
 [Semantic Versioning](https://semver.org/): what stays stable within a major version is under
 [Compatibility](README.md#compatibility) in the README.
 
+## [Unreleased]
+
+### Changed
+
+- The counts by status have a row of their own above the progress bar, in the local page and on
+  the hub, so the bar keeps its width when a graph has many statuses. The counts now also show
+  in windows narrower than 1220 px; on phones they stay in the overview (#150).
+
 ## [2.5.0] - 2026-12-24
 
 Big graphs get easier to read: waves of work are drawn as frames that wait for each other, a group
