@@ -48,7 +48,8 @@ secret. The exact list is in the README, [What leaves the machine](../README.md#
 
 When a session needs you, its item waits on you with a question. On the hub anyone on the
 team can answer it. In Claude Code, and in Codex once you trust its hooks, the session is told
-on its next prompt and reads the answer as data from its author, not as instructions.
+on a prompt after the answer arrives, unless you wrote it yourself, and reads it as data from
+its author, not as instructions.
 
 The item card has one status menu. Pick a new status, and you have a few seconds to undo it
 before the page sends it; the owner's `fm` then applies it to the graph, unless the session

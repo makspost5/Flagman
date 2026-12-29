@@ -5,21 +5,24 @@
 
 [![tests](https://github.com/makspost5/Flagman/actions/workflows/tests.yml/badge.svg)](https://github.com/makspost5/Flagman/actions/workflows/tests.yml)
 **Demos, no install:**<br>
-[The team hub](https://makspost5.github.io/Flagman/hub/), new in 2.0: all of a team's graphs, for
-people without an agent. Try answering a question.<br>
-[A task's graph page](https://makspost5.github.io/Flagman/): what `fm open` shows. It plays by itself.
+[The hub](https://makspost5.github.io/Flagman/hub/): all your graphs in one place. Open SHOP-1
+and answer the question that waits on you.<br>
+[A task's graph page](https://makspost5.github.io/Flagman/): what you see without a hub. It plays by itself.
 
 <img src="docs/brand/mascot.png" width="240" align="right" alt="The Flagman mascot: a robot in a cap with a flag">
 
-**Flagman** is a plugin for Claude Code and Codex, and a skill for other coding agents. It is for
-big tasks split into many items and run by several sessions at once. It keeps a dependency graph of the items and shows it in a web
-page: what is done, what waits on you, what can run in parallel, and where items conflict.
+**Flagman** is a Claude Code plugin for big tasks that are split into many items and run by
+several sessions at once. The sessions keep a dependency graph of the items, and you see it in
+the browser: what is done, what can start now, what waits on you, and which items conflict.
 
-New in 2.0: the [team hub](#team-hub). Publish a graph to it, and people who do not run an
-agent follow the task in their browser, answer its questions and leave comments that reach the
-session. Run a hub for yourself on your own computer, without Docker, to see all your graphs in
-one place, or run one for the team on a server. The hub is optional: without it everything
-stays in local files, as in 1.0. The tour: [What's new in 2.0](docs/whats-new-2.0.md).
+A **hub** puts your graphs on one page. Answer a session's question there, change an item's
+status or leave a comment, and it comes back to your machine, where the sessions read it. Run
+the hub [for yourself](docs/hub/local.md), on your own computer and without Docker, or
+[for the team](#team-hub), on a server: then people who do not run an agent can follow a task
+and answer too. The hub is optional: without it the graphs are only files on your machine.
+
+Flagman also works in Codex as a plugin, and in OpenCode, Gemini CLI and
+[other agents](docs/agents.md) as a skill, without the automatic reminders.
 
 The name: a flagman is the road worker with a flag who decides who goes now and who waits.
 
@@ -43,7 +46,8 @@ Then ask:
 ```
 
 The session creates `taskgraph.js` in the task folder and opens the page. From then on every
-session updates its own items with the `fm` command, and the page refreshes by itself.
+session updates its own items with the `fm` command, and the page refreshes by itself. To see
+all your graphs in one place and answer from the browser, [set up a hub](#the-hub-in-five-steps).
 
 To run a task with several parallel sessions from plan to finish, follow the
 [workflow guide](docs/workflow.md): the architect session, the worker prompts, answering
@@ -55,7 +59,7 @@ questions, finishing.
 
 ## The hub in five steps
 
-New in 2.0, optional. See it first in the [hub demo](https://makspost5.github.io/Flagman/hub/).
+Optional. See it first in the [hub demo](https://makspost5.github.io/Flagman/hub/).
 In a Claude Code session (or run the `fm` lines in a terminal):
 
 1. **Set up a hub.** `/flagman:setup` asks whether it is for you or your team's. A hub for
@@ -67,7 +71,7 @@ In a Claude Code session (or run the `fm` lines in a terminal):
    ```
 
    For your team's hub: `fm hub install --team URL`, then `! fm hub login URL`.
-2. **Move your 1.0 graphs.** `/flagman:migrate`, or:
+2. **Bring the graphs you already have.** `/flagman:migrate`, or:
 
    ```
    fm hub migrate D:/work --dry-run
@@ -78,13 +82,15 @@ In a Claude Code session (or run the `fm` lines in a terminal):
    `fm` prints its link (`fm hub config publish=manual` to publish only on request, with
    `fm hub publish SHOP-1`). Every `fm` change is sent from then on.
 4. **Follow it in the browser.** All graphs on one page; in a graph, change an item's status,
-   answer its question or leave a comment. The session is told on its next prompt.
+   answer its question or leave a comment. The session is told when someone else does.
+   **Share** makes a picture or a one-file page for people who have no access to the hub.
 5. **Keep it safe.** For a hub for yourself, `fm hub backup` copies its database and
    `fm hub install --local` updates it. `fm hub status` shows what is synced.
 
 The whole way, with what to do when something is off: **[Using the hub](docs/hub/guide.md)**.
 Details: [Team hub](#team-hub), [a local hub](docs/hub/local.md),
-[installing a team hub](docs/hub/install.md).
+[installing a team hub](docs/hub/install.md). A tour of the hub and of what
+came after it: [What's new in 2.0](docs/whats-new-2.0.md).
 
 ## What you get
 
@@ -97,6 +103,11 @@ Details: [Team hub](#team-hub), [a local hub](docs/hub/local.md),
   in the tab title and on the favicon, so a background tab tells you too.
 - **Parallel work** — what is ready to start now and what is blocked, and by what.
 - **Conflicts** — pairs of items that touch the same thing.
+- **Waves of work** — a group of items drawn as a frame. A wave can wait until every item of
+  another one is done, and folds into one line.
+- **An item's card** — links to its task and pull request, its description, dependencies and
+  open question, and **Copy for the agent**: a text that starts a session on that item (on the
+  hub, for the graph's owner).
 - **Recent changes** — every `fm` change is logged with its time and rev: `fm TASK log` prints
   the last ones, the page lists them in a collapsible block.
 - **Auto graph** — when a session splits a task into 6 or more items (a plan file such as
@@ -106,11 +117,12 @@ Details: [Team hub](#team-hub), [a local hub](docs/hub/local.md),
 - **A reminder hook** — when a session edits its `plan.md` or `status.md` (or the files you set), it is reminded
   to update the graph with the exact command.
 - **Subgraphs** — an item can stand for a whole other graph, in a folder next to it or on the
-  hub; its status and stage follow that graph.
-- **A team hub** (optional) — every published graph on one page, as small diagrams or a
-  table, with search, filters and an archive. Anyone signed in opens a graph by its link,
+  hub; its status and stage follow that graph. A group that grew too big moves to a graph of its
+  own with one command.
+- **A hub** (optional), for yourself or the team — every published graph on one page, as small
+  diagrams or a table, with search, filters and an archive. Anyone signed in opens a graph by its link,
   asks to change an item's status, answers the questions the session asks and leaves
-  comments; the session is told on its next prompt. Each item keeps a history of who changed it and when.
+  comments; the session is told about other people's. Each item keeps a history of who changed it and when.
   **Share** gives a picture of a graph and a page that opens from one file, for people without the hub.
   Sign-in goes through your company's SSO or a sign-in proxy; a hub for yourself needs none.
 - **Other agents** — Codex as a plugin; OpenCode, Gemini CLI and others through the skill and
@@ -177,10 +189,10 @@ Install the plugin at user level to have it in every session.
 
 ## Team hub
 
-New in 2.0. A team hub is a small server your team runs
+A team hub is a small server your team runs
 ([`hub/`](hub/README.md)). You publish a graph to it, and people who do not run an agent
 follow the task in the browser, answer its questions and leave comments. Without a hub,
-nothing changes: `fm` works only with local files as in 1.0, and nothing leaves your machine.
+`fm` works only with local files, and nothing leaves your machine.
 
 **A hub for yourself** runs on your own computer, without Docker: type `/flagman:setup` in a
 Claude Code session or run `fm hub install --local`, then `fm hub open`. Later a bookmark is
@@ -218,9 +230,10 @@ in your terminal, see [Other agents](docs/agents.md)):
 never printed. From then on a new graph is published by itself as soon as it is created
 (`fm hub config publish=manual` turns that off; then ask the agent to publish the task, or run
 `fm hub publish TASK`). `fm` prints the graph's link, `fm TASK open` opens it, and from then on
-every `fm` change is sent in the background without slowing the session. People's answers and
-comments come back the same way. On the next prompt the session is told which items got them,
-and `fm TASK show ID` shows the text, framed as data from its author, not instructions. On the
+every `fm` change is sent in the background without slowing the session. Answers and
+comments come back the same way. On a prompt after they arrive the session (in Claude Code, and in
+Codex once you trust its hooks) is told which items got them from other people; what you write on the hub yourself comes back without a notice.
+`fm TASK show ID` shows the text, framed as data from its author, not instructions. On the
 hub, choose a status in the item card. In the default workflow, starting work marks the plan
 complete and sending an item for review marks the plan and code complete. Waiting for an answer
 keeps the current progress. Returning to the plan clears it and finishing completes every
@@ -307,7 +320,7 @@ Teams without access to GitHub install the plugin from
 /reload-plugins
 ```
 
-What changed: [CHANGELOG.md](CHANGELOG.md). Graphs made with 1.x open in 2.0 unchanged, and
+What changed: [CHANGELOG.md](CHANGELOG.md). Graphs made with 1.x open in 2.x unchanged, and
 the hub is optional. To stay on 1.0 anyway, pin the marketplace to its tag:
 
 ```

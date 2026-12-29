@@ -173,8 +173,11 @@ progress only. The hub records every download of a page in its audit log, like a
 
 ## 6. Back in the session
 
-Answers and comments from the hub reach the session on its next prompt: it is told which items
-got them, and `fm SHOP-1 show C1` shows the text. The session writes short notes back to the
+Answers and comments from the hub come back to your machine. On a prompt after they arrive the
+session is told which items got them from other people, and `fm SHOP-1 show C1` shows the text.
+What you write on the hub yourself comes back without a notice: after you answer your own
+session's question there, tell the session that the answer is on the hub. `fm SHOP-1 show C1`
+shows what the last sync brought. The session writes short notes back to the
 hub journal: decisions, questions, handoffs, blockers. By default each note is a draft that the
 session shows you first and sends only after you say yes; `fm hub config notes=agent` sends them
 right away. See [Notes](../../README.md#team-hub).
