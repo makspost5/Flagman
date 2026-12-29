@@ -118,7 +118,8 @@ that home to it. It refuses to run if `~/.flagman` already exists. A workspace
 forbid a command (`tool_used` with `max: 0`) look at what the session ran, not at the trace,
 which also holds the skill text and `fm` output that name those commands.
 
-Run the suite after changing the skill text or a command it names, and before a release:
+Running the suite is optional: it needs a sandbox and takes many sessions (see below). It is
+most useful after a change to the skill text or to a command it names. To run it:
 
 ```
 claude plugin eval ./plugin --trust-plugin --scaffold --allow-tools Bash PowerShell Edit Write --no-publish
@@ -141,7 +142,8 @@ the test reads: graders as a list under `graders:`, one `pattern:` per line in s
 
 ## Releasing
 
-1. Run the [skill evals](#skill-evals); every case should pass with the plugin.
+1. Optional: run the [skill evals](#skill-evals) if the skill text or a command it names
+   changed and you have a machine that can run them. Every case should pass with the plugin.
 2. Add what changed to `CHANGELOG.md` as you merge: each pull request that changes behavior
    adds a line, with its issue number, to the top entry that has no date yet
    (`## [Unreleased]`, or `## [X.Y.Z] - Unreleased` once the version is known).
