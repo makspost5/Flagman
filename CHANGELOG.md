@@ -5,7 +5,10 @@ All notable changes to Flagman are listed here. The format follows
 [Semantic Versioning](https://semver.org/): what stays stable within a major version is under
 [Compatibility](README.md#compatibility) in the README.
 
-## [Unreleased]
+## [2.5.1] - 2026-12-29
+
+The progress bar no longer shrinks in a graph with many statuses. To see it on the hub update the
+hub as well (a local one: `fm hub install --local`).
 
 ### Changed
 
@@ -525,6 +528,7 @@ The baseline before 1.0.0, not tagged.
 - The `/flagman:graph` skill and the hook that reminds a session to update the graph when it
   edits `plan.md` or `status.md`.
 
+[2.5.1]: https://github.com/makspost5/Flagman/releases/tag/v2.5.1
 [2.5.0]: https://github.com/makspost5/Flagman/releases/tag/v2.5.0
 [2.4.0]: https://github.com/makspost5/Flagman/releases/tag/v2.4.0
 [2.3.0]: https://github.com/makspost5/Flagman/releases/tag/v2.3.0
