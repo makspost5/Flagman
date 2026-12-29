@@ -5,9 +5,9 @@
   "author": { "name": "makspost5", "url": "https://github.com/makspost5" },
   "homepage": "https://makspost5.github.io/Flagman/",
   "repository": "https://github.com/makspost5/Flagman",
-  "keywords": ["task graph", "parallel sessions", "planning", "dependencies", "team hub"],
+  "keywords": ["task graph", "parallel sessions", "planning", "dependencies", "dashboard", "self-hosted", "team hub"],
   "icon": ".claude-plugin/icon.png",
-  "description": "A live map of a big task: items with stages and statuses, updated by the fm command and shown in a local web page; publish it to a team hub to share it.",
+  "description": "A dependency graph of a big task run by several sessions: what is done, what can start now and what waits on you. View it in a local page, or run a hub, for yourself or your team, to see all tasks and answer questions from the browser.",
   "userConfig": {
     "tasks_dir": {
       "type": "string",
