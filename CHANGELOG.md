@@ -11,7 +11,8 @@ All notable changes to Flagman are listed here. The format follows
 
 - The counts by status have a row of their own above the progress bar, in the local page and on
   the hub, so the bar keeps its width when a graph has many statuses. The counts now also show
-  in windows narrower than 1220 px; on phones they stay in the overview (#150).
+  in windows narrower than 1220 px; on phones and in windows up to 500 px high they are only in
+  the panel that opens from the bar (#150).
 
 ## [2.5.0] - 2026-12-24
 

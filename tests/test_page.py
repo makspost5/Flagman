@@ -172,6 +172,14 @@ class PageTests(unittest.TestCase):
             got = self._eval(measure, graph, "?tab=graph", "600,800")
             self.assertEqual(got["legend"], 0, got)
             self.assertGreater(got["bar"], 0.4, got)
+        with self.subTest("a graph with no items has no empty row above the bar"):
+            graph["items"] = []
+            around = """(() => {
+              const at = q => document.querySelector(q).getBoundingClientRect();
+              return [at("#summary").top - at(".overview").top, at(".overview").bottom - at("#summary").bottom];
+            })()"""
+            above, below = self._eval(around, graph, "?tab=graph", "1440,900")
+            self.assertLess(abs(above - below), 2)  # the line under the row is 1 px
 
     def test_link_info_tells_tasks_and_pull_requests_by_the_address(self):
         links = [("", "https://github.com/o/r/pull/7/files"), ("Fix", "https://github.com/o/r/pull/7"),
